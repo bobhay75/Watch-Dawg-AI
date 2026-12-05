@@ -52,6 +52,20 @@ test("agent transport records destination and intent before sending and records 
     ["http_response", 200, 100, 101]);
   assert.deepEqual([unconfirmed.state, unconfirmed.http_status], ["unconfirmed", null]);
   assert.doesNotMatch(JSON.stringify(rows()), /private test input|test-secret/);
+  for (let index = 0; index < 26; index += 1) {
+    receipts.begin({
+      principal: "alice", recipient: config.recipient, destination: url, purpose: config.purpose,
+      dataCategory: config.dataCategory, body: String(index)
+    });
+  }
+  const first = receipts.list("alice");
+  assert.equal(first.receipts.length, 25);
+  assert.ok(first.nextCursor);
+  const second = receipts.list("alice", first.nextCursor);
+  assert.equal(second.receipts.length, 3);
+  assert.equal(second.nextCursor, null);
+  assert.equal(new Set([...first.receipts, ...second.receipts].map(({ id }) => id)).size, 28);
+  assert.throws(() => receipts.list("bob", first.nextCursor), /Invalid receipt cursor/);
   db.exec("DROP TABLE egress_receipts");
   await assert.rejects(adapter.run("blocked", { principal: "alice" }));
   assert.equal(sends, 2);

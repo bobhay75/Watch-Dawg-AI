@@ -1,3 +1,4 @@
+import { createEgressReceipts } from "./egress-receipts.mjs";
 import { randomBytes, createHash, scrypt, timingSafeEqual } from "node:crypto";
 import { chmodSync, openSync, closeSync, constants, fstatSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -31,6 +32,7 @@ export function openIdentityStore({ path, now = Date.now, sessionMs = 900_000 })
     closeSync(fd);
   }
   const db = new DatabaseSync(path);
+  let receipts;
   try {
     db.exec(`
       PRAGMA busy_timeout = 5000;
@@ -56,6 +58,7 @@ export function openIdentityStore({ path, now = Date.now, sessionMs = 900_000 })
         id INTEGER PRIMARY KEY, time INTEGER NOT NULL, event TEXT NOT NULL, actor TEXT, subject TEXT
       ) STRICT;
     `);
+    receipts = createEgressReceipts(db, { now });
   } catch (error) {
     db.close();
     throw error;
@@ -122,6 +125,12 @@ export function openIdentityStore({ path, now = Date.now, sessionMs = 900_000 })
   }
 
   return Object.freeze({
+    receiptWriter: Object.freeze({ begin: receipts.begin, conclude: receipts.conclude }),
+    listReceipts(session, before) {
+      const actor = principal(session);
+      if (!actor) throw new Error("Unauthorized");
+      return receipts.list(actor.name, before);
+    },
     // Keep bootstrap in owner-operated code. Public callers may only register members.
     bootstrap: (name, password) => create(name, password, "admin"),
     register: (name, password) => create(name, password, "member"),

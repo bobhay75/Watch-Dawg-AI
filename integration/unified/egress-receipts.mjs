@@ -14,6 +14,7 @@ export function createEgressReceipts(db, { now = Date.now, newId = randomUUID } 
       state TEXT NOT NULL CHECK(state IN ('pending', 'http_response', 'unconfirmed')),
       concluded_at INTEGER, http_status INTEGER
     ) STRICT;
+    CREATE INDEX IF NOT EXISTS egress_receipts_actor ON egress_receipts(actor);
   `);
   const insert = db.prepare(`
     INSERT INTO egress_receipts (id, initiated_at, actor, recipient, destination, purpose,
@@ -24,7 +25,24 @@ export function createEgressReceipts(db, { now = Date.now, newId = randomUUID } 
     UPDATE egress_receipts SET state=?, concluded_at=?, http_status=?
     WHERE id=? AND state='pending'
   `);
+  const pageSize = 25;
+  const page = db.prepare(`
+    SELECT id, initiated_at, actor, recipient, destination, purpose, data_category,
+           bytes, body_sha256, state, concluded_at, http_status
+    FROM egress_receipts WHERE actor=? AND rowid<=coalesce(
+      (SELECT rowid-1 FROM egress_receipts WHERE actor=? AND id=?), 9223372036854775807
+    )
+    ORDER BY rowid DESC LIMIT ?
+  `);
+  const hasCursor = db.prepare("SELECT 1 FROM egress_receipts WHERE actor=? AND id=?");
   return Object.freeze({
+    list(principal, before = null) {
+      if (before !== null && !hasCursor.get(principal, before)) throw new Error("Invalid receipt cursor");
+      const receipts = page.all(principal, principal, before, pageSize + 1);
+      const more = receipts.length > pageSize;
+      if (more) receipts.pop();
+      return { receipts, nextCursor: more ? receipts.at(-1).id : null };
+    },
     begin({ principal, recipient, destination, purpose, dataCategory, body }) {
       if (![principal, recipient, purpose, dataCategory].every(publicField) || typeof body !== "string") {
         throw new Error("Complete egress attribution is required");

@@ -1,10 +1,12 @@
+import { renderReceiptHistory } from "./receipt-view.mjs";
+
 // Mount behind HTTPS with the proxy configured to preserve the canonical Host.
 const cookieName = "__Host-trust_worthy_session";
 const cookieAttributes = "Path=/; Secure; HttpOnly; SameSite=Strict";
 const errorStatuses = new Map([
   ["Invalid credentials", 401], ["Invalid recovery", 401], ["Unauthorized", 401],
   ["Denied", 403], ["Rate limited", 429], ["Invalid account name", 400],
-  ["Invalid password", 400], ["Invalid grant", 400], ["Invalid account change", 400],
+  ["Invalid receipt cursor", 400], ["Invalid password", 400], ["Invalid grant", 400], ["Invalid account change", 400],
   ["Account unavailable", 409], ["Session capacity", 429], ["Unavailable", 503],
   ["Writes disabled in prototype", 403]
 ]);
@@ -91,6 +93,26 @@ export function createIdentityHandler({ origin, basePath = "/ai/api", service })
         const principal = service.principal(session);
         if (!principal) throw new HttpError(401, "Unauthorized");
         response.end(JSON.stringify(principal));
+        return;
+      }
+      const receiptRoute = route.split("?", 1)[0];
+      if (request.method === "GET" && ["/receipts", "/receipts/view"].includes(receiptRoute)) {
+        const query = new URLSearchParams(route.split("?").slice(1).join("?"));
+        const before = query.get("before");
+        if ([...query].length > 1 || (query.size && !before) ||
+            (before && !/^[a-f0-9-]{36}$/.test(before))) {
+          throw new HttpError(400, "Invalid receipt cursor");
+        }
+        const page = service.listReceipts(session, before);
+        if (receiptRoute === "/receipts/view") {
+          const html = renderReceiptHistory(page, basePath + receiptRoute);
+          response.setHeader("Content-Type", "text/html; charset=utf-8");
+          response.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+          response.setHeader("Referrer-Policy", "no-referrer");
+          response.end(html);
+        } else {
+          response.end(JSON.stringify(page));
+        }
         return;
       }
       const mutate = mutations.get(route);

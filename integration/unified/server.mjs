@@ -10,8 +10,8 @@ const adapters = Object.freeze({
   }
 });
 
-export function createUnifiedServer({ origin, path, basePath, now, sessionMs }) {
-  const service = openPersistentService({ path, now, sessionMs, adapters });
+export function createUnifiedServer({ origin, path, basePath, now, sessionMs, configureAdapters }) {
+  const service = openPersistentService({ path, now, sessionMs, adapters, configureAdapters });
   try {
     const handler = createIdentityHandler({ origin, basePath, service });
     const server = createServer({

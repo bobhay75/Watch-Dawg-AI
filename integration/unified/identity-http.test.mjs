@@ -5,12 +5,24 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { createLiveRead } from "./live-adapter.mjs";
 import { createUnifiedServer } from "./server.mjs";
 
 test("same-origin account API gates real Watch-Dawg audits and revokes cookies", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "unified-http-"));
   const origin = "https://trust.example";
-  const { server, service } = createUnifiedServer({ origin, path: join(directory, "identity.sqlite") });
+  const endpoint = "https://proof.example/status";
+  const { server, service } = createUnifiedServer({
+    origin,
+    path: join(directory, "identity.sqlite"),
+    configureAdapters: (receipts) => ({
+      proof: { status: createLiveRead({
+        receipts, url: endpoint, allowedUrls: [endpoint], token: "fixture",
+        recipient: "Evidence operator", purpose: "Check <availability>", dataCategory: "status query",
+        fetcher: async () => new Response('{"available":true}')
+      }) }
+    })
+  });
   server.listen(0, "127.0.0.1");
   t.after(async () => {
     await new Promise((resolve) => server.close(resolve));
@@ -34,7 +46,9 @@ test("same-origin account API gates real Watch-Dawg audits and revokes cookies",
         const chunks = [];
         res.on("data", (chunk) => chunks.push(chunk));
         res.on("end", () => resolve({
-          status: res.statusCode, headers: res.headers, data: JSON.parse(Buffer.concat(chunks))
+          status: res.statusCode, headers: res.headers,
+          data: res.headers["content-type"].startsWith("text/html")
+            ? Buffer.concat(chunks).toString("utf8") : JSON.parse(Buffer.concat(chunks))
         }));
         res.on("error", reject);
       });
@@ -69,6 +83,25 @@ test("same-origin account API gates real Watch-Dawg audits and revokes cookies",
   const ownerCookie = ownerLogin.headers["set-cookie"][0].split("; ")[0];
   assert.equal((await call("/admin/capability", { cookie: ownerCookie, input: grant })).status, 200);
   assert.equal((await call("/dispatch", { cookie, input: audit })).data.result.status, "VERIFIED");
+  assert.equal((await call("/receipts")).status, 401);
+  assert.deepEqual((await call("/receipts", { cookie })).data, { receipts: [], nextCursor: null });
+  assert.equal((await call("/admin/capability", {
+    cookie: ownerCookie, input: { ...grant, capability: "proof:status" }
+  })).status, 200);
+  const proof = { module: "proof", action: "status", input: "private test body" };
+  assert.equal((await call("/dispatch", { cookie, input: proof })).status, 200);
+  const receipt = (await call("/receipts", { cookie })).data.receipts[0];
+  assert.equal(receipt.actor, "member");
+  assert.equal(receipt.destination, endpoint);
+  assert.equal(receipt.http_status, 200);
+  const view = await call("/receipts/view", { cookie });
+  assert.equal(view.status, 200);
+  assert.match(view.headers["content-security-policy"], /default-src 'none'/);
+  assert.match(view.data, /Check &lt;availability&gt;/);
+  assert.doesNotMatch(view.data, /Check <availability>/);
+  assert.doesNotMatch(JSON.stringify(receipt), /private test body|fixture/);
+  assert.deepEqual((await call("/receipts", { cookie: ownerCookie })).data.receipts, []);
+  assert.equal((await call("/receipts?before=" + receipt.id, { cookie: ownerCookie })).status, 400);
   assert.equal((await call("/logout", { cookie, input: {}, caller: "https://other.example" })).status, 403);
   assert.equal((await call("/logout", { cookie, input: {} })).status, 200);
   assert.equal((await call("/session", { cookie })).status, 401);

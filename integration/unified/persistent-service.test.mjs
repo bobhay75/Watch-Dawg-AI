@@ -36,10 +36,17 @@ test("identities, authorization and security events survive reopening the servic
   await assert.rejects(service.dispatch(owner, request), /Denied/);
   assert.throws(() => service.setCapability(member, "member", "proof:status", true), /Denied/);
   service.setCapability(owner, "member", "proof:status", true);
+  const receipt = service.receiptWriter.begin({
+    principal: "member", recipient: "Evidence operator", destination: "https://proof.example/status",
+    purpose: "Check availability", dataCategory: "status query", body: "test request"
+  });
 
   service.close();
   service = openPersistentService(options);
   assert.equal(statSync(path).mode & 0o777, 0o600);
+  assert.equal(service.listReceipts(member).receipts[0].id, receipt);
+  assert.equal(service.listReceipts(member).receipts[0].state, "pending");
+  assert.deepEqual(service.listReceipts(owner).receipts, []);
   assert.equal(await service.dispatch(member, request), "member");
   service.setCapability(owner, "member", "proof:status", false);
   await assert.rejects(service.dispatch(member, request), /Denied/);
