@@ -1,0 +1,11 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createGateway} from "./registry.mjs";
+const request={principal:"operator",module:"proof",action:"status"};
+const adapters={proof:{status:{effect:"read",run:()=>({ok:true})},write:{effect:"write",run:()=>{throw Error("must not execute")}}}};
+test("requires authorization provider",()=>assert.throws(()=>createGateway()));
+test("denies unauthorized",async()=>assert.rejects(createGateway({authorize:()=>false,adapters}).dispatch(request),/Denied/));
+test("permits authorized registered read",async()=>assert.deepEqual(await createGateway({authorize:()=>true,adapters}).dispatch(request),{ok:true}));
+test("blocks writes",async()=>assert.rejects(createGateway({authorize:()=>true,adapters}).dispatch({...request,action:"write"}),/Writes disabled/));
+test("blocks unregistered actions",async()=>assert.rejects(createGateway({authorize:()=>true,adapters}).dispatch({...request,action:"toString"}),/Unavailable/));
+test("blocks missing principal",async()=>assert.rejects(createGateway({authorize:()=>true,adapters}).dispatch({...request,principal:null}),/Denied/));
