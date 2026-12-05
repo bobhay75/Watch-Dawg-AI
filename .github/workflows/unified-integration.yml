@@ -1,0 +1,17 @@
+name: Unified integration
+on:
+  push:
+    branches: [integration/unified-agentic-platform]
+  pull_request:
+    paths: ['integration/unified/**', '.github/workflows/unified-integration.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test integration/unified/*.test.mjs
