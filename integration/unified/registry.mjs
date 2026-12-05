@@ -1,5 +1,5 @@
 // Private orchestration prototype; not an upstream Agentic Web manifest.
-const modules = Object.freeze(["proof","gods-eye","unveiled","grow-vault","recovery-shield","me-u","prosper","commerce"]);
+const modules = Object.freeze(["watch-dawg","proof","gods-eye","unveiled","grow-vault","recovery-shield","me-u","prosper","commerce"]);
 export function createGateway({authorize, adapters = {}} = {}) {
   if (typeof authorize !== "function") throw new TypeError("Authorization required");
   return Object.freeze({
