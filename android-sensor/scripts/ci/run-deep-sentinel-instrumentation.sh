@@ -4,18 +4,45 @@ set -u
 results_dir="app/build/outputs/androidTest-results/connected"
 mkdir -p "$results_dir" || exit 1
 fixture_dir=$(mktemp -d) || exit 1
-trap 'rm -rf -- "$fixture_dir"' EXIT
+observer_pid=
+cleanup() {
+  if [ -n "$observer_pid" ]; then
+    kill "$observer_pid" 2>/dev/null || true
+    wait "$observer_pid" 2>/dev/null || true
+  fi
+  rm -rf -- "$fixture_dir"
+}
+trap cleanup EXIT
 fixture_aar="$fixture_dir/hev-socks5-tunnel.aar"
 curl -fsSL --retry 2 --max-time 90 \
   https://github.com/heiher/hev-socks5-tunnel/releases/download/2.20.0/hev-socks5-tunnel.aar \
   -o "$fixture_aar" || exit 1
 printf '%s  %s\n' ae8a2e96b80b4eccccd037805a4bb4a278090c89dbcae8bc6fcb7634e9a255b9 "$fixture_aar" \
   | sha256sum -c - || exit 1
+python3 scripts/ci/netguard-egress-observer.py "$fixture_dir" &
+observer_pid=$!
+for attempt in {1..50}; do
+  [ -f "$fixture_dir/ready" ] && break
+  kill -0 "$observer_pid" 2>/dev/null || exit 1
+  sleep 0.1
+done
+[ -f "$fixture_dir/ready" ] || exit 1
 adb logcat -c
 
 gradle --no-daemon --stacktrace "-PnetGuardFixtureAar=$fixture_aar" \
   :netguard-fixture:installCompetitor :app:connectedDebugAndroidTest :netguard-fixture:connectedDebugAndroidTest
 result=$?
+if [ -f "$fixture_dir/active" ]; then
+  echo "The host received protected fixture traffic" >&2
+  result=1
+fi
+if [ "$result" -eq 0 ] && { [ ! -f "$fixture_dir/before" ] || [ ! -f "$fixture_dir/after" ]; }; then
+  echo "The host did not observe both direct-path controls" >&2
+  result=1
+fi
+if [ "$result" -eq 0 ]; then
+  echo "The host observed direct controls before and after the VPN and no protected probe."
+fi
 if [ "$result" -ne 0 ]; then
   adb logcat -b crash -d -v threadtime | tee "$results_dir/instrumentation-crash-log.txt" || true
   adb logcat -b all -d -v threadtime > "$results_dir/instrumentation-logcat.txt" || true

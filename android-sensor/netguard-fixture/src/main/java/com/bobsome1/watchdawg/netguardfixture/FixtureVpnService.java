@@ -15,6 +15,7 @@ import android.util.Log;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public class FixtureVpnService extends VpnService {
     static final String IPV4_DESTINATION = "198.51.100.7";
@@ -24,6 +25,11 @@ public class FixtureVpnService extends VpnService {
     private static final String CHANNEL = "netguard-fixture";
     static volatile ParcelFileDescriptor tunnel;
     static volatile boolean revoked;
+    static final String ACTION_EGRESS_TEST = "com.bobsome1.watchdawg.netguardfixture.EGRESS_TEST";
+    static final String EGRESS_TEST_HOST = "10.0.2.2";
+    static final int EGRESS_TEST_PORT = 51883;
+    static final AtomicInteger egressObservations = new AtomicInteger();
+    private boolean egressTest;
     private volatile boolean stopping;
     private volatile Thread reader;
 
@@ -43,7 +49,7 @@ public class FixtureVpnService extends VpnService {
                 .setSmallIcon(android.R.drawable.stat_sys_warning)
                 .build());
         try {
-            establishFixture();
+            establishFixture(intent != null && ACTION_EGRESS_TEST.equals(intent.getAction()));
             if (tunnel == null) {
                 stopSelf();
             } else if (reader == null || !reader.isAlive()) {
@@ -58,18 +64,22 @@ public class FixtureVpnService extends VpnService {
         return START_NOT_STICKY;
     }
 
-    private synchronized void establishFixture() throws android.content.pm.PackageManager.NameNotFoundException {
+    private synchronized void establishFixture(boolean forEgressTest)
+            throws android.content.pm.PackageManager.NameNotFoundException {
         if (tunnel == null) {
             revoked = false;
-            tunnel = new Builder()
+            egressTest = forEgressTest;
+            egressObservations.set(0);
+            Builder builder = new Builder()
                     .setSession("NetGuard fixture")
                     .setMtu(1500)
                     .addAddress("198.18.0.1", 32)
                     .addAddress("fd00::1", 128)
                     .addAllowedApplication(getPackageName())
                     .addRoute(IPV4_DESTINATION, 32)
-                    .addRoute(IPV6_DESTINATION, 128)
-                    .establish();
+                    .addRoute(IPV6_DESTINATION, 128);
+            if (egressTest) builder.addRoute(EGRESS_TEST_HOST, 32);
+            tunnel = builder.establish();
         }
     }
 
@@ -127,8 +137,12 @@ public class FixtureVpnService extends VpnService {
                 }
                 int length = Os.read(poll.fd, packet, 0, packet.length);
                 if (length <= 0) continue;
-                Flow flow = parseUdpFlow(packet, length);
+                Flow flow = parseUdpFlow(packet, length, egressTest);
                 if (flow == null) continue;
+                if (egressTest && flow.remote.getPort() == EGRESS_TEST_PORT) {
+                    egressObservations.incrementAndGet();
+                    continue;
+                }
                 int owner = getSystemService(ConnectivityManager.class).getConnectionOwnerUid(
                         OsConstants.IPPROTO_UDP, flow.local, flow.remote);
                 Intent evidence = new Intent(ACTION_FLOW).setPackage(getPackageName())
@@ -144,7 +158,7 @@ public class FixtureVpnService extends VpnService {
         }
     }
 
-    private static Flow parseUdpFlow(byte[] packet, int size) throws Exception {
+    private static Flow parseUdpFlow(byte[] packet, int size, boolean forEgressTest) throws Exception {
         if (size < 28) return null;
         int version = (packet[0] >>> 4) & 0x0f;
         int addressOffset;
@@ -174,11 +188,14 @@ public class FixtureVpnService extends VpnService {
         System.arraycopy(packet, version == 4 ? 12 : 8, source, 0, addressLength);
         System.arraycopy(packet, addressOffset, destination, 0, addressLength);
         InetAddress destinationAddress = InetAddress.getByAddress(destination);
-        if (!destinationAddress.equals(InetAddress.getByName(IPV4_DESTINATION))
-                && !destinationAddress.equals(InetAddress.getByName(IPV6_DESTINATION))) return null;
         int sourcePort = u16(packet, transportOffset);
         int destinationPort = u16(packet, transportOffset + 2);
-        if (sourcePort == 0 || destinationPort != 5300) return null;
+        boolean attribution = destinationPort == 5300
+                && (destinationAddress.equals(InetAddress.getByName(IPV4_DESTINATION))
+                || destinationAddress.equals(InetAddress.getByName(IPV6_DESTINATION)));
+        boolean egress = forEgressTest && destinationPort == EGRESS_TEST_PORT
+                && destinationAddress.equals(InetAddress.getByName(EGRESS_TEST_HOST));
+        if (sourcePort == 0 || (!attribution && !egress)) return null;
         return new Flow(new InetSocketAddress(InetAddress.getByAddress(source), sourcePort),
                 new InetSocketAddress(destinationAddress, destinationPort));
     }

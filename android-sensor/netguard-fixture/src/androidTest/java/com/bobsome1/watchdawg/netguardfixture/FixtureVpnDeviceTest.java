@@ -27,7 +27,9 @@ import android.widget.Button;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -79,9 +81,68 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
             assertWorkerDeathRemovesVpn(activity, connectivity);
             assertSettingsRevocation(activity, connectivity, ui);
             assertSecondVpnNeedsConsent(activity, connectivity, ui);
+            assertEgressObservedOnlyOutsideVpn(activity, connectivity, ui);
         } finally {
             getInstrumentation().runOnMainSync(activity::stopVpn);
         }
+    }
+
+    private void assertEgressObservedOnlyOutsideVpn(FixtureVpnActivity activity,
+            ConnectivityManager connectivity, UiAutomation ui) throws Exception {
+        findUiText(ui, activity.getPackageName(), "Request fixture VPN", false);
+        assertFalse("The first egress control requires no active VPN", isVpnActive(connectivity));
+        assertDirectEcho("NETGUARD-BEFORE");
+        getInstrumentation().runOnMainSync(() -> {
+            assertNull("Existing fixture consent is required", VpnService.prepare(activity));
+            activity.startForegroundService(new Intent(activity, FixtureVpnService.class)
+                    .setAction(FixtureVpnService.ACTION_EGRESS_TEST));
+        });
+        assertTrue("Android did not activate the egress fixture", awaitVpn(connectivity, true));
+        try (DatagramSocket socket = new DatagramSocket()) {
+            InetAddress host = InetAddress.getByName(FixtureVpnService.EGRESS_TEST_HOST);
+            socket.connect(host, FixtureVpnService.EGRESS_TEST_PORT);
+            byte[] probe = "NETGUARD-ACTIVE".getBytes(StandardCharsets.US_ASCII);
+            socket.setSoTimeout(300);
+            long deadline = SystemClock.elapsedRealtime() + 5000;
+            do {
+                socket.send(new DatagramPacket(probe, probe.length));
+                try {
+                    socket.receive(new DatagramPacket(new byte[64], 64));
+                    fail("The host replied to a protected probe");
+                } catch (SocketTimeoutException expected) {
+                    // The CI host independently checks that it never received the probe.
+                }
+            } while (FixtureVpnService.egressObservations.get() == 0
+                    && SystemClock.elapsedRealtime() < deadline);
+            assertTrue("The fixture must observe the probe on its TUN interface",
+                    FixtureVpnService.egressObservations.get() > 0);
+        }
+        click(activity, "Stop fixture VPN");
+        assertTrue("The second egress control requires VPN teardown", awaitVpn(connectivity, false));
+        assertDirectEcho("NETGUARD-AFTER");
+    }
+
+    private static void assertDirectEcho(String phase) throws Exception {
+        byte[] expected = phase.getBytes(StandardCharsets.US_ASCII);
+        DatagramPacket reply = new DatagramPacket(new byte[64], 64);
+        try (DatagramSocket socket = new DatagramSocket()) {
+            socket.connect(InetAddress.getByName(FixtureVpnService.EGRESS_TEST_HOST),
+                    FixtureVpnService.EGRESS_TEST_PORT);
+            socket.setSoTimeout(400);
+            long deadline = SystemClock.elapsedRealtime() + 5000;
+            do {
+                socket.send(new DatagramPacket(expected, expected.length));
+                try {
+                    socket.receive(reply);
+                    assertTrue("The loopback observer must echo " + phase,
+                            Arrays.equals(expected, Arrays.copyOf(reply.getData(), reply.getLength())));
+                    return;
+                } catch (SocketTimeoutException expectedTimeout) {
+                    // Allow the emulator's underlying route to settle after VPN teardown.
+                }
+            } while (SystemClock.elapsedRealtime() < deadline);
+        }
+        fail("The emulator host did not echo " + phase);
     }
 
     private void assertSecondVpnNeedsConsent(FixtureVpnActivity activity, ConnectivityManager connectivity,

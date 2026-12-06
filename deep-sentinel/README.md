@@ -162,10 +162,10 @@ gradle -PnetGuardFixtureAar=/absolute/path/to/hev-socks5-tunnel.aar \
 ```
 
 Run the platform cases on a fresh disposable emulator with no active VPN and
-no previously granted fixture VPN consent. Install the peer before starting
-the instrumented fixture:
+no previously granted fixture VPN consent. The CI runner verifies the fixture
+AAR checksum, starts the loopback egress observer, and installs the peer before
+starting instrumentation:
 
 ```sh
-gradle -PnetGuardFixtureAar=/absolute/path/to/hev-socks5-tunnel.aar \
-  :netguard-fixture:installCompetitor :netguard-fixture:connectedDebugAndroidTest
+bash scripts/ci/run-deep-sentinel-instrumentation.sh
 ```
