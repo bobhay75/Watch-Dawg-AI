@@ -280,6 +280,7 @@ class NetGuardProbeService : VpnService() {
         outbound.retireWhere { !hasFlowLease(it) }
         if (policy?.activeTemporaryAuthorizationCount() != 0) return
         closeRelaySocket()
+        relayLeaseStarted = false
         relayExpired = true
     }
 
@@ -357,7 +358,7 @@ class NetGuardProbeService : VpnService() {
         private val ipv4Host = InetAddress.getByAddress(byteArrayOf(10, 0, 2, 2))
         private val ipv6Loopback = InetAddress.getByAddress(ByteArray(16).apply { this[15] = 1 })
         private const val CHANNEL = "netguard-authorization-test"
-        private const val LEASE_MILLIS = 5500L
+        const val LEASE_MILLIS = 5500L
         private const val MAX_RELAY_FLOWS = 2
         private const val RELAY_MTU = 1500
         private const val RELAY_IDLE_MILLIS = 15_000L

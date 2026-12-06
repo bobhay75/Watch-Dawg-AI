@@ -8,10 +8,13 @@ import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.VpnService;
 import android.os.Build;
+import android.os.ParcelFileDescriptor;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.test.ActivityInstrumentationTestCase2;
 import android.view.accessibility.AccessibilityNodeInfo;
 
+import java.io.InputStream;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.Inet6Address;
@@ -60,7 +63,7 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
                 assertDecision(vpn, destination, NetGuardProbeService.ALLOWED_PORT, "ALLOWED_BY_RULE");
                 assertDecision(vpn, destination, NetGuardProbeService.ALLOWED_PORT + 1, "DEFAULT_DENY");
             }
-            assertRelayLifecycle(activity, service, vpn);
+            assertRelayLifecycle(activity, service, vpn, ui);
             assertDecision(vpn, NetGuardProbeService.IPV4, NetGuardProbeService.ALLOWED_PORT, "ALLOWED_BY_RULE");
         } finally {
             getInstrumentation().runOnMainSync(() ->
@@ -69,7 +72,7 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
         }
     }
 
-    private void assertRelayLifecycle(DeepSentinelActivity activity, Intent service, Network vpn)
+    private void assertRelayLifecycle(DeepSentinelActivity activity, Intent service, Network vpn, UiAutomation ui)
             throws Exception {
         InetAddress target = InetAddress.getByName(NetGuardProbeService.RELAY_HOST);
         InetSocketAddress localObserver = new InetSocketAddress(InetAddress.getByName("::1"),
@@ -98,12 +101,7 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
             assertRelayDenied(ipv6, dnsQuery("fixture", 0x48), "DEFAULT_DENY");
             assertObserverSawNoRevokedIpv6(observer);
 
-            getInstrumentation().runOnMainSync(() -> activity.startService(
-                    new Intent(service).setAction(NetGuardProbeService.START_RELAY_LEASE)
-                            .putExtra(NetGuardProbeService.LOCAL_PORT, sender.getLocalPort())
-                            .putExtra(NetGuardProbeService.PEER_PORT, peer.getLocalPort())));
-            awaitRelayState("The foreground fixture must acquire a temporary lease",
-                    () -> NetGuardProbeService.relayLeaseStarted);
+            startLeases(activity, service, sender, peer);
             assertReply(sender, "NETGUARD-LEASE", "NETGUARD-LEASE-RETURN");
             assertReply(peer, "NETGUARD-LEASE-PEER", "NETGUARD-PEER-RETURN");
             getInstrumentation().runOnMainSync(() -> activity.startService(
@@ -119,6 +117,46 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
                     () -> NetGuardProbeService.relayExpired);
             assertRelayDenied(sender, "NETGUARD-EXPIRED");
             assertRelayDenied(peer, "NETGUARD-EXPIRED-PEER");
+
+            long renewalStarted = SystemClock.elapsedRealtime();
+            startLeases(activity, service, sender, peer);
+            assertReply(sender, "NETGUARD-LEASE", "NETGUARD-LEASE-RETURN");
+            assertReply(peer, "NETGUARD-LEASE-PEER", "NETGUARD-PEER-RETURN");
+            PowerManager power = activity.getSystemService(PowerManager.class);
+            try {
+                runShell(ui, "input keyevent KEYCODE_SLEEP");
+                awaitRelayState("Android must turn the screen off and retire the idle relay",
+                        () -> !power.isInteractive() && NetGuardProbeService.relayExpired);
+                assertTrue("Revocation must occur before the temporary leases normally expire",
+                        SystemClock.elapsedRealtime() - renewalStarted < NetGuardProbeService.LEASE_MILLIS);
+            } finally {
+                runShell(ui, "input keyevent KEYCODE_WAKEUP");
+                runShell(ui, "wm dismiss-keyguard");
+            }
+            awaitRelayState("Android must wake", power::isInteractive);
+            waitForProbeActivity(ui, activity.getPackageName());
+            assertRelayDenied(sender, "NETGUARD-EXPIRED");
+            assertRelayDenied(peer, "NETGUARD-EXPIRED-PEER");
+        }
+    }
+
+    private void startLeases(DeepSentinelActivity activity, Intent service, DatagramSocket sender,
+            DatagramSocket peer) {
+        getInstrumentation().runOnMainSync(() -> activity.startService(
+                new Intent(service).setAction(NetGuardProbeService.START_RELAY_LEASE)
+                        .putExtra(NetGuardProbeService.LOCAL_PORT, sender.getLocalPort())
+                        .putExtra(NetGuardProbeService.PEER_PORT, peer.getLocalPort())));
+        awaitRelayState("The foreground fixture must acquire a temporary lease",
+                () -> NetGuardProbeService.relayLeaseStarted);
+    }
+
+    private static void runShell(UiAutomation ui, String command) throws Exception {
+        ParcelFileDescriptor output = ui.executeShellCommand(command);
+        try (InputStream stream = new ParcelFileDescriptor.AutoCloseInputStream(output)) {
+            byte[] buffer = new byte[256];
+            while (stream.read(buffer) != -1) {
+                // Drain stdout so the command finishes before the next action.
+            }
         }
     }
 
