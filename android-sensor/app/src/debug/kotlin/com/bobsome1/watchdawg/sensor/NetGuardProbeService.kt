@@ -188,26 +188,23 @@ class NetGuardProbeService : VpnService() {
         val callback = object : ConnectivityManager.NetworkCallback() {
             private val usable = mutableMapOf<Network, Boolean>()
 
-            override fun onAvailable(network: Network) = revokeUpstreamFlows(arrival = true)
+            override fun onAvailable(network: Network) = updateCurrentUpstream {
+                revokeUpstreamFlows(arrival = true)
+            }
 
-            override fun onLost(network: Network) {
+            override fun onLost(network: Network) = updateCurrentUpstream {
                 usable.remove(network)
-                synchronized(relayLock) {
-                    relayIpv4Upstreams.remove(network)
-                    revokeUpstreamFlows(arrival = false)
-                }
+                relayIpv4Upstreams.remove(network)
+                revokeUpstreamFlows(arrival = false)
             }
 
-            override fun onLinkPropertiesChanged(network: Network, links: LinkProperties) {
-                if (upstreamCallback !== this) return
-                synchronized(relayLock) {
-                    val hasRoute = links.routes.any { it.matches(relayIpv4HostAddress) }
-                    val changed = if (hasRoute) relayIpv4Upstreams.add(network) else relayIpv4Upstreams.remove(network)
-                    if (changed) revokeUpstreamFlows(arrival = false)
-                }
+            override fun onLinkPropertiesChanged(network: Network, links: LinkProperties) = updateCurrentUpstream {
+                val hasRoute = links.routes.any { it.matches(relayIpv4HostAddress) }
+                val changed = if (hasRoute) relayIpv4Upstreams.add(network) else relayIpv4Upstreams.remove(network)
+                if (changed) revokeUpstreamFlows(arrival = false)
             }
 
-            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) = updateCurrentUpstream {
                 val currentlyUsable = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
                     (Build.VERSION.SDK_INT < 28 ||
                         capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED))
@@ -215,20 +212,23 @@ class NetGuardProbeService : VpnService() {
                 if (previous != null && previous != currentlyUsable) revokeUpstreamFlows(arrival = false)
             }
 
-            private fun revokeUpstreamFlows(arrival: Boolean) {
-                if (upstreamCallback !== this) return
+            private fun updateCurrentUpstream(update: () -> Unit) {
                 synchronized(relayLock) {
-                    val hadActiveLease = relayUsesLease && (policy?.activeTemporaryAuthorizationCount() ?: 0) > 0
-                    policy?.revokeAllTemporaryAuthorizations()
-                    outbound.retireWhere { true }
-                    expireRelayIfNeeded()
-                    if (arrival) relayUpstreamArrivals++
-                    else if (hadActiveLease) relayUpstreamLeaseRevoked = true
+                    if (upstreamCallback === this) update()
                 }
+            }
+
+            private fun revokeUpstreamFlows(arrival: Boolean) {
+                val hadActiveLease = relayUsesLease && (policy?.activeTemporaryAuthorizationCount() ?: 0) > 0
+                policy?.revokeAllTemporaryAuthorizations()
+                outbound.retireWhere { true }
+                expireRelayIfNeeded()
+                if (arrival) relayUpstreamArrivals++
+                else if (hadActiveLease) relayUpstreamLeaseRevoked = true
             }
         }
         connectivity.registerNetworkCallback(request, callback, Handler(Looper.getMainLooper()))
-        upstreamCallback = callback
+        synchronized(relayLock) { upstreamCallback = callback }
     }
 
     private fun readPackets(descriptor: ParcelFileDescriptor, gate: NetGuardPacketGate, policy: NetGuardPolicy) {
@@ -489,8 +489,8 @@ class NetGuardProbeService : VpnService() {
     }
 
     private fun stopProbe() {
-        upstreamCallback?.let {
-            upstreamCallback = null
+        val callback = synchronized(relayLock) { upstreamCallback.also { upstreamCallback = null } }
+        callback?.let {
             getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it)
         }
         val descriptor = tunnel
