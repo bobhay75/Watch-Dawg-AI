@@ -23,6 +23,14 @@ internal class NetGuardPolicyTrust(context: Context) {
         val fingerprint get() = DeviceIdentity.sha256Hex(key.encoded)
     }
 
+    data class ReviewedPolicy(
+        val signerFingerprint: String,
+        val minimumRevision: Long,
+        val previousRevision: Long?,
+        val revision: Long,
+        val payloadFingerprint: String,
+    )
+
     private val base = File(context.noBackupFilesDir, "deep-sentinel-netguard-trust-v1")
     private val file = AtomicFile(base)
     private val rules = File(context.noBackupFilesDir, "deep-sentinel-netguard-rules-v1")
@@ -81,21 +89,26 @@ internal class NetGuardPolicyTrust(context: Context) {
         check(stored.minimumRevision == checked.minimumRevision && stored.fingerprint == checked.fingerprint)
     }
 
-    fun reviewPolicy(expected: Enrollment, payload: ByteArray, signature: ByteArray): Long? = synchronized(lock) {
+    fun reviewPolicy(expected: Enrollment, payload: ByteArray, signature: ByteArray): ReviewedPolicy? = synchronized(lock) {
         val enrolled = read() ?: return null
         if (enrolled.fingerprint != expected.fingerprint || enrolled.minimumRevision != expected.minimumRevision) return null
-        openPolicyStore(enrolled).reviewRevision(payload, signature)
+        if (payload.size !in 1..NetGuardPolicy.MAX_SIGNED_PAYLOAD_BYTES) return null
+        val stable = payload.copyOf()
+        val store = openPolicyStore(enrolled)
+        val previous = store.verifiedRevision()
+        val revision = store.reviewRevision(stable, signature) ?: return null
+        ReviewedPolicy(enrolled.fingerprint, enrolled.minimumRevision, previous, revision, DeviceIdentity.sha256Hex(stable))
     }
 
-    @JvmOverloads
-    fun importPolicy(expectedSigner: String, payload: ByteArray, signature: ByteArray,
-        expectedRevision: Long? = null, expectedMinimumRevision: Long? = null): Long? = synchronized(lock) {
+    fun importPolicy(review: ReviewedPolicy, payload: ByteArray, signature: ByteArray): Long? = synchronized(lock) {
+        if (payload.size !in 1..NetGuardPolicy.MAX_SIGNED_PAYLOAD_BYTES) return null
+        val stable = payload.copyOf()
+        if (DeviceIdentity.sha256Hex(stable) != review.payloadFingerprint) return null
         val enrolled = read() ?: return null
-        if (enrolled.fingerprint != expectedSigner) return null
-        if (expectedMinimumRevision != null && enrolled.minimumRevision != expectedMinimumRevision) return null
+        if (enrolled.fingerprint != review.signerFingerprint || enrolled.minimumRevision != review.minimumRevision) return null
         val store = openPolicyStore(enrolled)
-        if (expectedRevision != null && store.reviewRevision(payload, signature) != expectedRevision) return null
-        if (!store.install(payload, signature)) return null
+        if (store.verifiedRevision() != review.previousRevision || store.reviewRevision(stable, signature) != review.revision) return null
+        if (!store.install(stable, signature)) return null
         store.verifiedRevision()
     }
 

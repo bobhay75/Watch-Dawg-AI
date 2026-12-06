@@ -118,6 +118,8 @@ confirmed values in app-private storage outside backups. App-private storage
 replacement can still roll back local files. The same screen can import exact
 signed JSON and its Base64 signature against the enrolled signer and revision
 floor. The confirmation shows the verified revision and policy fingerprint.
+It expires if the enrolled signer, revision floor, or staged revision changes
+before the owner confirms.
 Reopening the signer screen verifies the saved snapshot and shows its
 revision or an integrity error. Before staging the first policy, an authenticated
 owner can confirm a replacement key and revision floor. Replacing the signer

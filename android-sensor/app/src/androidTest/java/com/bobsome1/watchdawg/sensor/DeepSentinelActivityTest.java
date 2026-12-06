@@ -246,21 +246,28 @@ public final class DeepSentinelActivityTest
             byte[] current = NetGuardPolicy.Companion.signedPayload(42L, java.util.Collections.emptyList());
             String fingerprint = stored.getFingerprint();
             assertNull(reopened.stagedRevision());
+            byte[] signature = signPolicyBytes(original, current);
+            NetGuardPolicyTrust.ReviewedPolicy originalReview = reopened.reviewPolicy(stored, current, signature);
+            assertNotNull(originalReview);
             reopened.replaceBeforeImport(stored, new NetGuardPolicyTrust.Enrollment(
                     (java.security.interfaces.ECPublicKey) replacement.getPublic(), 42L));
             NetGuardPolicyTrust.Enrollment corrected = reopened.read();
             assertEquals(DeviceIdentity.sha256Hex(replacement.getPublic().getEncoded()), corrected.getFingerprint());
-            assertNull(reopened.importPolicy(fingerprint, current, signPolicyBytes(original, current)));
+            assertNull(reopened.importPolicy(originalReview, current, signature));
             reopened.replaceBeforeImport(corrected, stored);
-            assertNull(reopened.importPolicy(fingerprint, older, signPolicyBytes(original, older)));
-            assertNull(reopened.importPolicy(fingerprint, current, signPolicyBytes(replacement, current)));
-            assertNull(reopened.importPolicy("0".repeat(64), current, signPolicyBytes(original, current)));
-            byte[] signature = signPolicyBytes(original, current);
-            assertEquals(Long.valueOf(42L), reopened.reviewPolicy(stored, current, signature));
+            assertNull(reopened.reviewPolicy(stored, older, signPolicyBytes(original, older)));
+            assertNull(reopened.reviewPolicy(stored, current, signPolicyBytes(replacement, current)));
+            assertEquals(42L, originalReview.getRevision());
             assertNull(reopened.stagedRevision());
-            assertNull(reopened.importPolicy(fingerprint, current, signature, 43L, 42L));
-            assertNull(reopened.importPolicy(fingerprint, current, signature, 42L, 41L));
-            assertEquals(Long.valueOf(42L), reopened.importPolicy(fingerprint, current, signature, 42L, 42L));
+            NetGuardRule differentRule = new NetGuardRule(new NetGuardAppIdentity(10123, "org.example.test", "a".repeat(64)),
+                    new NetGuardDestination(4, "192.0.2.1", 17, 5300), false, java.util.Collections.emptySet(), false);
+            byte[] altered = NetGuardPolicy.Companion.signedPayload(42L, java.util.Collections.singletonList(differentRule));
+            assertNull(reopened.importPolicy(originalReview, altered, signPolicyBytes(original, altered)));
+            byte[] next = NetGuardPolicy.Companion.signedPayload(43L, java.util.Collections.emptyList());
+            byte[] nextSignature = signPolicyBytes(original, next);
+            NetGuardPolicyTrust.ReviewedPolicy nextReview = reopened.reviewPolicy(stored, next, nextSignature);
+            assertNotNull(nextReview);
+            assertEquals(Long.valueOf(42L), reopened.importPolicy(originalReview, current, signature));
             NetGuardPolicyTrust restored = new NetGuardPolicyTrust(context);
             assertEquals(Long.valueOf(42L), restored.stagedRevision());
             try {
@@ -269,7 +276,8 @@ public final class DeepSentinelActivityTest
             } catch (IllegalStateException expected) {
                 assertEquals(fingerprint, restored.read().getFingerprint());
             }
-            assertNull(restored.importPolicy(fingerprint, current, signPolicyBytes(original, current)));
+            assertNull(restored.importPolicy(originalReview, current, signature));
+            assertNull(restored.importPolicy(nextReview, next, nextSignature));
             File snapshot = new File(isolated, "deep-sentinel-netguard-rules-v1");
             java.nio.file.Files.write(snapshot.toPath(), new byte[] { 1, 2, 3 });
             try {

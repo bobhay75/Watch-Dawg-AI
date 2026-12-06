@@ -482,18 +482,17 @@ class DeepSentinelActivity : Activity() {
                 signed == null || signed.size !in 1..NetGuardPolicy.MAX_SIGNATURE_BYTES) {
                 showMessage("Enter the signed policy JSON and a valid Base64 signature.")
             } else {
-                runDashboardTask({ trust.reviewPolicy(enrollment, payload, signed) }) { verifiedRevision ->
+                runDashboardTask({ trust.reviewPolicy(enrollment, payload, signed) }) { reviewed ->
                     if (!content.isAttachedToWindow) return@runDashboardTask
-                    if (verifiedRevision == null) {
+                    if (reviewed == null) {
                         showMessage("Policy rejected. Check the signature, format, and revision.")
                     } else {
                         showProtectedDialog(AlertDialog.Builder(this)
-                            .setTitle("Import verified policy revision $verifiedRevision?")
-                            .setMessage("Policy SHA-256\n${DeviceIdentity.sha256Hex(payload)}")
+                            .setTitle("Import verified policy revision ${reviewed.revision}?")
+                            .setMessage("Policy SHA-256\n${reviewed.payloadFingerprint}")
                             .setPositiveButton("Import policy") { _, _ ->
                                 runDashboardTask({
-                                    trust.importPolicy(enrollment.fingerprint, payload, signed,
-                                        expectedRevision = verifiedRevision, expectedMinimumRevision = enrollment.minimumRevision)
+                                    trust.importPolicy(reviewed, payload, signed)
                                 }) { revision ->
                                     if (revision == null) showMessage("Policy rejected. Reopen the review and try again.")
                                     else {
