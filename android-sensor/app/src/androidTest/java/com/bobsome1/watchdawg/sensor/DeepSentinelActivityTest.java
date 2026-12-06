@@ -765,7 +765,11 @@ public final class DeepSentinelActivityTest
         KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
         generator.initialize(new ECGenParameterSpec("secp256r1"));
         KeyPair keys = generator.generateKeyPair();
-        byte[] payload = NetGuardPolicy.Companion.signedPayload(42L, java.util.Collections.emptyList());
+        NetGuardRule tcpLeaseRule = new NetGuardRule(
+                new NetGuardAppIdentity(10999, "org.example.uninstalled", "a".repeat(64)),
+                new NetGuardDestination(4, "192.0.2.5", 6, 51884), false,
+                java.util.Collections.emptySet(), false, false, true);
+        byte[] payload = NetGuardPolicy.Companion.signedPayload(42L, java.util.Collections.singletonList(tcpLeaseRule));
         NetGuardPolicyTrust trust = new NetGuardPolicyTrust(activity);
         try {
             tapDashboardButton(activity, "Review NetGuard policy signer");
