@@ -233,7 +233,10 @@ class NetGuardProbeService : VpnService() {
             else -> RETURN_PROBE
         }
         val reply = try {
-            NetGuardUdpTransport.receive(socket, expectedReply.size) ?: return
+            NetGuardUdpTransport.receive(socket, expectedReply.size) ?: run {
+                lastDecision = "UDP_REPLY_OVERSIZED"
+                return
+            }
         } catch (_: SocketTimeoutException) {
             return
         } catch (_: IOException) {

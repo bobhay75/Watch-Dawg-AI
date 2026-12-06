@@ -166,6 +166,23 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
         response[2] = (byte) 0x81;
         response[3] = (byte) 0x83;
         observer.setSoTimeout(5000);
+        byte[] oversized = Arrays.copyOf(response, response.length + 1);
+        FutureTask<Void> oversizedReply = observeIpv6Dns(observer, question, oversized);
+        assertRelayDenied(client, question, "UDP_REPLY_OVERSIZED");
+        oversizedReply.get(5, TimeUnit.SECONDS);
+        try {
+            client.receive(new DatagramPacket(new byte[64], 64));
+            fail("An oversized DNS reply must not be written to the tunnel");
+        } catch (SocketTimeoutException expected) {
+            // The oversized datagram was discarded before tunnel reinjection.
+        }
+
+        FutureTask<Void> validReply = observeIpv6Dns(observer, question, response);
+        assertReply(client, question, response, "IPv6 AAAA query");
+        validReply.get(5, TimeUnit.SECONDS);
+    }
+
+    private static FutureTask<Void> observeIpv6Dns(DatagramSocket observer, byte[] question, byte[] response) {
         FutureTask<Void> reply = new FutureTask<>(() -> {
             DatagramPacket probe = new DatagramPacket(new byte[64], 64);
             observer.receive(probe);
@@ -177,8 +194,7 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
             return null;
         });
         new Thread(reply, "netguard-ipv6-loopback-observer").start();
-        assertReply(client, question, response, "IPv6 AAAA query");
-        reply.get(5, TimeUnit.SECONDS);
+        return reply;
     }
 
     private static void assertObserverSawNoRevokedIpv6(DatagramSocket observer) throws Exception {
