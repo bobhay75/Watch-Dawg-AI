@@ -1,0 +1,69 @@
+# Deep Sentinel Execution Ledger
+
+**Status:** In progress; no release candidate exists.  
+**Working branch:** `deep-sentinel-v1`  
+**Starting PR:** [#38](https://github.com/bobhay75/Watch-Dawg-AI/pull/38)  
+**Target product device:** Google Pixel 7 Pro  
+**Last updated:** 2026-12-05 (America/Chicago)
+
+## Verified starting state
+
+- PR #38 is open against `main`. Its head is `adf54ef61a4b7639e47ed5fb753d87658b6ddb52`; it adds `deep-sentinel/README.md`, `policy.mjs`, and `policy.test.mjs` only.
+- The PR description identifies this as an initial isolated policy prototype. It explicitly leaves native enforcement, trusted inputs, emergency exceptions, and device validation pending.
+- The repository already contains `android-sensor`, an Android app and its own CI workflow. It is the Watch-Dawg Survival/telemetry app, not a Deep Sentinel enforcement implementation. Existing functionality must be preserved.
+- The local workspace was initially empty; the repository was cloned to the task workspace on `deep-sentinel-v1`. No uncommitted changes were present before this work.
+- No Android SDK, Gradle executable/wrapper, `adb`, or attached Pixel device is available in this environment. Android build, instrumentation, physical-device, signing, and production release claims are therefore unavailable at this stage.
+- No changes have been made to `main`, public hosting, production services, release tags, or signing configuration.
+
+## Completed in this work session
+
+1. Inspected PR #38, its changed files, repository tree, Android manifest/build configuration, and `android-sensor` workflow.
+2. Ran the existing Deep Sentinel policy tests: **9 passed, 0 failed**.
+3. Ran the repository Node test command (`npm test`): **58 passed, 0 failed**.
+4. Added `deep-sentinel/correlate.mjs`, a deterministic metadata-only correlation function. It accepts only allow-listed event types and explicit verified sources, emits `inferred_risk` findings, and does not identify people or copy payload fields into findings.
+5. Added correlation regression tests for all supported event pairs, unverified inputs, policy-violation threshold, and invalid options.
+6. Added `.github/workflows/deep-sentinel.yml` so future PR changes to this directory run the reference tests.
+7. Rewrote the Deep Sentinel README to state current limitations and separate Consumer, Managed, and Hardened expectations.
+8. Ran the updated Deep Sentinel suite: **15 passed, 0 failed** (including the new correlation tests).
+9. Re-ran the repository Node test command after the changes: **58 passed, 0 failed**; `git diff --check` passed.
+
+The new correlation tests passed locally. GitHub Actions has not yet run the new workflow, and this milestone has not yet been committed. No native capability is implemented by these reference modules.
+
+## Capability status
+
+| Area | Status | Verified basis |
+|---|---|---|
+| Reference permission policy | Implemented as synthetic-input example | 9 Node tests passed before the current edits |
+| Event correlation | Implemented as reference logic; tests pending in this session | No Android observation source or app integration |
+| Native Android UI and policy state | Not implemented | Existing Survival app does not contain Deep Sentinel modules |
+| GateKeeper permission enforcement | Unsupported | Ordinary app has no authority to revoke other apps' permissions |
+| Camera/microphone/screen/location system-wide enforcement | Unsupported in Consumer tier pending API/device verification | Device-owner APIs and coverage have not been validated |
+| NetGuard local VPN | Not implemented | No `VpnService` implementation present in starting PR |
+| GhostWatch / SignalGuard | Not implemented | No verified OS/carrier integrations in starting PR |
+| BlackBox encrypted evidence chain | Not implemented for Deep Sentinel | Existing snapshot signing is not yet shown to meet this event-log requirement |
+| Managed tier | Not implemented or provisioned | No device-owner enrollment evidence |
+| Hardened AOSP tier | Not implemented | No AOSP image, kernel integration, or device validation |
+| Release artifacts and public product page | Not started | No signed build or isolated staging verification |
+
+## Blockers and owner actions
+
+- **Physical-device acceptance:** this workspace has no `adb` or Pixel 7 Pro connection. When a test APK is ready, owner participation will be required to install and run the physical-device checklist or connect the device through an available authorized test environment. Do not treat emulator results as a substitute.
+- **Release signing:** a production signature requires an owner-controlled signing setup. Never send private signing keys or passwords in chat. A protected CI secret or locally controlled signing process must be established before a signed release can be produced.
+- Continue independent implementation and emulator/CI work while those owner actions are pending.
+
+## Next action
+
+Commit this locally validated reference milestone to `deep-sentinel-v1`, push it, and inspect the resulting CI checks. Then inspect the existing Android app integration surface and add a separate native capability/status layer that reports only what Android APIs actually enforce. Do not merge or publish until native build, security, device, and release gates pass.
+
+## Release gates not yet passed
+
+- Native Android implementation and accessible status interface.
+- Authenticated OS/owner signals, monotonic lease expiry, reboot recovery, and owner-controlled recovery.
+- Native VPN implementation and IPv4/IPv6, DNS, flow teardown, failure, network transition, and leak tests.
+- Encrypted, tamper-evident event storage with Keystore keys, retention, export, integrity verification, and redaction tests.
+- Consumer/Managed/Hardened capability truthfulness and independently verified enforcement.
+- Android unit, integration, instrumentation, static analysis, dependency, secrets, and supply-chain checks.
+- Physical Pixel 7 Pro, emergency-call, accessibility, battery/performance, and rollback acceptance.
+- Reproducible signed APK and App Bundle, checksums, SBOM, release notes, source tag, and installation/recovery guidance.
+- Isolated staging for `bobsome1.com`, accurate product/support/privacy pages, production-download verification, and rollback readiness.
+- Review, required CI checks, PR integration, authorized merge, version tag, release publication, final manifest verification.
