@@ -321,6 +321,20 @@ public final class DeepSentinelActivityTest
         }
     }
 
+    public void testVpnPreviewHandoffIsSingleUseAndExpires() {
+        NetGuardPolicyTrust.VpnPlan staged = new NetGuardPolicyTrust.VpnPlan(
+                "a".repeat(64), 1L, 2L, "b".repeat(64),
+                new NetGuardTunnelScope(java.util.Collections.singleton("org.example.test"),
+                        java.util.Collections.singleton(new NetGuardTunnelRoute("192.0.2.1", 32))));
+        NetGuardVpnStartRequest handoff = NetGuardVpnStartRequest.INSTANCE;
+        String expired = handoff.offer(staged, android.os.SystemClock.elapsedRealtime());
+        assertNull(handoff.take(expired));
+        String nonce = handoff.offer(staged, android.os.SystemClock.elapsedRealtime() + 10_000L);
+        assertNull(handoff.take("different-request"));
+        assertEquals(staged, handoff.take(nonce));
+        assertNull(handoff.take(nonce));
+    }
+
     public void testStartsLockedWithSecureWindow() {
         DeepSentinelActivity activity = getActivity();
         getInstrumentation().runOnMainSync(() -> {

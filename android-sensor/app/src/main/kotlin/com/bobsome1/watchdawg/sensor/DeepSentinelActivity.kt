@@ -22,6 +22,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.TrafficStats
 import android.net.Uri
+import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -65,6 +66,8 @@ class DeepSentinelActivity : Activity() {
     private var dashboardTaskInProgress = false
     private var defaultNetworkCallback: ConnectivityManager.NetworkCallback? = null
     private var credentialRequest: CredentialRequest? = null
+    private var pendingVpnReview: NetGuardPolicyTrust.VpnPlan? = null
+    private var pendingVpnDeadline = 0L
     private var pendingExport: PendingExport? = null
     private var previousSubscriptionCounts: SubscriptionCounts? = null
     private val previousLocationGrants = mutableMapOf<String, Set<String>>()
@@ -121,6 +124,14 @@ class DeepSentinelActivity : Activity() {
     @Deprecated("The platform credential confirmation activity returns its result through this callback")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == NETGUARD_CONSENT) {
+            val plan = pendingVpnReview
+            val deadline = pendingVpnDeadline
+            pendingVpnReview = null
+            if (resultCode == RESULT_OK && plan != null && SystemClock.elapsedRealtime() < deadline &&
+                !isDeadboltActive() && !getSystemService(KeyguardManager::class.java).isDeviceLocked
+            ) startVpnPreview(plan, deadline)
+        }
         if (requestCode == EXPORT_EVIDENCE) {
             val export = pendingExport
             pendingExport = null
@@ -155,10 +166,10 @@ class DeepSentinelActivity : Activity() {
 
     private fun authorizedDashboardLease() = if (isDeadboltActive()) null else gateKeeper.dashboardLease()
 
-    private fun isDeadboltActive(): Boolean = deadboltWriteUncertain ||
-        runCatching { getPreferences(MODE_PRIVATE).getBoolean(DEADBOLT_ACTIVE, false) }.getOrDefault(true)
+    private fun isDeadboltActive() = deadboltActive(this)
 
     private fun lockDashboard() {
+        pendingVpnReview = null
         if (credentialRequest != null) {
             credentialRequest = CredentialRequest.INVALIDATED
         }
@@ -390,11 +401,54 @@ class DeepSentinelActivity : Activity() {
         content.line("These counters cover the Watch-Dawg Android UID.")
         content.button("Refresh outbound total") { showNetworkActivity(sample) }
         content.heading("Network coverage")
-        content.line("Outbound filtering and other apps' traffic · Unsupported")
+        content.line("Production outbound filtering and other apps' traffic · Unsupported")
         content.line("Bluetooth, USB, NFC, and tethered traffic · Unsupported")
         content.line("Cellular signaling and modem traffic · Unsupported")
         content.button("Review NetGuard policy signer") { showNetGuardPolicyTrust() }
         content.button("Return to dashboard") { showDashboard() }
+    }
+
+    private fun vpnPreviewIntent(): Intent =
+        Intent().setClassName(packageName, "com.bobsome1.watchdawg.sensor.NetGuardOwnerVpnService")
+
+    @Suppress("DEPRECATION")
+    private fun reviewVpnPreview(plan: NetGuardPolicyTrust.VpnPlan) {
+        if (authorizedDashboardLease() == null) return
+        val connectivity = getSystemService(ConnectivityManager::class.java)
+        if (AndroidVpnPosture.read(connectivity) != AndroidVpnPosture.NON_VPN) {
+            showMessage("Disconnect the active VPN before starting the preview.")
+            return
+        }
+        showProtectedDialog(AlertDialog.Builder(this)
+            .setTitle("Start limited NetGuard VPN preview")
+            .setMessage("This test build routes only Watch-Dawg traffic to the signed destination addresses. " +
+                "It forwards individual non-DNS UDP exchanges. Other traffic to those addresses may be interrupted. " +
+                "Android always-on and lockdown are unavailable in this preview.")
+            .setPositiveButton("Request VPN access") { _, _ ->
+                if (authorizedDashboardLease() == null) return@setPositiveButton
+                val deadline = SystemClock.elapsedRealtime() + 60_000
+                val consent = VpnService.prepare(this)
+                if (consent == null) startVpnPreview(plan, deadline)
+                else {
+                    pendingVpnReview = plan
+                    pendingVpnDeadline = deadline
+                    if (runCatching { startActivityForResult(consent, NETGUARD_CONSENT) }.isFailure) {
+                        pendingVpnReview = null
+                        showMessage("Android VPN consent is unavailable.")
+                    }
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .create())
+    }
+
+    private fun startVpnPreview(plan: NetGuardPolicyTrust.VpnPlan, deadline: Long) {
+        val request = NetGuardVpnStartRequest.offer(plan, deadline)
+        val intent = vpnPreviewIntent().putExtra(NetGuardVpnStartRequest.NONCE, request)
+        if (runCatching { startForegroundService(intent) }.getOrNull() == null) {
+            NetGuardVpnStartRequest.take(request)
+            showMessage("Android could not start the VPN preview.")
+        }
     }
 
     private fun showNetGuardPolicyTrust(replacing: Boolean = false) {
@@ -411,7 +465,7 @@ class DeepSentinelActivity : Activity() {
             }
         }) { (enrolled, staged) ->
             val content = dashboardScreen("NetGuard policy signer")
-            content.line("Save the public key used to verify signed network rules. Outbound filtering is unavailable in this build.")
+            content.line("Save the public key used to verify signed network rules.")
             if (enrolled != null && !replacing) {
                 content.line("Signer SHA-256\n${enrolled.fingerprint}")
                 content.line("Minimum policy revision ${enrolled.minimumRevision}")
@@ -427,8 +481,23 @@ class DeepSentinelActivity : Activity() {
                     content.line(if (scope == null) {
                         "VPN scope unavailable · Check Android support, installed app identities and destination rules."
                     } else {
-                        "Staged VPN scope · ${scope.packages.size} apps and ${scope.routes.size} destination addresses. Filtering is inactive."
+                        "Staged VPN scope · ${scope.packages.size} apps and ${scope.routes.size} destination addresses."
                     })
+                }
+                if (packageManager.resolveService(vpnPreviewIntent(), 0) != null) {
+                    val preview = if (NetGuardVpnStartRequest.tunnelOpened) "Tunnel opened · limited UDP preview"
+                        else "Disabled · VPN preview tunnel is closed"
+                    content.line(preview)
+                    val plan = staged?.getOrNull()?.second
+                    if (plan?.scope?.packages == setOf(packageName)) {
+                        content.button("Review limited VPN preview") { reviewVpnPreview(plan) }
+                    }
+                    content.button("Stop VPN preview") {
+                        stopService(vpnPreviewIntent())
+                        showNetGuardPolicyTrust()
+                    }
+                } else {
+                    content.line("Unsupported · VPN activation is unavailable in this build")
                 }
                 content.button("Import signed NetGuard rules") { showNetGuardPolicyImport(trust, enrolled) }
                 if (staged?.isSuccess == true && staged.getOrNull() == null) {
@@ -514,6 +583,7 @@ class DeepSentinelActivity : Activity() {
                                 }) { revision ->
                                     if (revision == null) showMessage("Policy rejected. Reopen the review and try again.")
                                     else {
+                                        if (NetGuardVpnStartRequest.tunnelOpened) stopService(vpnPreviewIntent())
                                         showMessage("Imported policy revision $revision")
                                         showNetGuardPolicyTrust()
                                     }
@@ -1223,6 +1293,13 @@ class DeepSentinelActivity : Activity() {
 
     internal companion object {
         private const val SIM_REVIEW = 3653
+        private const val NETGUARD_CONSENT = 5311
+        internal fun deadboltActive(context: Context): Boolean = deadboltWriteUncertain ||
+            runCatching {
+                val activityName = DeepSentinelActivity::class.java.name.removePrefix("${context.packageName}.")
+                context.getSharedPreferences(activityName, MODE_PRIVATE).getBoolean(DEADBOLT_ACTIVE, false)
+            }.getOrDefault(true)
+
         private const val DEADBOLT_ACTIVE = "deep_sentinel_deadbolt_active"
         @Volatile private var deadboltWriteUncertain = false
         private val dashboardExecutor = Executors.newSingleThreadExecutor()

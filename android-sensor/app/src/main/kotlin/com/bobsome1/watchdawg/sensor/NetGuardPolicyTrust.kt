@@ -116,6 +116,7 @@ internal class NetGuardPolicyTrust(context: Context) {
         if (enrolled.fingerprint != review.signerFingerprint || enrolled.minimumRevision != review.minimumRevision) return null
         val store = openPolicyStore(enrolled)
         if (store.verifiedRevision() != review.previousRevision || store.reviewRevision(stable, signature) != review.revision) return null
+        policyChangeGeneration++
         if (!store.install(stable, signature)) return null
         store.verifiedRevision()
     }
@@ -155,6 +156,8 @@ internal class NetGuardPolicyTrust(context: Context) {
 
     companion object {
         private val lock = Any()
+        @Volatile var policyChangeGeneration = 0L
+            private set
         private const val FORMAT = 0x57445431
         private const val MAX_DER_BYTES = 128
 

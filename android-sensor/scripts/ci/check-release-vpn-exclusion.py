@@ -16,7 +16,8 @@ def check(artifact):
             raise SystemExit(f"{artifact}: no DEX files found")
         for name in dex_files:
             dex = archive.read(name)
-            if (b"NetGuardProbeService" in dex or b"com/bobsome1/watchdawg/netguardfixture/" in dex
+            if (b"NetGuardProbeService" in dex or b"Lcom/bobsome1/watchdawg/sensor/NetGuardOwnerVpnService;" in dex
+                    or b"com/bobsome1/watchdawg/netguardfixture/" in dex
                     or b"Lcom/bobsome1/watchdawg/sensor/DeepSentinelAdminReceiver;" in dex):
                 raise SystemExit(f"{artifact}: debug VPN or Managed preview code found in {name}")
         if any(PurePosixPath(name).name == "libhev-socks5-tunnel.so" for name in archive.namelist()):
