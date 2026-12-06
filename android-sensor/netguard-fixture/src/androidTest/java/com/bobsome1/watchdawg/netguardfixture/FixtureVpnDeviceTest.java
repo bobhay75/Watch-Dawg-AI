@@ -26,13 +26,19 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
 
 import java.io.InputStream;
+import java.io.DataInputStream;
+import java.net.ConnectException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -84,8 +90,67 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
             assertSettingsRevocation(activity, connectivity, ui);
             assertSecondVpnNeedsConsent(activity, connectivity, ui);
             assertEgressObservedOnlyOutsideVpn(activity, connectivity, ui);
+            assertProtectedTcpRoundTrip(activity, connectivity, ui);
         } finally {
             getInstrumentation().runOnMainSync(activity::stopVpn);
+        }
+    }
+
+    private void assertProtectedTcpRoundTrip(FixtureVpnActivity activity, ConnectivityManager connectivity,
+            UiAutomation ui) throws Exception {
+        findUiText(ui, activity.getPackageName(), "Request fixture VPN", false);
+        try (ServerSocket observer = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
+            observer.setSoTimeout(7000);
+            FutureTask<Void> endpoint = new FutureTask<>(() -> {
+                try (Socket connection = observer.accept()) {
+                    assertTrue(connection.getInetAddress().isLoopbackAddress());
+                    connection.setSoTimeout(7000);
+                    DataInputStream input = new DataInputStream(connection.getInputStream());
+                    byte[] payload = new byte[FixtureTcpPath.REQUEST.length];
+                    input.readFully(payload);
+                    assertTrue(Arrays.equals(FixtureTcpPath.REQUEST, payload));
+                    connection.getOutputStream().write(FixtureTcpPath.REPLY);
+                    assertEquals("Stopping the VPN must close the protected TCP stream", -1, input.read());
+                }
+                return null;
+            });
+            new Thread(endpoint, "netguard-tcp-loopback-observer").start();
+            getInstrumentation().runOnMainSync(() -> {
+                assertNull("Existing fixture consent is required", VpnService.prepare(activity));
+                activity.startForegroundService(new Intent(activity, FixtureVpnService.class)
+                        .setAction(FixtureVpnService.ACTION_TCP_TEST)
+                        .putExtra(FixtureVpnService.OBSERVER_PORT, observer.getLocalPort()));
+            });
+            assertTrue("Android did not activate the TCP fixture", awaitVpn(connectivity, true));
+            Network vpn = connectivity.getActiveNetwork();
+            assertNotNull(vpn);
+            try (Socket client = new Socket()) {
+                vpn.bindSocket(client);
+                client.connect(new InetSocketAddress(FixtureVpnService.IPV4_DESTINATION, FixtureTcpPath.PORT), 5000);
+                client.setSoTimeout(5000);
+                client.getOutputStream().write(FixtureTcpPath.REQUEST);
+                byte[] response = new byte[FixtureTcpPath.REPLY.length];
+                new DataInputStream(client.getInputStream()).readFully(response);
+                assertTrue(Arrays.equals(FixtureTcpPath.REPLY, response));
+
+                try (Socket denied = new Socket()) {
+                    vpn.bindSocket(denied);
+                    denied.connect(new InetSocketAddress(FixtureVpnService.IPV4_DESTINATION, FixtureTcpPath.PORT + 1),
+                            700);
+                    fail("The adjacent unapproved TCP port must not connect");
+                } catch (SocketTimeoutException | ConnectException expected) {
+                    // The VPN admits only the exact fixture destination and TCP port.
+                }
+                click(activity, "Stop fixture VPN");
+                assertTrue("The TCP fixture did not stop", awaitVpn(connectivity, false));
+                endpoint.get(7, TimeUnit.SECONDS);
+                long deadline = SystemClock.elapsedRealtime() + 5000;
+                while (!FixtureVpnService.tcpStopped && SystemClock.elapsedRealtime() < deadline) {
+                    SystemClock.sleep(100);
+                }
+                assertTrue("The native worker must finish before another fixture can use it",
+                        FixtureVpnService.tcpStopped);
+            }
         }
     }
 

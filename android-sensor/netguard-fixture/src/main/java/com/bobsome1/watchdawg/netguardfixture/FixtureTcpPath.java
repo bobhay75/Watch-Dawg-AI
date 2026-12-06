@@ -1,0 +1,187 @@
+package com.bobsome1.watchdawg.netguardfixture;
+
+import android.net.ConnectivityManager;
+import android.net.VpnService;
+import android.os.ParcelFileDescriptor;
+import android.os.Process;
+import android.system.Os;
+import android.system.OsConstants;
+import android.system.StructPollfd;
+import android.util.Log;
+
+import hev.htproxy.TProxyService;
+
+import java.io.DataInputStream;
+import java.io.File;
+import java.io.FileDescriptor;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.Arrays;
+
+/** One approved TCP tuple, one fixed exchange, and no relay to external destinations. */
+final class FixtureTcpPath {
+    static final int PORT = 5310;
+    static final byte[] REQUEST = "NETGUARD-TCP".getBytes(StandardCharsets.US_ASCII);
+    static final byte[] REPLY = "NETGUARD-TCP-RETURN".getBytes(StandardCharsets.US_ASCII);
+    private static final String TAG = "FixtureTcpPath";
+    private final VpnService service;
+    private final int observerPort;
+    private volatile int localPort;
+    private boolean closed;
+    private Socket incoming;
+    private Socket protectedSocket;
+
+    FixtureTcpPath(VpnService service, int observerPort) {
+        this.service = service;
+        this.observerPort = observerPort;
+    }
+
+    void run(ParcelFileDescriptor tun) throws Exception {
+        File config = File.createTempFile("netguard-tcp-", ".yml", service.getCacheDir());
+        FileDescriptor nativeEnd = new FileDescriptor();
+        FileDescriptor pumpEnd = new FileDescriptor();
+        try (ServerSocket proxy = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
+            Os.socketpair(OsConstants.AF_UNIX, OsConstants.SOCK_DGRAM, 0, nativeEnd, pumpEnd);
+            Thread relay = new Thread(() -> relay(proxy), "netguard-fixed-tcp-proxy");
+            Files.write(config.toPath(), ("tunnel:\n  mtu: 1500\n  ipv4: 198.18.0.1\n"
+                    + "socks5:\n  address: 127.0.0.1\n  port: " + proxy.getLocalPort()
+                    + "\nmisc:\n  log-level: error\n  connect-timeout: 3000\n").getBytes(StandardCharsets.US_ASCII));
+            try (ParcelFileDescriptor nativeFd = ParcelFileDescriptor.dup(nativeEnd)) {
+                if (!TProxyService.TProxyStartService(config.getAbsolutePath(), nativeFd.getFd())) {
+                    throw new IOException("Native TCP fixture could not start");
+                }
+                relay.start();
+                try {
+                    pump(tun.getFileDescriptor(), pumpEnd);
+                } finally {
+                    closeRelay();
+                    try {
+                        proxy.close();
+                    } finally {
+                        TProxyService.TProxyStopService();
+                        relay.join(1000);
+                    }
+                }
+            }
+        } finally {
+            if (pumpEnd.valid()) Os.close(pumpEnd);
+            if (nativeEnd.valid()) Os.close(nativeEnd);
+            Files.deleteIfExists(config.toPath());
+        }
+    }
+
+    private void pump(FileDescriptor tun, FileDescriptor nativeSocket) throws Exception {
+        StructPollfd fromClient = poll(tun);
+        StructPollfd fromNative = poll(nativeSocket);
+        StructPollfd[] descriptors = {fromClient, fromNative};
+        byte[] packet = new byte[1500];
+        ConnectivityManager manager = service.getSystemService(ConnectivityManager.class);
+        InetAddress client = InetAddress.getByName("198.18.0.1");
+        InetAddress target = InetAddress.getByName(FixtureVpnService.IPV4_DESTINATION);
+        while (tun.valid() && !Thread.currentThread().isInterrupted()) {
+            if (Os.poll(descriptors, 200) == 0) continue;
+            if ((fromClient.revents & OsConstants.POLLIN) != 0) {
+                int size = Os.read(tun, packet, 0, packet.length);
+                if (matches(packet, size, client, target)) {
+                    int source = word(packet, 20);
+                    if (word(packet, 22) == PORT && source != 0 && (localPort == 0 || localPort == source)
+                            && manager.getConnectionOwnerUid(OsConstants.IPPROTO_TCP,
+                            new InetSocketAddress(client, source), new InetSocketAddress(target, PORT))
+                            == Process.myUid()) {
+                        localPort = source;
+                        Os.write(nativeSocket, packet, 0, size);
+                    }
+                }
+            }
+            if ((fromNative.revents & OsConstants.POLLIN) != 0) {
+                int size = Os.read(nativeSocket, packet, 0, packet.length);
+                if (localPort != 0 && matches(packet, size, target, client)
+                        && word(packet, 20) == PORT && word(packet, 22) == localPort) {
+                    Os.write(tun, packet, 0, size);
+                }
+            }
+            int error = OsConstants.POLLHUP | OsConstants.POLLNVAL | OsConstants.POLLERR;
+            if (((fromClient.revents | fromNative.revents) & error) != 0) return;
+        }
+    }
+
+    private void relay(ServerSocket proxy) {
+        try (Socket control = proxy.accept(); Socket upstream = new Socket()) {
+            synchronized (this) {
+                if (closed) return;
+                incoming = control;
+                protectedSocket = upstream;
+            }
+            control.setSoTimeout(5000);
+            DataInputStream request = new DataInputStream(control.getInputStream());
+            if (localPort == 0 || request.readUnsignedByte() != 5) return;
+            byte[] methods = new byte[request.readUnsignedByte()];
+            request.readFully(methods);
+            boolean noAuth = false;
+            for (byte method : methods) if (method == 0) noAuth = true;
+            if (!noAuth) return;
+            control.getOutputStream().write(new byte[] {5, 0});
+            if (request.readInt() != 0x05010001) return;
+            byte[] destination = new byte[4];
+            request.readFully(destination);
+            if (!InetAddress.getByName(FixtureVpnService.IPV4_DESTINATION).equals(InetAddress.getByAddress(destination))
+                    || request.readUnsignedShort() != PORT) return;
+            if (!service.protect(upstream)) throw new IOException("Could not protect fixture TCP socket");
+            upstream.connect(new InetSocketAddress("127.0.0.1", observerPort), 3000);
+            upstream.setSoTimeout(5000);
+            control.getOutputStream().write(new byte[] {5, 0, 0, 1, 127, 0, 0, 1, 0, 0});
+            byte[] payload = new byte[REQUEST.length];
+            request.readFully(payload);
+            if (!Arrays.equals(REQUEST, payload)) return;
+            upstream.getOutputStream().write(REQUEST);
+            byte[] reply = new byte[REPLY.length];
+            new DataInputStream(upstream.getInputStream()).readFully(reply);
+            if (!Arrays.equals(REPLY, reply)) return;
+            control.getOutputStream().write(REPLY);
+            request.read(); // Keep the established fixture flow open until the client or service closes it.
+        } catch (IOException error) {
+            synchronized (this) {
+                if (!closed) Log.w(TAG, "Fixture TCP exchange ended", error);
+            }
+        }
+    }
+
+    private synchronized void closeRelay() {
+        closed = true;
+        closeSocket(incoming);
+        closeSocket(protectedSocket);
+    }
+
+    private static void closeSocket(Socket socket) {
+        try {
+            if (socket != null) socket.close();
+        } catch (IOException error) {
+            Log.w(TAG, "Could not close fixture TCP socket", error);
+        }
+    }
+
+    private static StructPollfd poll(FileDescriptor descriptor) {
+        StructPollfd poll = new StructPollfd();
+        poll.fd = descriptor;
+        poll.events = (short) OsConstants.POLLIN;
+        return poll;
+    }
+
+    private static boolean matches(byte[] packet, int size, InetAddress src, InetAddress dst) {
+        if (size < 40 || packet[0] != 0x45 || word(packet, 2) != size || packet[9] != 6
+                || (word(packet, 6) & 0xbfff) != 0) return false;
+        int tcpLength = (packet[32] & 0xf0) >>> 2;
+        return tcpLength >= 20 && tcpLength <= size - 20
+                && Arrays.equals(src.getAddress(), Arrays.copyOfRange(packet, 12, 16))
+                && Arrays.equals(dst.getAddress(), Arrays.copyOfRange(packet, 16, 20));
+    }
+
+    private static int word(byte[] packet, int offset) {
+        return ((packet[offset] & 0xff) << 8) | (packet[offset + 1] & 0xff);
+    }
+}

@@ -6,6 +6,7 @@ import android.app.NotificationManager;
 import android.content.Intent;
 import android.net.ConnectivityManager;
 import android.net.VpnService;
+import android.os.Build;
 import android.os.ParcelFileDescriptor;
 import android.system.Os;
 import android.system.OsConstants;
@@ -26,6 +27,9 @@ public class FixtureVpnService extends VpnService {
     static volatile ParcelFileDescriptor tunnel;
     static volatile boolean revoked;
     static final String ACTION_EGRESS_TEST = "com.bobsome1.watchdawg.netguardfixture.EGRESS_TEST";
+    static final String ACTION_TCP_TEST = "com.bobsome1.watchdawg.netguardfixture.TCP_TEST";
+    static final String OBSERVER_PORT = "observer_port";
+    static volatile boolean tcpStopped = true;
     static final String EGRESS_TEST_HOST = "10.0.2.2";
     static final int EGRESS_TEST_PORT = 51883;
     static final AtomicInteger egressObservations = new AtomicInteger();
@@ -38,6 +42,13 @@ public class FixtureVpnService extends VpnService {
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
             closeFixture();
             stopForeground(STOP_FOREGROUND_REMOVE);
+            stopSelf(startId);
+            return START_NOT_STICKY;
+        }
+        boolean tcpTest = intent != null && ACTION_TCP_TEST.equals(intent.getAction());
+        int observerPort = tcpTest ? intent.getIntExtra(OBSERVER_PORT, 0) : 0;
+        if (tcpTest && ((!"ranchu".equals(Build.HARDWARE) && !"goldfish".equals(Build.HARDWARE))
+                || observerPort < 1 || observerPort > 65535)) {
             stopSelf(startId);
             return START_NOT_STICKY;
         }
@@ -54,7 +65,10 @@ public class FixtureVpnService extends VpnService {
                 stopSelf();
             } else if (reader == null || !reader.isAlive()) {
                 stopping = false;
-                reader = new Thread(this::readTunnel, "netguard-flow-attribution-fixture");
+                tcpStopped = !tcpTest;
+                ParcelFileDescriptor descriptor = tunnel;
+                reader = new Thread(tcpTest ? () -> runTcp(descriptor, observerPort) : this::readTunnel,
+                        "netguard-vpn-fixture");
                 reader.start();
             }
         } catch (RuntimeException | android.content.pm.PackageManager.NameNotFoundException error) {
@@ -62,6 +76,17 @@ public class FixtureVpnService extends VpnService {
             stopSelf();
         }
         return START_NOT_STICKY;
+    }
+
+    private void runTcp(ParcelFileDescriptor descriptor, int observerPort) {
+        try {
+            new FixtureTcpPath(this, observerPort).run(descriptor);
+        } catch (Exception error) {
+            if (!stopping) Log.e("FixtureVpnService", "TCP fixture failed", error);
+        } finally {
+            tcpStopped = true;
+            if (!stopping && tunnel == descriptor) stopSelf();
+        }
     }
 
     private synchronized void establishFixture(boolean forEgressTest)
