@@ -13,9 +13,11 @@ import hev.htproxy.TProxyService;
 import java.io.DataInputStream;
 import java.io.File;
 import java.io.FileDescriptor;
+import java.net.ConnectException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.ByteBuffer;
@@ -47,16 +49,15 @@ public final class NetGuardTunnelDeviceTest extends InstrumentationTestCase {
     private static final byte[] TCP_REPLY = "fixture-tcp-response".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] NO_PAYLOAD = new byte[0];
 
+    @FunctionalInterface
+    private interface TunnelCheck {
+        void verify(FileDescriptor peer) throws Exception;
+    }
+
     public void testDualStackTrafficInAndroidProcess() throws Exception {
         InetAddress loopback = InetAddress.getByAddress(new byte[] {127, 0, 0, 1});
         ExecutorService fixture = Executors.newSingleThreadExecutor();
-        File config = File.createTempFile("netguard-fixture-", ".yml",
-                getInstrumentation().getTargetContext().getCacheDir());
-        FileDescriptor tunnel = new FileDescriptor();
-        FileDescriptor peer = new FileDescriptor();
-        Os.socketpair(OsConstants.AF_UNIX, OsConstants.SOCK_DGRAM, 0, tunnel, peer);
-        try (ServerSocket server = new ServerSocket(0, 7, loopback);
-             ParcelFileDescriptor fd = ParcelFileDescriptor.dup(tunnel)) {
+        try (ServerSocket server = new ServerSocket(0, 7, loopback)) {
             server.setSoTimeout(TIMEOUT_MS);
             Future<?> socks = fixture.submit(() -> {
                 relay(server, loopback, IPV4_PACKET, 12, 16, 20, PAYLOAD);
@@ -68,12 +69,7 @@ public final class NetGuardTunnelDeviceTest extends InstrumentationTestCase {
                 relayTcp(server, IPV6_PACKET, 24, 40, true);
                 return null;
             });
-            Files.write(config.toPath(), ("tunnel:\n  mtu: 1500\n  ipv4: 198.18.0.1\n"
-                    + "  ipv6: 'fd00::1'\nsocks5:\n  address: 127.0.0.1\n  port: "
-                    + server.getLocalPort() + "\n  udp: 'udp'\nmisc:\n  log-level: error\n"
-                    + "  connect-timeout: 3000\n").getBytes(StandardCharsets.US_ASCII));
-            assertTrue(TProxyService.TProxyStartService(config.getAbsolutePath(), fd.getFd()));
-            try {
+            withTunnel(server.getLocalPort(), peer -> {
                 roundTrip(peer, IPV4_PACKET, 12, 16, 20, PAYLOAD);
                 roundTrip(peer, IPV6_PACKET, 8, 24, 40, PAYLOAD);
                 roundTrip(peer, DNS_QUERY_PACKET, 12, 16, 20, DNS_NXDOMAIN);
@@ -82,14 +78,56 @@ public final class NetGuardTunnelDeviceTest extends InstrumentationTestCase {
                 roundTripTcp(peer, IPV4_PACKET, 20, 30013, true);
                 roundTripTcp(peer, IPV6_PACKET, 40, 30014, true);
                 socks.get(TIMEOUT_MS, TimeUnit.MILLISECONDS);
-            } finally {
-                assertTrue(TProxyService.TProxyStopService());
-                assertFalse(TProxyService.TProxyIsRunning());
-            }
+            });
         } finally {
             fixture.shutdownNow();
-            Os.close(peer);
-            Os.close(tunnel);
+        }
+    }
+
+    public void testTcpClosesWhenLoopbackProxyIsUnreachable() throws Exception {
+        InetAddress loopback = InetAddress.getByAddress(new byte[] {127, 0, 0, 1});
+        FileDescriptor reserved = Os.socket(OsConstants.AF_INET, OsConstants.SOCK_STREAM, 0);
+        try {
+            Os.bind(reserved, loopback, 0);
+            InetSocketAddress unreachable = (InetSocketAddress) Os.getsockname(reserved);
+            try (Socket probe = new Socket()) {
+                probe.connect(unreachable, TIMEOUT_MS);
+                fail("The reserved fixture proxy must refuse connections");
+            } catch (ConnectException expected) {
+                // The port remains bound without a listener, so another process cannot claim it.
+            }
+            withTunnel(unreachable.getPort(), peer -> {
+                roundTripTcp(peer, IPV4_PACKET, 20, 30015, true);
+                roundTripTcp(peer, IPV6_PACKET, 40, 30016, true);
+            });
+        } finally {
+            Os.close(reserved);
+        }
+    }
+
+    private void withTunnel(int socksPort, TunnelCheck check) throws Exception {
+        File config = File.createTempFile("netguard-fixture-", ".yml",
+                getInstrumentation().getTargetContext().getCacheDir());
+        FileDescriptor tunnel = new FileDescriptor();
+        FileDescriptor peer = new FileDescriptor();
+        try {
+            Os.socketpair(OsConstants.AF_UNIX, OsConstants.SOCK_DGRAM, 0, tunnel, peer);
+            try (ParcelFileDescriptor fd = ParcelFileDescriptor.dup(tunnel)) {
+                Files.write(config.toPath(), ("tunnel:\n  mtu: 1500\n  ipv4: 198.18.0.1\n"
+                        + "  ipv6: 'fd00::1'\nsocks5:\n  address: 127.0.0.1\n  port: "
+                        + socksPort + "\n  udp: 'udp'\nmisc:\n  log-level: error\n"
+                        + "  connect-timeout: 3000\n").getBytes(StandardCharsets.US_ASCII));
+                assertTrue(TProxyService.TProxyStartService(config.getAbsolutePath(), fd.getFd()));
+                try {
+                    check.verify(peer);
+                } finally {
+                    assertTrue(TProxyService.TProxyStopService());
+                    assertFalse(TProxyService.TProxyIsRunning());
+                }
+            }
+        } finally {
+            if (peer.valid()) Os.close(peer);
+            if (tunnel.valid()) Os.close(tunnel);
             Files.deleteIfExists(config.toPath());
         }
     }
