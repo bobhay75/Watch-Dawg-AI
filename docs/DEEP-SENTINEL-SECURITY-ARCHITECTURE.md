@@ -81,11 +81,12 @@ The verifier uses Android's APK verifier, checks that every App Bundle payload e
 
 ## Pixel 7 Pro build preflight
 
-Before running physical acceptance cases, use Python 3.11 or newer and ADB to identify the authorized Pixel 7 Pro and check the exact single APK installed in the primary Android user. Keep the resulting JSON with the executed test evidence.
+Before running physical acceptance cases, use Python 3.11 or newer and ADB to identify the authorized Pixel 7 Pro and check the exact single APK installed in the primary Android user. The example uses the isolated Consumer VPN Preview. Set `VERIFIED_APK_SHA256` to the APK checksum recorded for the verified test artifact. Keep the resulting JSON with the executed test evidence.
 
 ```sh
 python3 android-sensor/scripts/ci/record-pixel-build.py \
-  --serial "$AUTHORIZED_PIXEL_ADB_TARGET" --apk /path/to/exact-tested.apk \
+  --serial "$AUTHORIZED_PIXEL_ADB_TARGET" --apk /path/to/app-vpnPreview.apk \
+  --edition consumer-vpn-preview --expected-sha256 "$VERIFIED_APK_SHA256" \
   > pixel-build-preflight.json
 ```
 
