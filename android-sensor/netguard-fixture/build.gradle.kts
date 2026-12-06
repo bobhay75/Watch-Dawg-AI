@@ -21,6 +21,11 @@ android {
     }
 
     buildTypes {
+        create("managedVpn") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".managedvpn"
+            matchingFallbacks += "debug"
+        }
         create("competitor") {
             initWith(getByName("debug"))
             applicationIdSuffix = ".competitor"

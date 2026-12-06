@@ -1,0 +1,13 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <queries>
+        <package android:name="com.bobsome1.watchdawg.netguardfixture" />
+    </queries>
+    <application>
+        <service android:name=".FixtureVpnService">
+            <meta-data android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON"
+                android:value="true" tools:replace="android:value" />
+        </service>
+        <service android:name=".FixtureVpnWorkerService" tools:node="remove" />
+    </application>
+</manifest>

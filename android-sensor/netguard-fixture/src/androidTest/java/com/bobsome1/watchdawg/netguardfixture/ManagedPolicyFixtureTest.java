@@ -12,6 +12,9 @@ import android.content.pm.PackageManager;
 import android.hardware.camera2.CameraAccessException;
 import android.hardware.camera2.CameraDevice;
 import android.hardware.camera2.CameraManager;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
@@ -23,12 +26,20 @@ import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.InetAddress;
+import java.net.SocketException;
+import java.net.SocketTimeoutException;
+import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 @SuppressWarnings("deprecation")
 public final class ManagedPolicyFixtureTest extends ActivityInstrumentationTestCase2<FixtureCaptureActivity> {
+    private static final String ALWAYS_ON_PACKAGE = "com.bobsome1.watchdawg.netguardfixture.managedvpn";
     private static final String CAPTURE_POLICY_DENIAL = "Screen capturing is disabled by device policy";
     private enum CameraResult { OPENED, DISABLED, OTHER_FAILURE }
 
@@ -84,6 +95,55 @@ public final class ManagedPolicyFixtureTest extends ActivityInstrumentationTestC
         assertEquals("Camera access must recover after clearing the policy",
                 CameraResult.OPENED, checkCameraOpen(cameras, ids[0]));
         assertCaptureConsent(activity, ui, false);
+    }
+
+    @RequiresDeviceOwner
+    public void testManagedAlwaysOnVpnBlocksUnroutedTrafficUntilLockdownClears() throws Exception {
+        assertTrue("Use only a disposable Android emulator",
+                "ranchu".equals(Build.HARDWARE) || "goldfish".equals(Build.HARDWARE));
+        Context app = getInstrumentation().getTargetContext();
+        DevicePolicyManager policies = app.getSystemService(DevicePolicyManager.class);
+        ConnectivityManager connectivity = app.getSystemService(ConnectivityManager.class);
+        ComponentName admin = new ComponentName(app, FixtureDeviceAdminReceiver.class);
+        assertTrue(policies.isDeviceOwnerApp(app.getPackageName()));
+        assertNull("The fixture must start without an always-on VPN", policies.getAlwaysOnVpnPackage(admin));
+        FixtureVpnDeviceTest.assertDirectEcho("NETGUARD-MANAGED-BEFORE");
+        try {
+            policies.setAlwaysOnVpnPackage(admin, ALWAYS_ON_PACKAGE, true, Collections.emptySet());
+            assertEquals(ALWAYS_ON_PACKAGE, policies.getAlwaysOnVpnPackage(admin));
+            assertTrue("Android must report VPN lockdown enabled", policies.isAlwaysOnVpnLockdownEnabled(admin));
+            assertTrue("Android must start the always-on VPN", awaitVpnTransport(connectivity, true));
+
+            byte[] marker = "NETGUARD-MANAGED-ACTIVE".getBytes(StandardCharsets.US_ASCII);
+            try (DatagramSocket socket = new DatagramSocket()) {
+                socket.connect(InetAddress.getByName(FixtureVpnService.EGRESS_TEST_HOST),
+                        FixtureVpnService.EGRESS_TEST_PORT);
+                socket.setSoTimeout(800);
+                socket.send(new DatagramPacket(marker, marker.length));
+                socket.receive(new DatagramPacket(new byte[64], 64));
+                fail("Unrouted traffic reached the host during Android lockdown");
+            } catch (SocketTimeoutException | SocketException expected) {
+                // The host observer independently verifies that this probe never arrived.
+            }
+        } finally {
+            policies.setAlwaysOnVpnPackage(admin, null, false, Collections.emptySet());
+        }
+        assertNull("Android must clear the always-on VPN package", policies.getAlwaysOnVpnPackage(admin));
+        assertFalse("Android must clear VPN lockdown", policies.isAlwaysOnVpnLockdownEnabled(admin));
+        assertTrue("Android must remove the fixture VPN", awaitVpnTransport(connectivity, false));
+        FixtureVpnDeviceTest.assertDirectEcho("NETGUARD-MANAGED-AFTER");
+    }
+
+    private static boolean awaitVpnTransport(ConnectivityManager connectivity, boolean expected) {
+        long deadline = SystemClock.elapsedRealtime() + 10000;
+        do {
+            Network network = connectivity.getActiveNetwork();
+            NetworkCapabilities capabilities = connectivity.getNetworkCapabilities(network);
+            boolean active = capabilities != null && capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN);
+            if (active == expected) return true;
+            SystemClock.sleep(100);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        return false;
     }
 
     private void assertCaptureConsent(FixtureCaptureActivity activity, UiAutomation ui, boolean blocked) {

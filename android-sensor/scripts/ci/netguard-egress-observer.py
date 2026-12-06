@@ -8,6 +8,9 @@ from pathlib import Path
 result_dir = Path(sys.argv[1])
 probes = {
     b"NETGUARD-BEFORE": "before",
+    b"NETGUARD-MANAGED-BEFORE": "managed-before",
+    b"NETGUARD-MANAGED-ACTIVE": "managed-active",
+    b"NETGUARD-MANAGED-AFTER": "managed-after",
     b"NETGUARD-ACTIVE": "active",
     b"NETGUARD-AFTER": "after",
     b"NETGUARD-FORWARDED": "forwarded",
@@ -34,7 +37,7 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as listener:
                     evidence.write_text(str(peer[1]), encoding="ascii")
             else:
                 (result_dir / phase).touch()
-            if phase in {"before", "active", "after"}:
+            if phase in {"before", "active", "after", "managed-before", "managed-active", "managed-after"}:
                 listener.sendto(packet, peer)
             elif phase == "forwarded":
                 listener.sendto(b"NETGUARD-RETURN", peer)

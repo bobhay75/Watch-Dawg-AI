@@ -117,6 +117,9 @@ public class FixtureVpnService extends VpnService {
                     .addAllowedApplication(getPackageName())
                     .addRoute(IPV4_DESTINATION, 32)
                     .addRoute(IPV6_DESTINATION, 128);
+            if (getPackageName().equals("com.bobsome1.watchdawg.netguardfixture.managedvpn")) {
+                builder.addAllowedApplication("com.bobsome1.watchdawg.netguardfixture");
+            }
             if (egressTest) builder.addRoute(EGRESS_TEST_HOST, 32);
             tunnel = builder.establish();
         }

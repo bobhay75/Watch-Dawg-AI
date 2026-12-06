@@ -249,7 +249,7 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
         }
     }
 
-    private static void assertDirectEcho(String phase) throws Exception {
+    static void assertDirectEcho(String phase) throws Exception {
         byte[] expected = phase.getBytes(StandardCharsets.US_ASCII);
         DatagramPacket reply = new DatagramPacket(new byte[64], 64);
         try (DatagramSocket socket = new DatagramSocket()) {

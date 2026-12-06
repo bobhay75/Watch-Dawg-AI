@@ -32,7 +32,7 @@ adb logcat -c
 credential_annotation=com.bobsome1.watchdawg.sensor.DeviceCredentialFixture
 timeout --kill-after=20s 8m gradle --no-daemon --stacktrace "-PnetGuardFixtureAar=$fixture_aar" \
   -PdeepSentinelExcludeCredentialFixture \
-  :netguard-fixture:installCompetitor :app:connectedDebugAndroidTest :netguard-fixture:connectedDebugAndroidTest
+  :netguard-fixture:installCompetitor :netguard-fixture:assembleManagedVpn :app:connectedDebugAndroidTest :netguard-fixture:connectedDebugAndroidTest
 result=$?
 if [ "$result" -eq 124 ] || [ "$result" -eq 137 ]; then
   echo "Android instrumentation exceeded its time limit. Collecting emulator diagnostics." >&2
@@ -98,7 +98,8 @@ if [ "$result" -eq 0 ]; then
   if [ "$emulator_hardware" != ranchu ] && [ "$emulator_hardware" != goldfish ]; then
     echo "Managed policy testing requires the disposable emulator." >&2
     result=1
-  elif timeout 60s adb install -r -t netguard-fixture/build/outputs/apk/debug/netguard-fixture-debug.apk &&
+  elif timeout 60s adb install -r -t netguard-fixture/build/outputs/apk/managedVpn/netguard-fixture-managedVpn.apk &&
+       timeout 60s adb install -r -t netguard-fixture/build/outputs/apk/debug/netguard-fixture-debug.apk &&
        timeout 60s adb install -r -t netguard-fixture/build/outputs/apk/androidTest/debug/netguard-fixture-debug-androidTest.apk &&
        timeout 30s adb shell pm grant --user 0 com.bobsome1.watchdawg.netguardfixture android.permission.CAMERA &&
        timeout 30s adb shell dpm set-device-owner --user 0 "$managed_admin"; then
@@ -106,8 +107,13 @@ if [ "$result" -eq 0 ]; then
       -e class com.bobsome1.watchdawg.netguardfixture.ManagedPolicyFixtureTest "$managed_target" \
       | tee "$managed_result"
     managed_status=${PIPESTATUS[0]}
-    if [ "$managed_status" -ne 0 ] || ! grep -Eq '^OK \(1 test\)[[:space:]]*$' "$managed_result"; then
+    if [ "$managed_status" -ne 0 ] || ! grep -Eq '^OK \(2 tests\)[[:space:]]*$' "$managed_result"; then
       echo "The required managed policy fixture did not pass." >&2
+      result=1
+    fi
+    if [ -f "$fixture_dir/managed-active" ] || [ ! -f "$fixture_dir/managed-before" ] ||
+       [ ! -f "$fixture_dir/managed-after" ]; then
+      echo "Managed lockdown requires both direct controls and no protected host probe." >&2
       result=1
     fi
     if ! timeout 30s adb shell dpm remove-active-admin --user 0 "$managed_admin" ||
