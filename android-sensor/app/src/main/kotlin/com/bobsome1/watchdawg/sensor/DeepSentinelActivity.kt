@@ -16,6 +16,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.PackageInfo
 import android.database.ContentObserver
+import android.hardware.camera2.CameraManager
 import android.location.LocationManager
 import android.hardware.display.DisplayManager
 import android.net.ConnectivityManager
@@ -82,6 +83,7 @@ class DeepSentinelActivity : Activity() {
     private var screenRecordingCallback: Consumer<Int>? = null
     private var debuggingObserver: ContentObserver? = null
     private var locationReceiver: BroadcastReceiver? = null
+    private var cameraAvailabilityCallback: CameraManager.AvailabilityCallback? = null
     private var removeAccessibilityObserver: (() -> Unit)? = null
     private var previousDebugging: GhostWatchDebugging? = null
     private var credentialRequest: CredentialRequest? = null
@@ -146,6 +148,7 @@ class DeepSentinelActivity : Activity() {
         stopScreenRecordingObservation()
         stopDebuggingObservation()
         stopLocationObservation()
+        stopCameraAvailabilityObservation()
         stopAccessibilityObservation()
         previousDebugging = null
         previousSubscriptions = null
@@ -264,6 +267,7 @@ class DeepSentinelActivity : Activity() {
         stopScreenRecordingObservation()
         stopDebuggingObservation()
         stopLocationObservation()
+        stopCameraAvailabilityObservation()
         stopAccessibilityObservation()
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1104,6 +1108,9 @@ class DeepSentinelActivity : Activity() {
                 "UIDs can be shared. Signer fingerprints identify certificates reported by Android. " +
                 "Live sensor use and enforcement are unavailable.")
             content.line("Android administrator camera policy · ${review.cameraPolicy}")
+            val cameraAvailability = content.line("Camera availability · Unverified · Waiting for Android")
+            startCameraAvailabilityObservation(cameraAvailability)
+            content.line("Availability provides no app identity. An unavailable camera may be busy or inaccessible.")
             content.heading("Android location settings")
             val locationStatus = content.line(readLocationStatus())
             startLocationObservation(locationStatus)
@@ -1142,6 +1149,41 @@ class DeepSentinelActivity : Activity() {
         val location: Boolean = false,
         val visiblePackages: Set<String>? = null,
     )
+
+    private fun startCameraAvailabilityObservation(status: TextView) {
+        val manager = getSystemService(CameraManager::class.java)
+        if (manager == null || !packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) {
+            status.text = "Camera availability · Unsupported on this device"
+            return
+        }
+        val reported = mutableMapOf<String, Boolean>()
+        val callback = object : CameraManager.AvailabilityCallback() {
+            override fun onCameraAvailable(cameraId: String) = update(cameraId, true)
+
+            override fun onCameraUnavailable(cameraId: String) = update(cameraId, false)
+
+            private fun update(cameraId: String, available: Boolean) {
+                if (cameraAvailabilityCallback !== this || !status.isAttachedToWindow || !isUnlocked()) return
+                reported[cameraId] = available
+                val availableCount = reported.values.count { it }
+                status.text = "Camera availability · Monitoring only · Android reports " +
+                    "$availableCount available, ${reported.size - availableCount} unavailable"
+            }
+        }
+        cameraAvailabilityCallback = callback
+        try {
+            manager.registerAvailabilityCallback(callback, handler)
+        } catch (_: RuntimeException) {
+            stopCameraAvailabilityObservation()
+            status.text = "Camera availability · Error · Android observation unavailable"
+        }
+    }
+
+    private fun stopCameraAvailabilityObservation() {
+        val callback = cameraAvailabilityCallback ?: return
+        cameraAvailabilityCallback = null
+        runCatching { getSystemService(CameraManager::class.java)?.unregisterAvailabilityCallback(callback) }
+    }
 
     private fun startLocationObservation(status: TextView) {
         if (Build.VERSION.SDK_INT < 28) return
