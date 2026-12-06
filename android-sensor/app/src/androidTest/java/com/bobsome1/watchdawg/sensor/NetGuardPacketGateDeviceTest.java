@@ -1,0 +1,117 @@
+package com.bobsome1.watchdawg.sensor;
+
+import android.accessibilityservice.AccessibilityServiceInfo;
+import android.app.UiAutomation;
+import android.content.Intent;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.VpnService;
+import android.os.Build;
+import android.os.SystemClock;
+import android.test.ActivityInstrumentationTestCase2;
+import android.view.accessibility.AccessibilityNodeInfo;
+
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.InetAddress;
+
+@SuppressWarnings("deprecation")
+public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationTestCase2<DeepSentinelActivity> {
+    public NetGuardPacketGateDeviceTest() {
+        super(DeepSentinelActivity.class);
+    }
+
+    public void testRulesUseAndroidOwnerForRealPackets() throws Exception {
+        assertTrue("Use only the disposable Android emulator",
+                "ranchu".equals(Build.HARDWARE) || "goldfish".equals(Build.HARDWARE));
+        DeepSentinelActivity activity = getActivity();
+        ConnectivityManager connectivity = activity.getSystemService(ConnectivityManager.class);
+        assertNull("The emulator must start without an active VPN", activeVpn(connectivity));
+        UiAutomation ui = getInstrumentation().getUiAutomation();
+        AccessibilityServiceInfo info = ui.getServiceInfo();
+        info.flags |= AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
+        ui.setServiceInfo(info);
+        getInstrumentation().runOnMainSync(() -> {
+            Intent consent = VpnService.prepare(activity);
+            assertNotNull("Use an emulator without prior authorization for the debug probe", consent);
+            activity.startActivityForResult(consent, 5310);
+        });
+        approve(ui);
+
+        Intent service = new Intent(activity, NetGuardProbeService.class);
+        try {
+            waitForProbeActivity(ui, activity.getPackageName());
+            getInstrumentation().runOnMainSync(() -> {
+                assertNull("Android must authorize the probe before starting it", VpnService.prepare(activity));
+                activity.startForegroundService(service);
+            });
+            Network vpn = awaitVpn(connectivity, true);
+            assertNotNull("Android did not activate the debug VPN", vpn);
+            for (String destination : new String[] {NetGuardProbeService.IPV4, NetGuardProbeService.IPV6}) {
+                assertDecision(vpn, destination, NetGuardProbeService.ALLOWED_PORT, "ALLOWED_BY_RULE");
+                assertDecision(vpn, destination, NetGuardProbeService.ALLOWED_PORT + 1, "DEFAULT_DENY");
+            }
+        } finally {
+            getInstrumentation().runOnMainSync(() ->
+                    activity.startService(new Intent(service).setAction(NetGuardProbeService.STOP)));
+            assertNull("The debug probe must remove its VPN when stopped", awaitVpn(connectivity, false));
+        }
+    }
+
+    private static void approve(UiAutomation ui) {
+        long deadline = SystemClock.elapsedRealtime() + 7000;
+        while (SystemClock.elapsedRealtime() < deadline) {
+            AccessibilityNodeInfo root = ui.getRootInActiveWindow();
+            if (root != null && "com.android.vpndialogs".contentEquals(root.getPackageName())) {
+                for (AccessibilityNodeInfo button : root.findAccessibilityNodeInfosByViewId("android:id/button1")) {
+                    if (button.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return;
+                }
+            }
+            SystemClock.sleep(100);
+        }
+        fail("Android VPN consent did not offer approval");
+    }
+
+    private static void waitForProbeActivity(UiAutomation ui, String packageName) {
+        long deadline = SystemClock.elapsedRealtime() + 7000;
+        while (SystemClock.elapsedRealtime() < deadline) {
+            AccessibilityNodeInfo root = ui.getRootInActiveWindow();
+            if (root != null && packageName.contentEquals(root.getPackageName())) return;
+            SystemClock.sleep(100);
+        }
+        fail("The debug activity did not return to the foreground");
+    }
+
+    private static Network activeVpn(ConnectivityManager manager) {
+        Network candidate = manager.getActiveNetwork();
+        NetworkCapabilities caps = candidate == null ? null : manager.getNetworkCapabilities(candidate);
+        return caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ? candidate : null;
+    }
+
+    private static Network awaitVpn(ConnectivityManager manager, boolean active) {
+        long deadline = SystemClock.elapsedRealtime() + 7000;
+        do {
+            Network network = activeVpn(manager);
+            if ((network != null) == active) return network;
+            SystemClock.sleep(100);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        return activeVpn(manager);
+    }
+
+    private static void assertDecision(Network vpn, String destination, int port, String expected) throws Exception {
+        NetGuardProbeService.lastDecision = null;
+        byte[] probe = {0x57, 0x44};
+        try (DatagramSocket sender = new DatagramSocket()) {
+            vpn.bindSocket(sender);
+            DatagramPacket packet = new DatagramPacket(probe, probe.length, InetAddress.getByName(destination), port);
+            long deadline = SystemClock.elapsedRealtime() + 5000;
+            do {
+                sender.send(packet);
+                SystemClock.sleep(100);
+                if (expected.equals(NetGuardProbeService.lastDecision)) return;
+            } while (SystemClock.elapsedRealtime() < deadline);
+            assertEquals(destination + ":" + port, expected, NetGuardProbeService.lastDecision);
+        }
+    }
+}

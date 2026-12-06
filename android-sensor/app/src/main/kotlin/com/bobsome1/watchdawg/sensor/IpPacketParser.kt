@@ -16,25 +16,27 @@ internal object IpPacketParser {
         val packetLength: Int,
     )
 
-    fun parse(packet: ByteArray): Metadata? {
-        if (packet.isEmpty()) return null
+    fun parse(packet: ByteArray, frameLength: Int = packet.size, strict: Boolean = false): Metadata? {
+        if (frameLength !in 1..packet.size) return null
         return when ((packet[0].toInt() ushr 4) and 0x0f) {
-            4 -> parseIpv4(packet)
-            6 -> parseIpv6(packet)
+            4 -> parseIpv4(packet, frameLength, strict)
+            6 -> parseIpv6(packet, frameLength, strict)
             else -> null
         }
     }
 
-    private fun parseIpv4(packet: ByteArray): Metadata? {
-        if (packet.size < IPV4_MIN_HEADER) return null
+    private fun parseIpv4(packet: ByteArray, frameLength: Int, strict: Boolean): Metadata? {
+        if (frameLength < IPV4_MIN_HEADER) return null
         val headerLength = (packet[0].toInt() and 0x0f) * 4
         val totalLength = u16(packet, 2)
-        if (headerLength < IPV4_MIN_HEADER || headerLength > totalLength || totalLength > packet.size) return null
+        if (headerLength < IPV4_MIN_HEADER || headerLength > totalLength || totalLength > frameLength) return null
 
         val fragment = u16(packet, 6)
         val fragmentOffset = fragment and IPV4_FRAGMENT_OFFSET_MASK
         val moreFragments = fragment and IPV4_MORE_FRAGMENTS != 0
         val protocol = packet[9].toInt() and 0xff
+        if (strict && (totalLength != frameLength || headerLength != IPV4_MIN_HEADER ||
+                fragment and 0xbfff != 0 || !validTransport(packet, headerLength, totalLength, protocol))) return null
         val ports = if (fragmentOffset == 0) readPorts(packet, headerLength, totalLength, protocol) else null
 
         return Metadata(
@@ -50,14 +52,16 @@ internal object IpPacketParser {
         )
     }
 
-    private fun parseIpv6(packet: ByteArray): Metadata? {
-        if (packet.size < IPV6_HEADER_LENGTH) return null
+    private fun parseIpv6(packet: ByteArray, frameLength: Int, strict: Boolean): Metadata? {
+        if (frameLength < IPV6_HEADER_LENGTH) return null
         val payloadLength = u16(packet, 4)
-        if (payloadLength == 0 && packet.size != IPV6_HEADER_LENGTH) return null // Jumbograms are unsupported.
+        if (payloadLength == 0 && frameLength != IPV6_HEADER_LENGTH) return null // Jumbograms are unsupported.
         val totalLength = IPV6_HEADER_LENGTH + payloadLength
-        if (totalLength > packet.size) return null
+        if (totalLength > frameLength) return null
 
         var nextHeader = packet[6].toInt() and 0xff
+        if (strict && (totalLength != frameLength ||
+                !validTransport(packet, IPV6_HEADER_LENGTH, totalLength, nextHeader))) return null
         var offset = IPV6_HEADER_LENGTH
         var extensionCount = 0
         var fragmented = false
@@ -101,6 +105,16 @@ internal object IpPacketParser {
             nonInitialFragment = nonInitialFragment,
             packetLength = totalLength,
         )
+    }
+
+    private fun validTransport(packet: ByteArray, offset: Int, end: Int, protocol: Int): Boolean {
+        val length = end - offset
+        val validHeader = when (protocol) {
+            UDP -> length >= 8 && u16(packet, offset + 4) == length
+            TCP -> length >= 20 && ((packet[offset + 12].toInt() and 0xf0) ushr 2) in 20..length
+            else -> false
+        }
+        return validHeader && u16(packet, offset) != 0 && u16(packet, offset + 2) != 0
     }
 
     private fun readPorts(packet: ByteArray, offset: Int, end: Int, protocol: Int): Pair<Int, Int>? {

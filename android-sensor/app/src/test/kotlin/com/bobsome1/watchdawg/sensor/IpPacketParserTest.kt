@@ -91,6 +91,28 @@ class IpPacketParserTest {
         assertNull(IpPacketParser.parse(ipv6(nextHeader = IPV6_HOP_BY_HOP, payload = byteArrayOf(UDP.toByte()))))
     }
 
+    @Test
+    fun strictUdpChecksTheReadLengthAndCompleteTransportHeader() {
+        val packet = ipv4(protocol = UDP, transport = byteArrayOf(0x14, 0xe9.toByte(), 0, 53, 0, 8, 0, 0))
+        val buffer = packet.copyOf(1500)
+        assertEquals(53, IpPacketParser.parse(buffer, packet.size, strict = true)?.destinationPort)
+        assertNull(IpPacketParser.parse(buffer, packet.size + 1, strict = true))
+        assertNull(IpPacketParser.parse(buffer, packet.size - 1, strict = true))
+        buffer[25] = 9
+        assertNull(IpPacketParser.parse(buffer, packet.size, strict = true))
+    }
+
+    @Test
+    fun strictTcpRejectsIncompleteHeaderAndUnsupportedIpv6Extensions() {
+        val tcp = ByteArray(20).also { ports(4321, 443).copyInto(it); it[12] = 0x50 }
+        assertEquals(443, IpPacketParser.parse(ipv4(protocol = TCP, transport = tcp), strict = true)?.destinationPort)
+        tcp[12] = 0x60
+        assertNull(IpPacketParser.parse(ipv4(protocol = TCP, transport = tcp), strict = true))
+        val withExtension = ipv6(IPV6_HOP_BY_HOP, byteArrayOf(UDP.toByte(), 0, 0, 0, 0, 0, 0, 0,
+            0x14, 0xe9.toByte(), 0, 53, 0, 8, 0, 0))
+        assertNull(IpPacketParser.parse(withExtension, strict = true))
+    }
+
     private fun ipv4(
         headerLength: Int = 20,
         protocol: Int,
