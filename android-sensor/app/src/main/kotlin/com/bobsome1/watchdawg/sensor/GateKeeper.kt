@@ -1,5 +1,7 @@
 package com.bobsome1.watchdawg.sensor
 
+import java.io.OutputStream
+
 /**
  * In-process authorization for the owner activity. Android credential confirmation is
  * handled by the activity. These leases never confer a system permission and are not saved.
@@ -38,8 +40,27 @@ internal class GateKeeper(
         return Lease(session.issuedAt, session.expiresAt).also { export = it }
     }
 
+    fun writeExport(
+        lease: Lease,
+        bytes: ByteArray,
+        isDeadboltActive: () -> Boolean,
+        openDestination: () -> OutputStream?,
+    ) {
+        try {
+            check(!isDeadboltActive() && canExport(lease))
+            checkNotNull(openDestination()).use { output ->
+                // The Android provider can block here while the device locks or the lease expires.
+                check(!isDeadboltActive() && consumeExport(lease))
+                output.write(bytes)
+            }
+        } finally {
+            cancelExport(lease)
+            bytes.fill(0)
+        }
+    }
+
     @Synchronized
-    fun canExport(lease: Lease): Boolean = export === lease && valid(lease)
+    private fun canExport(lease: Lease): Boolean = export === lease && valid(lease)
 
     @Synchronized
     fun consumeExport(lease: Lease): Boolean {

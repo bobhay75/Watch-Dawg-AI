@@ -1,5 +1,8 @@
 package com.bobsome1.watchdawg.sensor
 
+import java.io.ByteArrayOutputStream
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -58,8 +61,29 @@ class GateKeeperTest {
         gate.credentialConfirmed()
         val export = checkNotNull(gate.authorizeExport())
         gate.background(pickerPending = true)
-        assertTrue(gate.canExport(export))
-        gate.revokeAll()
+        val bytes = byteArrayOf(1, 2, 3)
+        val destination = ByteArrayOutputStream()
+        val result = runCatching {
+            gate.writeExport(export, bytes, { false }) {
+                gate.revokeAll()
+                destination
+            }
+        }
+        assertTrue(result.exceptionOrNull() is IllegalStateException)
+        assertEquals(0, destination.size())
+        assertArrayEquals(ByteArray(3), bytes)
+        assertFalse(gate.consumeExport(export))
+    }
+
+    @Test
+    fun validExportWritesOnceAndClearsTheSourceBuffer() {
+        gate.credentialConfirmed()
+        val export = checkNotNull(gate.authorizeExport())
+        val bytes = byteArrayOf(1, 2, 3)
+        val destination = ByteArrayOutputStream()
+        gate.writeExport(export, bytes, { false }) { destination }
+        assertArrayEquals(byteArrayOf(1, 2, 3), destination.toByteArray())
+        assertArrayEquals(ByteArray(3), bytes)
         assertFalse(gate.consumeExport(export))
     }
 
