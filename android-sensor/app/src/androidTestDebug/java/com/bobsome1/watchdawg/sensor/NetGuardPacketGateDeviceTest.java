@@ -264,7 +264,7 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
         response[2] = (byte) 0x81;
         response[3] = (byte) 0x83;
         observer.setSoTimeout(5000);
-        byte[] oversized = Arrays.copyOf(response, response.length + 1);
+        byte[] oversized = Arrays.copyOf(response, 513);
         byte[] wrongTransaction = response.clone();
         wrongTransaction[1] = 0x48;
         assertIpv6ReplyDropped(client, observer, question, oversized, "oversized reply",
@@ -275,6 +275,16 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
         FutureTask<Void> validReply = observeIpv6Dns(observer, question, response);
         assertReply(client, question, response, "IPv6 AAAA query");
         validReply.get(5, TimeUnit.SECONDS);
+        byte[] positive = Arrays.copyOf(question, question.length + 28);
+        positive[2] = (byte) 0x81;
+        positive[3] = (byte) 0x80;
+        positive[7] = 1;
+        byte[] answer = {(byte) 0xc0, 12, 0, 28, 0, 1, 0, 0, 0, 30, 0, 16,
+                0x20, 1, 0x0d, (byte) 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+        System.arraycopy(answer, 0, positive, question.length, answer.length);
+        FutureTask<Void> positiveReply = observeIpv6Dns(observer, question, positive);
+        assertReply(client, question, positive, "IPv6 positive AAAA response");
+        positiveReply.get(5, TimeUnit.SECONDS);
     }
 
     private static void assertIpv6ReplyDropped(DatagramSocket client, DatagramSocket observer,

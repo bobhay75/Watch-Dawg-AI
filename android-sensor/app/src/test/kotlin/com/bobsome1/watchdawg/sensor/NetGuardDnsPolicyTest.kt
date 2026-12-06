@@ -47,6 +47,24 @@ class NetGuardDnsPolicyTest {
 
     private fun permits(bytes: ByteArray) = NetGuardDnsPolicy.permitsQuery(bytes, 0, bytes.size, approved)
 
+    @Test
+    fun positiveResponseRequiresCompleteDirectAnswersForTheApprovedQuestion() {
+        val query = question("fixture", 1)
+        val response = query.copyOf().apply { this[2] = 0x81.toByte(); this[3] = 0x80.toByte(); this[7] = 1 }
+        val address = byteArrayOf(0xc0.toByte(), 12, 0, 1, 0, 1, 0, 0, 0, 30, 0, 4, 0xc0.toByte(), 0, 2, 1)
+        val valid = response + address
+        fun matches(reply: ByteArray) = NetGuardDnsPolicy.matchesDirectAddressReply(query, 0, query.size, reply)
+
+        assertTrue(matches(valid))
+        assertTrue(matches(response + query.copyOfRange(12, query.size - 4) + address.copyOfRange(2, address.size)))
+        assertFalse(matches(valid.copyOf(valid.size - 1)))
+        assertFalse(matches(valid + byteArrayOf(0)))
+        assertFalse(matches(valid.copyOf().apply { this[query.size + 1] = 13 }))
+        assertFalse(matches(valid.copyOf().apply { this[query.size + 3] = 5 }))
+        assertFalse(matches(valid.copyOf().apply { this[query.size + 11] = 3 }))
+        assertFalse(matches(valid.copyOf().apply { this[11] = 1 }))
+    }
+
     private fun question(label: String, type: Int) =
         byteArrayOf(0x4e, 0x47, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, label.length.toByte()) +
             label.encodeToByteArray() + byteArrayOf(7) + "invalid".encodeToByteArray() +

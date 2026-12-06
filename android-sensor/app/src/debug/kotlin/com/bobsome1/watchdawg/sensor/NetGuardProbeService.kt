@@ -298,7 +298,7 @@ class NetGuardProbeService : VpnService() {
             else -> RETURN_PROBE
         }
         val reply = try {
-            NetGuardUdpTransport.receive(socket, expectedReply?.size ?: payloadLength) ?: run {
+            NetGuardUdpTransport.receive(socket, expectedReply?.size ?: 512) ?: run {
                 relayOversizedReplyDropped = true
                 return
             }
@@ -312,7 +312,8 @@ class NetGuardProbeService : VpnService() {
         }
         try {
             val approvedReply = if (ipv6) {
-                NetGuardDnsPolicy.matchesEmptyNegativeReply(frame, udpPayloadOffset, payloadLength, reply)
+                NetGuardDnsPolicy.matchesEmptyNegativeReply(frame, udpPayloadOffset, payloadLength, reply) ||
+                    NetGuardDnsPolicy.matchesDirectAddressReply(frame, udpPayloadOffset, payloadLength, reply)
             } else {
                 expectedReply.contentEquals(reply)
             }
