@@ -115,6 +115,18 @@ class PixelEvidenceTest(unittest.TestCase):
                     return properties.get(args[2], "")
                 return ""
 
+            mismatched = [*arguments[:6], "0" * 64, *arguments[7:]]
+            with patch.object(preflight, "adb") as untouched, patch("sys.argv", mismatched):
+                with self.assertRaisesRegex(SystemExit, "independently provided SHA-256"):
+                    preflight.main()
+                untouched.assert_not_called()
+
+            properties["ro.boot.qemu"] = "1"
+            with patch.object(preflight, "adb", side_effect=mock_adb), patch("sys.argv", arguments):
+                with self.assertRaisesRegex(SystemExit, "Emulator evidence"):
+                    preflight.main()
+            properties.pop("ro.boot.qemu")
+
             output = io.StringIO()
             with patch.object(preflight, "adb", side_effect=mock_adb), patch("sys.argv", arguments), redirect_stdout(output):
                 preflight.main()
