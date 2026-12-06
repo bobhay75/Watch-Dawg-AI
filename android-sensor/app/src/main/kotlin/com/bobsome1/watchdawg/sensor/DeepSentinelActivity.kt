@@ -1357,11 +1357,14 @@ class DeepSentinelActivity : Activity() {
             val review = content.line("").apply { visibility = View.GONE }
             showCommunicationReview(review, changedRoles, initialSubscriptions.change)
             observeSubscriptionChanges(subscriptionStatus, content, review, changedRoles)
-            if (packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY) &&
-                checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED
-            ) {
-                content.button("Allow SIM subscription review") {
-                    if (isUnlocked()) requestPermissions(arrayOf(Manifest.permission.READ_PHONE_STATE), SIM_REVIEW)
+            if (packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)) {
+                if (checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) {
+                    content.button("Allow SIM subscription review") {
+                        if (isUnlocked()) requestPermissions(arrayOf(Manifest.permission.READ_PHONE_STATE), SIM_REVIEW)
+                    }
+                }
+                content.button("Open Android mobile network settings") {
+                    openSettings(Settings.ACTION_DATA_ROAMING_SETTINGS)
                 }
             }
             content.button("Review default apps in Android Settings") {
