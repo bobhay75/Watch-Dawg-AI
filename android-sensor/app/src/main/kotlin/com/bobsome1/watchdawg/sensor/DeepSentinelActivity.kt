@@ -214,7 +214,7 @@ class DeepSentinelActivity : Activity() {
                 { showHistory(it) },
             )
         }
-        content.button("Evidence retention") { chooseRetention() }
+        val retentionButton = content.button("Evidence retention") { chooseRetention() }
         content.button("Export signed evidence") {
             runDashboardTask({ DeepSentinelEvidence.signedExport(applicationContext) }) { openExportPicker(it) }
         }
@@ -238,12 +238,17 @@ class DeepSentinelActivity : Activity() {
         }
         renderCoverage(CapabilityState.UNVERIFIED)
         dashboardExecutor.execute {
-            val state = runCatching {
-                if (DeepSentinelEvidence.history(applicationContext).isEmpty()) CapabilityState.DISABLED
-                else CapabilityState.MONITORING_ONLY
-            }.getOrDefault(CapabilityState.ERROR)
+            val status = runCatching { DeepSentinelEvidence.status(applicationContext) }.getOrNull()
             runOnUiThread {
-                if (!isDestroyed && isUnlocked() && coverage.isAttachedToWindow) renderCoverage(state)
+                if (!isDestroyed && isUnlocked() && coverage.isAttachedToWindow) {
+                    val state = when {
+                        status == null -> CapabilityState.ERROR
+                        status.hasRecords -> CapabilityState.MONITORING_ONLY
+                        else -> CapabilityState.DISABLED
+                    }
+                    renderCoverage(state)
+                    if (status != null) retentionButton.text = "Evidence retention · ${status.retention} records"
+                }
             }
         }
     }
@@ -525,10 +530,10 @@ class DeepSentinelActivity : Activity() {
     })
 
     private fun LinearLayout.button(label: String, action: () -> Unit) =
-        addView(Button(this@DeepSentinelActivity).apply {
+        Button(this@DeepSentinelActivity).apply {
             text = label
             setOnClickListener { action() }
-        })
+        }.also { addView(it) }
 
     private fun dp(value: Int) = (resources.displayMetrics.density * value + 0.5f).toInt()
 

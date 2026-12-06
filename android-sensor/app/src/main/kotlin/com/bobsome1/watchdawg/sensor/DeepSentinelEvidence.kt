@@ -71,6 +71,14 @@ internal object DeepSentinelEvidence {
         return record
     }
 
+    data class Status(val retention: Int, val hasRecords: Boolean)
+
+    @Synchronized
+    fun status(context: Context): Status {
+        val journal = read(context)
+        return Status(journal.retention, journal.records.isNotEmpty())
+    }
+
     @Synchronized
     fun history(context: Context): List<Record> = read(context).records
 

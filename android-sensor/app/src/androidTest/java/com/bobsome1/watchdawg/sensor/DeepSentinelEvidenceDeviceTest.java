@@ -31,7 +31,8 @@ public final class DeepSentinelEvidenceDeviceTest extends InstrumentationTestCas
         try {
             DeepSentinelEvidence.Posture posture = new DeepSentinelEvidence.Posture(true, 2, 1);
             evidence.retain(storage, 2);
-            assertTrue(evidence.history(storage).isEmpty());
+            assertFalse(evidence.status(storage).getHasRecords());
+            assertEquals(2, evidence.status(storage).getRetention());
             evidence.append(storage, posture);
             evidence.append(storage, posture);
             evidence.append(storage, posture);
@@ -62,6 +63,8 @@ public final class DeepSentinelEvidenceDeviceTest extends InstrumentationTestCas
             assertEquals(2, evidence.history(storage).size());
 
             evidence.retain(storage, 1);
+            assertEquals(1, evidence.status(storage).getRetention());
+            assertTrue(evidence.status(storage).getHasRecords());
             assertEquals(1, evidence.history(storage).size());
             evidence.append(storage, posture);
             assertEquals(1, evidence.history(storage).size());
