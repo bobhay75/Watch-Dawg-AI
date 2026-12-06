@@ -33,11 +33,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial", required=True, help="ADB selector for the authorized physical device")
     parser.add_argument("--apk", required=True, type=Path, help="Exact single APK installed for this test")
+    parser.add_argument("--expected-sha256", help="APK SHA-256 from the independently trusted test artifact")
     parser.add_argument("--edition", choices=PACKAGES, default="consumer",
                         help="Match the installed Consumer or Managed preview package")
     args = parser.parse_args()
     package = PACKAGES[args.edition]
+    if args.expected_sha256 is not None and not re.fullmatch(r"[0-9a-fA-F]{64}", args.expected_sha256):
+        parser.error("--expected-sha256 must be 64 hexadecimal characters")
     expected_hash = sha256(args.apk)
+    if args.expected_sha256 is not None and expected_hash != args.expected_sha256.lower():
+        raise SystemExit("The supplied APK does not match the independently provided SHA-256")
     model = adb(args.serial, "shell", "getprop", "ro.product.model")
     device = adb(args.serial, "shell", "getprop", "ro.product.device")
     if model != "Pixel 7 Pro" or device != "cheetah":
@@ -81,6 +86,7 @@ def main():
         "security_patch": adb(args.serial, "shell", "getprop", "ro.build.version.security_patch"),
         "package": package,
         "installed_apk_sha256": expected_hash,
+        "independent_apk_checksum_checked": args.expected_sha256 is not None,
     }, indent=2))
 
 

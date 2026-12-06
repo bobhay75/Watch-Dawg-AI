@@ -102,10 +102,11 @@ With the authorized Pixel connected and the exact single APK available, capture
 the build record from the repository root:
 
 ```sh
-python3 android-sensor/scripts/ci/record-pixel-build.py --serial "$PIXEL_ADB_SERIAL" --apk "$PIXEL_INSTALLED_APK"
+python3 android-sensor/scripts/ci/record-pixel-build.py --serial "$PIXEL_ADB_SERIAL" +  --apk "$PIXEL_INSTALLED_APK" --expected-sha256 "$PIXEL_EXPECTED_APK_SHA256"
 ```
 
-The preflight verifies the installed APK hash and prints the device model,
+Set `PIXEL_EXPECTED_APK_SHA256` from the verified test artifact's checksum file.
+The preflight verifies the supplied and installed APK hashes and prints the device model,
 Android version, build ID, and security patch level without the ADB serial.
 When Android reports them, the record includes ABI, verified boot state, and
 memory page size for native compatibility testing.
