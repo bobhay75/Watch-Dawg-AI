@@ -1215,11 +1215,17 @@ class DeepSentinelActivity : Activity() {
         content.heading("Enabled accessibility services")
         val accessibility = content.line(readAccessibilityServiceSummary())
         if (Build.VERSION.SDK_INT >= 33) startAccessibilityObservation(accessibility)
+        content.button("Review accessibility in Android Settings") {
+            openSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+        }
         content.heading("Active device administrators")
         content.line(observe {
             activeAdmins().map { it.flattenToShortString() }.sorted().joinToString("\n")
                 .ifEmpty { "Android reports no active administrators." }
         })
+        content.button("Open Android Security settings") {
+            openSettings(Settings.ACTION_SECURITY_SETTINGS)
+        }
         content.heading("Android screen protection settings")
         content.line("Administrator screen-capture policy · " + reportAdminRestriction {
             getSystemService(DevicePolicyManager::class.java).getScreenCaptureDisabled(null)
