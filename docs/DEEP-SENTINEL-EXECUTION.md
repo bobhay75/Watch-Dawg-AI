@@ -143,6 +143,11 @@ The new correlation tests and CI workflow passed GitHub Actions reference tests 
 - Added an instrumentation check against the permission inventory's entry for the installed test app. It checks the OS UID and signer fingerprint format. The 91 JVM tests, lint, and debug build passed locally. Execution of the new instrumentation check awaits hosted CI.
 - On `eaf8bbc`, hosted Android validation reached the Maven Central mirror but hit HTTP 429 resolving the Maven and Jackson POM parent chains. Added the exact parent versions to the CI-only mirror filter. All six mirrored parent POMs matched the local Central cache byte for byte. The CI-mode Gradle buildscript dependency report resolved the classpath locally.
 
+## API 35 emulator isolation
+
+- Downloaded and examined the instrumentation diagnostics from run `47615369786`, artifact `15973840248`. Android killed the instrumented app for a process-startup ANR before reporting any tests. ActivityManager recorded 99% total guest CPU and elevated CPU pressure during the startup window.
+- Selected the SDK repository's API 35 AOSP x86_64 image for hosted instrumentation. This removes Google-app boot activity from that test environment. The full test suite, diagnostics, and preview upload gates are preserved. Physical Pixel acceptance remains separate.
+
 ## Next action
 
 Inspect the `lastanr` system dump from the next diagnostic run and determine why Android cannot complete the sensor process startup in the emulator. Compare the instrumented package identity check and dashboard tests on current head. Keep the Pixel 7 Pro preview request current and integrate the owner’s results when returned. Continue GateKeeper document-picker lifecycle validation and broader Android security work; the native VPN, physical-device, signing and release gates remain open.

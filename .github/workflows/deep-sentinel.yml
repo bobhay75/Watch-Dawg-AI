@@ -107,7 +107,7 @@ jobs:
         uses: ReactiveCircus/android-emulator-runner@b530d96654c385303d652368551fb075bc2f0b6b # v2.35.0
         with:
           api-level: "35"
-          target: google_apis
+          target: default
           arch: x86_64
           working-directory: android-sensor
           script: bash scripts/ci/run-deep-sentinel-instrumentation.sh
