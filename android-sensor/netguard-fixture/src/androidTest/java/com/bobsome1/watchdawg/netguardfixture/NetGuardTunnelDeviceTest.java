@@ -34,6 +34,11 @@ public final class NetGuardTunnelDeviceTest extends InstrumentationTestCase {
     private static final byte[] IPV6_PACKET = hex(
             "60000000001d1140fd00000000000000000000000000000120010db8000000000000000000000007"
                     + "753214b4001d904f7761746368646177672d76706e2d66697874757265");
+    private static final byte[] DNS_QUERY_PACKET = hex(
+            "4500003d0003000040118a5fc6120001c6336407753300350029b033"
+                    + "4e4701000001000000000000076669787475726507696e76616c69640000010001");
+    private static final byte[] DNS_NXDOMAIN = hex(
+            "4e4781830001000000000000076669787475726507696e76616c69640000010001");
 
     public void testDualStackUdpInAndroidProcess() throws Exception {
         InetAddress loopback = InetAddress.getByAddress(new byte[] {127, 0, 0, 1});
@@ -43,12 +48,13 @@ public final class NetGuardTunnelDeviceTest extends InstrumentationTestCase {
         FileDescriptor tunnel = new FileDescriptor();
         FileDescriptor peer = new FileDescriptor();
         Os.socketpair(OsConstants.AF_UNIX, OsConstants.SOCK_DGRAM, 0, tunnel, peer);
-        try (ServerSocket server = new ServerSocket(0, 2, loopback);
+        try (ServerSocket server = new ServerSocket(0, 3, loopback);
              ParcelFileDescriptor fd = ParcelFileDescriptor.dup(tunnel)) {
             server.setSoTimeout(TIMEOUT_MS);
             Future<?> socks = fixture.submit(() -> {
-                relay(server, loopback, IPV4_PACKET, 12, 16, 20);
-                relay(server, loopback, IPV6_PACKET, 8, 24, 40);
+                relay(server, loopback, IPV4_PACKET, 12, 16, 20, PAYLOAD);
+                relay(server, loopback, IPV6_PACKET, 8, 24, 40, PAYLOAD);
+                relay(server, loopback, DNS_QUERY_PACKET, 12, 16, 20, DNS_NXDOMAIN);
                 return null;
             });
             Files.write(config.toPath(), ("tunnel:\n  mtu: 1500\n  ipv4: 198.18.0.1\n"
@@ -57,8 +63,9 @@ public final class NetGuardTunnelDeviceTest extends InstrumentationTestCase {
                     + "  connect-timeout: 3000\n").getBytes(StandardCharsets.US_ASCII));
             assertTrue(TProxyService.TProxyStartService(config.getAbsolutePath(), fd.getFd()));
             try {
-                roundTrip(peer, IPV4_PACKET, 12, 16, 20);
-                roundTrip(peer, IPV6_PACKET, 8, 24, 40);
+                roundTrip(peer, IPV4_PACKET, 12, 16, 20, PAYLOAD);
+                roundTrip(peer, IPV6_PACKET, 8, 24, 40, PAYLOAD);
+                roundTrip(peer, DNS_QUERY_PACKET, 12, 16, 20, DNS_NXDOMAIN);
                 socks.get(TIMEOUT_MS, TimeUnit.MILLISECONDS);
             } finally {
                 assertTrue(TProxyService.TProxyStopService());
@@ -73,7 +80,7 @@ public final class NetGuardTunnelDeviceTest extends InstrumentationTestCase {
     }
 
     private static void relay(ServerSocket server, InetAddress loopback, byte[] packet,
-            int source, int destination, int transport) throws Exception {
+            int source, int destination, int transport, byte[] reply) throws Exception {
         try (Socket control = server.accept(); DatagramSocket relay = new DatagramSocket(0, loopback)) {
             control.setSoTimeout(TIMEOUT_MS);
             relay.setSoTimeout(TIMEOUT_MS);
@@ -98,20 +105,24 @@ public final class NetGuardTunnelDeviceTest extends InstrumentationTestCase {
             relay.receive(datagram);
             byte[] body = Arrays.copyOf(datagram.getData(), datagram.getLength());
             int addressLength = destination - source;
-            assertEquals(6 + addressLength + PAYLOAD.length, body.length);
+            int payloadOffset = 6 + addressLength;
+            byte[] expected = Arrays.copyOfRange(packet, transport + 8, packet.length);
+            assertEquals(payloadOffset + expected.length, body.length);
             assertTrue(Arrays.equals(new byte[] {0, 0, 0, (byte) (addressLength == 4 ? 1 : 4)},
                     Arrays.copyOf(body, 4)));
             assertTrue(Arrays.equals(Arrays.copyOfRange(packet, destination, transport),
                     Arrays.copyOfRange(body, 4, 4 + addressLength)));
             assertTrue(Arrays.equals(Arrays.copyOfRange(packet, transport + 2, transport + 4),
                     Arrays.copyOfRange(body, 4 + addressLength, 6 + addressLength)));
-            assertTrue(Arrays.equals(PAYLOAD, Arrays.copyOfRange(body, 6 + addressLength, body.length)));
-            relay.send(datagram);
+            assertTrue(Arrays.equals(expected, Arrays.copyOfRange(body, payloadOffset, body.length)));
+            byte[] response = Arrays.copyOf(body, payloadOffset + reply.length);
+            System.arraycopy(reply, 0, response, payloadOffset, reply.length);
+            relay.send(new DatagramPacket(response, response.length, datagram.getSocketAddress()));
         }
     }
 
     private static void roundTrip(FileDescriptor peer, byte[] packet, int source,
-            int destination, int transport) throws Exception {
+            int destination, int transport, byte[] expectedReply) throws Exception {
         assertEquals(packet.length, Os.write(peer, packet, 0, packet.length));
         StructPollfd poll = new StructPollfd();
         poll.fd = peer;
@@ -119,7 +130,7 @@ public final class NetGuardTunnelDeviceTest extends InstrumentationTestCase {
         assertEquals("tunnel must return a packet", 1, Os.poll(new StructPollfd[] {poll}, TIMEOUT_MS));
         byte[] received = new byte[256];
         int size = Os.read(peer, received, 0, received.length);
-        assertEquals(packet.length, size);
+        assertEquals(transport + 8 + expectedReply.length, size);
         assertTrue(Arrays.equals(Arrays.copyOfRange(packet, destination, transport),
                 Arrays.copyOfRange(received, source, destination)));
         assertTrue(Arrays.equals(Arrays.copyOfRange(packet, source, destination),
@@ -128,7 +139,7 @@ public final class NetGuardTunnelDeviceTest extends InstrumentationTestCase {
                 Arrays.copyOfRange(received, transport, transport + 2)));
         assertTrue(Arrays.equals(Arrays.copyOfRange(packet, transport, transport + 2),
                 Arrays.copyOfRange(received, transport + 2, transport + 4)));
-        assertTrue(Arrays.equals(PAYLOAD, Arrays.copyOfRange(received, transport + 8, size)));
+        assertTrue(Arrays.equals(expectedReply, Arrays.copyOfRange(received, transport + 8, size)));
     }
 
     private static boolean containsZero(byte[] values) {
