@@ -15,12 +15,14 @@ import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.TrafficStats
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.Process
 import android.os.SystemClock
 import android.provider.Settings
 import android.provider.Telephony
@@ -198,6 +200,12 @@ class DeepSentinelActivity : Activity() {
             "Monitoring only · ${adminCount()} reported"
         })
         observeDefaultNetwork(content)
+        content.line("Watch-Dawg outbound traffic since boot · " + observe {
+            val sent = TrafficStats.getUidTxBytes(Process.myUid())
+            if (sent < 0) "Unsupported · Android did not report a counter"
+            else "Monitoring only · %,d bytes".format(sent)
+        })
+        content.line("This snapshot covers the Watch-Dawg Android UID. Refresh to read it again.")
         content.button("Review sensor permissions") { showSensorPermissions() }
         content.button("Review remote-access posture") { showRemoteAccessPosture() }
         content.button("Review communication posture") { showCommunicationPosture() }

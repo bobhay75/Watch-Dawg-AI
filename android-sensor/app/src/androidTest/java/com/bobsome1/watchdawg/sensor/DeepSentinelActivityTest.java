@@ -79,6 +79,7 @@ public final class DeepSentinelActivityTest
             runShell(ui, "locksettings set-pin " + FIXTURE_PIN);
             assertTrue("Android must configure the fixture credential", keyguard.isDeviceSecure());
             authenticateDashboard(activity, ui);
+            awaitDashboardText(activity, "This snapshot covers the Watch-Dawg Android UID. Refresh to read it again.");
             tapDashboardButton(activity, "Review remote-access posture");
             awaitDashboardText(activity, "Android screen protection settings");
             tapDashboardButton(activity, "Return to dashboard");

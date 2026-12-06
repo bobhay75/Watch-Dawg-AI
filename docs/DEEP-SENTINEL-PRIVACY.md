@@ -6,6 +6,10 @@ The Deep Sentinel preview is a local security posture dashboard inside Watch-Daw
 
 The dashboard reads Android-reported security settings for the current Android user. The visible results can include credential presence, permission grants, app identities and signer fingerprints, enabled accessibility services, active device administrators, debugging settings, and default dialer and messaging apps. The dashboard reads these settings when opened or refreshed and when you request a review. It does not collect the contents of credentials, messages, calls, recordings, photographs, or screens.
 
+The dashboard can display the Android outbound byte counter for the Watch-Dawg
+UID since boot. This on-demand snapshot contains no destinations or packet
+contents and is excluded from the evidence journal and exports.
+
 ## Local records and retention
 
 BlackBox adds an entry when you choose **Record current posture**. The entry includes its sequence, device timestamp, policy version, whether a device credential is configured, and counts of enabled accessibility services and active device administrators. The journal is encrypted with an Android Keystore-backed key and lives in the app's no-backup storage.
