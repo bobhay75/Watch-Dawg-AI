@@ -66,6 +66,22 @@ class NetGuardPolicyTest {
     }
 
     @Test
+    fun clockRegressionRevokesLeasesAndRejectsNewGrantsUntilRecovery() {
+        val local = NetGuardLocalEndpoint("192.0.2.4", 50_000)
+        assertTrue(policy.authorizeTemporarily(app, destination, 5_000, true, true, true, true, local))
+        now += 1_000
+        assertTrue(policy.hasTemporaryFlowAuthorization(app, destination, local))
+
+        now -= 1
+        assertFalse(policy.hasTemporaryFlowAuthorization(app, destination, local))
+        assertFalse(policy.authorizeTemporarily(app, destination, 5_000, true, true, true, true))
+        now += 1
+        assertEquals(NetGuardDecisionReason.DEFAULT_DENY,
+            policy.decide(metadata(), app, true, true, true).reason)
+        assertTrue(policy.authorizeTemporarily(app, destination, 5_000, true, true, true, true))
+    }
+
+    @Test
     fun lockAndExplicitRevocationRemoveTemporaryExceptions() {
         assertTrue(policy.authorizeTemporarily(app, destination, 10_000, true, true, true, true))
         assertEquals(NetGuardDecisionReason.OWNER_LOCKED,

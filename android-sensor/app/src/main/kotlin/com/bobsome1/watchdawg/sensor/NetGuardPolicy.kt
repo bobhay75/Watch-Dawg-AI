@@ -59,6 +59,7 @@ internal class NetGuardPolicy(
 
     private val rules = mutableSetOf<NetGuardRule>()
     private val leases = mutableListOf<TemporaryLease>()
+    private var lastLeaseClock = 0L
 
     init {
         require(maximumLeaseMillis in 1..MAXIMUM_ALLOWED_LEASE_MILLIS)
@@ -87,7 +88,7 @@ internal class NetGuardPolicy(
         vpnReady: Boolean,
         localEndpoint: NetGuardLocalEndpoint? = null,
     ): Boolean {
-        purgeExpired()
+        val now = purgeExpired() ?: return false
         if (!ownerAuthenticated || !deviceUnlocked || !appForeground || !vpnReady ||
             !app.isWellFormed() ||
             durationMillis !in 1..maximumLeaseMillis
@@ -95,8 +96,7 @@ internal class NetGuardPolicy(
         val normalizedDestination = destination.normalizedOrNull() ?: return false
         val local = localEndpoint?.let { it.normalizedOrNull(destination.ipVersion) ?: return false }
         if (local != null && rules.any { it.app == app && it.destination == normalizedDestination }) return false
-        val now = elapsedRealtime()
-        if (now < 0 || now > Long.MAX_VALUE - durationMillis) return false
+        if (now > Long.MAX_VALUE - durationMillis) return false
         val sameDestination = leases.filter { it.app == app && it.destination == normalizedDestination }
         // A broad lease would continue to authorize a flow after its narrower lease is removed.
         if (sameDestination.any { (it.localEndpoint == null) != (local == null) }) return false
@@ -186,9 +186,16 @@ internal class NetGuardPolicy(
         return leases.any { it.app == app && it.destination == normalizedDestination && it.localEndpoint == local }
     }
 
-    private fun purgeExpired() {
+    private fun purgeExpired(): Long? {
         val now = elapsedRealtime()
-        leases.removeAll { now < 0 || now >= it.expiresAt }
+        // A regressed clock must never lengthen a grant or make a revoked grant reappear.
+        if (now < lastLeaseClock) {
+            leases.clear()
+            return null
+        }
+        lastLeaseClock = now
+        leases.removeAll { now >= it.expiresAt }
+        return now
     }
 
     private fun deny(reason: NetGuardDecisionReason) = NetGuardDecision(false, reason)
