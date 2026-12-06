@@ -1,7 +1,10 @@
 package com.bobsome1.watchdawg.netguardfixture;
 
 import android.Manifest;
+import android.accessibilityservice.AccessibilityServiceInfo;
 import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.app.UiAutomation;
 import android.app.admin.DevicePolicyManager;
 import android.content.ComponentName;
 import android.content.Context;
@@ -12,7 +15,9 @@ import android.hardware.camera2.CameraManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.os.SystemClock;
 import android.test.ActivityInstrumentationTestCase2;
+import android.view.accessibility.AccessibilityNodeInfo;
 
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
@@ -23,11 +28,12 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 @SuppressWarnings("deprecation")
-public final class ManagedPolicyFixtureTest extends ActivityInstrumentationTestCase2<FixtureVpnActivity> {
+public final class ManagedPolicyFixtureTest extends ActivityInstrumentationTestCase2<FixtureCaptureActivity> {
+    private static final String CAPTURE_POLICY_DENIAL = "Screen capturing is disabled by device policy";
     private enum CameraResult { OPENED, DISABLED, OTHER_FAILURE }
 
     public ManagedPolicyFixtureTest() {
-        super(FixtureVpnActivity.class);
+        super(FixtureCaptureActivity.class);
     }
 
     @Retention(RetentionPolicy.RUNTIME)
@@ -38,7 +44,7 @@ public final class ManagedPolicyFixtureTest extends ActivityInstrumentationTestC
     public void testDeviceOwnerAppliesAndRestoresCameraAndCapturePolicies() throws Exception {
         assertTrue("Use only a disposable Android emulator",
                 "ranchu".equals(Build.HARDWARE) || "goldfish".equals(Build.HARDWARE));
-        FixtureVpnActivity activity = getActivity();
+        FixtureCaptureActivity activity = getActivity();
         getInstrumentation().waitForIdleSync();
         Context app = activity.getApplicationContext();
         DevicePolicyManager policies = app.getSystemService(DevicePolicyManager.class);
@@ -53,6 +59,11 @@ public final class ManagedPolicyFixtureTest extends ActivityInstrumentationTestC
         assertTrue("The emulator must expose a test camera", ids.length > 0);
         assertEquals("The foreground fixture must open its test camera before the policy",
                 CameraResult.OPENED, checkCameraOpen(cameras, ids[0]));
+        UiAutomation ui = getInstrumentation().getUiAutomation();
+        AccessibilityServiceInfo serviceInfo = ui.getServiceInfo();
+        serviceInfo.flags |= AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
+        ui.setServiceInfo(serviceInfo);
+        assertCaptureConsent(activity, ui, false);
         try {
             policies.setCameraDisabled(admin, true);
             policies.setScreenCaptureDisabled(admin, true);
@@ -60,6 +71,7 @@ public final class ManagedPolicyFixtureTest extends ActivityInstrumentationTestC
             assertTrue("Android must report the device-owner capture policy", policies.getScreenCaptureDisabled(admin));
             assertEquals("Camera access must be denied by policy",
                     CameraResult.DISABLED, checkCameraOpen(cameras, ids[0]));
+            assertCaptureConsent(activity, ui, true);
         } finally {
             try {
                 policies.setScreenCaptureDisabled(admin, false);
@@ -71,6 +83,38 @@ public final class ManagedPolicyFixtureTest extends ActivityInstrumentationTestC
         assertFalse("Android must report capture policy cleared", policies.getScreenCaptureDisabled(admin));
         assertEquals("Camera access must recover after clearing the policy",
                 CameraResult.OPENED, checkCameraOpen(cameras, ids[0]));
+        assertCaptureConsent(activity, ui, false);
+    }
+
+    private void assertCaptureConsent(FixtureCaptureActivity activity, UiAutomation ui, boolean blocked) {
+        getInstrumentation().runOnMainSync(activity::requestCaptureConsent);
+        String buttonId = blocked ? "android:id/button1" : "android:id/button2";
+        String buttonText = blocked ? "OK" : "Cancel";
+        long deadline = SystemClock.elapsedRealtime() + 7000;
+        boolean dismissed = false;
+        do {
+            AccessibilityNodeInfo root = ui.getRootInActiveWindow();
+            if (root != null && "com.android.systemui".contentEquals(root.getPackageName())
+                    && (!blocked || root.findAccessibilityNodeInfosByText(CAPTURE_POLICY_DENIAL).stream()
+                            .anyMatch(node -> node.getText() != null && CAPTURE_POLICY_DENIAL.contentEquals(node.getText())))) {
+                for (AccessibilityNodeInfo button : root.findAccessibilityNodeInfosByViewId(buttonId)) {
+                    if (button.getText() != null && buttonText.equalsIgnoreCase(button.getText().toString())
+                            && button.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                        dismissed = true;
+                        break;
+                    }
+                }
+            }
+            if (!dismissed) SystemClock.sleep(100);
+        } while (!dismissed && SystemClock.elapsedRealtime() < deadline);
+        assertTrue(blocked ? "Android must show the screen-capture policy denial"
+                : "Android must offer cancellable screen-sharing consent", dismissed);
+        deadline = SystemClock.elapsedRealtime() + 7000;
+        while (activity.captureResult == null && SystemClock.elapsedRealtime() < deadline) {
+            SystemClock.sleep(100);
+        }
+        assertEquals("The fixture must never obtain a projection token",
+                Integer.valueOf(Activity.RESULT_CANCELED), activity.captureResult);
     }
 
     // Caller verifies the fixture's CAMERA grant. No capture session or output surface is created.

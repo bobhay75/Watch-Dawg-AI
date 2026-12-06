@@ -2,6 +2,7 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <application android:testOnly="true">
+        <activity android:name=".FixtureCaptureActivity" android:exported="false" />
         <receiver
             android:name=".FixtureDeviceAdminReceiver"
             android:exported="true"
