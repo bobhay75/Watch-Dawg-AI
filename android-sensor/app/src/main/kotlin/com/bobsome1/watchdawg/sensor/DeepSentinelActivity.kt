@@ -1325,11 +1325,20 @@ class DeepSentinelActivity : Activity() {
         val content = dashboardScreen("Remote-access posture")
         content.line("Monitoring only. Android reports these settings for the current user. " +
             "Services and administrators can support legitimate accessibility or management.")
+        val review = GhostWatchReview()
+        val combined = content.line("").apply { visibility = View.GONE }
+        fun showCombinedReview() {
+            combined.text = "Review suggested · Low severity. Android reported a newly enabled accessibility " +
+                "service and ADB debugging being enabled within 20 seconds. Both can have legitimate uses."
+            combined.visibility = View.VISIBLE
+        }
         content.heading("Enabled accessibility services")
         val accessibility = content.line(readAccessibilityServiceSummary())
         if (Build.VERSION.SDK_INT >= 33) {
             val accessibilityChanges = content.line("").apply { visibility = View.GONE }
-            startAccessibilityObservation(accessibility, accessibilityChanges)
+            startAccessibilityObservation(accessibility, accessibilityChanges) {
+                if (review.serviceAdded(SystemClock.elapsedRealtime())) showCombinedReview()
+            }
         }
         content.button("Review accessibility in Android Settings") {
             openSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS)
@@ -1361,7 +1370,9 @@ class DeepSentinelActivity : Activity() {
         val developerOptions = content.line("")
         val adb = content.line("")
         val changed = content.line("").apply { visibility = View.GONE }
-        if (!observeDebuggingSettings(developerOptions, adb, changed)) {
+        if (!observeDebuggingSettings(developerOptions, adb, changed) {
+                if (review.adbEnabled(SystemClock.elapsedRealtime())) showCombinedReview()
+            }) {
             content.line("Unverified · Android could not subscribe to live debugging settings")
         }
         content.line("Active debugging sessions · Unsupported")
@@ -1566,21 +1577,27 @@ class DeepSentinelActivity : Activity() {
         else "Monitoring only · Android reports no administrator restriction"
     }
 
-    private fun observeDebuggingSettings(developerOptions: TextView, adb: TextView, changed: TextView): Boolean {
+    private fun observeDebuggingSettings(
+        developerOptions: TextView, adb: TextView, changed: TextView, onAdbEnabled: () -> Unit,
+    ): Boolean {
         fun readSetting(name: String): GhostWatchDebugging.State = try {
             GhostWatchDebugging.parse(Settings.Global.getString(contentResolver, name))
         } catch (_: SecurityException) {
             GhostWatchDebugging.State.ERROR
         }
 
-        fun refresh() {
+        fun refresh(live: Boolean) {
             val current = GhostWatchDebugging(
                 readSetting(Settings.Global.DEVELOPMENT_SETTINGS_ENABLED),
                 readSetting(Settings.Global.ADB_ENABLED),
             )
             developerOptions.text = "Developer options · ${current.developerOptions.label}"
             adb.text = "ADB debugging setting · ${current.adb.label}"
-            val changes = current.changedSettings(previousDebugging)
+            val previous = previousDebugging
+            val changes = current.changedSettings(previous)
+            if (live && previous?.adb == GhostWatchDebugging.State.DISABLED &&
+                current.adb == GhostWatchDebugging.State.ENABLED
+            ) onAdbEnabled()
             previousDebugging = current
             if (changes.isNotEmpty()) {
                 changed.text = "Android reported a change to ${changes.joinToString(" and ")}."
@@ -1591,7 +1608,7 @@ class DeepSentinelActivity : Activity() {
         val observer = object : ContentObserver(handler) {
             override fun onChange(selfChange: Boolean) {
                 if (debuggingObserver !== this || !developerOptions.isAttachedToWindow || !isUnlocked()) return
-                refresh()
+                refresh(live = true)
             }
         }
         debuggingObserver = observer
@@ -1601,7 +1618,7 @@ class DeepSentinelActivity : Activity() {
             }
         }.isSuccess
         if (!registered) stopDebuggingObservation()
-        refresh()
+        refresh(live = false)
         return registered
     }
 
@@ -1628,7 +1645,7 @@ class DeepSentinelActivity : Activity() {
         }.ifEmpty { "Android reports no enabled services." }
 
     @TargetApi(33)
-    private fun startAccessibilityObservation(summary: TextView, changes: TextView) {
+    private fun startAccessibilityObservation(summary: TextView, changes: TextView, onServiceAdded: () -> Unit) {
         val manager = getSystemService(AccessibilityManager::class.java) ?: return
         var previous: Set<String>? = null
         fun refresh() {
@@ -1643,7 +1660,9 @@ class DeepSentinelActivity : Activity() {
             val current = services.mapTo(mutableSetOf()) { it.id }
             val before = previous
             if (before != null && current != before) {
-                changes.text = "Android-reported service changes · ${(current - before).size} added, " +
+                val added = (current - before).size
+                if (added > 0) onServiceAdded()
+                changes.text = "Android-reported service changes · $added added, " +
                     "${(before - current).size} removed"
                 changes.visibility = View.VISIBLE
             }

@@ -27,3 +27,23 @@ internal data class GhostWatchDebugging(val developerOptions: State, val adb: St
         }
     }
 }
+
+
+/** In-memory observations for one open remote-access review. */
+internal class GhostWatchReview {
+    private var serviceAddedAt: Long? = null
+    private var adbEnabledAt: Long? = null
+
+    fun serviceAdded(now: Long): Boolean {
+        serviceAddedAt = now
+        return nearby(adbEnabledAt, now)
+    }
+
+    fun adbEnabled(now: Long): Boolean {
+        adbEnabledAt = now
+        return nearby(serviceAddedAt, now)
+    }
+
+    private fun nearby(previous: Long?, now: Long): Boolean =
+        previous != null && now >= previous && now - previous <= 20_000L
+}
