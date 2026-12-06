@@ -6,6 +6,7 @@ import java.util.UUID
 /** Process-local handoff from the authenticated dashboard to the private preview service. */
 internal object NetGuardVpnStartRequest {
     const val NONCE = "netguard-start-nonce"
+    const val STOP = "com.bobsome1.watchdawg.sensor.STOP_OWNER_VPN_PREVIEW"
     private data class Pending(val nonce: String, val plan: NetGuardPolicyTrust.VpnPlan, val deadline: Long)
     private var pending: Pending? = null
     enum class Status(val label: String, val tunnelOpened: Boolean = false) {

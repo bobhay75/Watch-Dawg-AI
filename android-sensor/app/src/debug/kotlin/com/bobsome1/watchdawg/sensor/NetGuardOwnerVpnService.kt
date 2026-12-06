@@ -24,6 +24,13 @@ class NetGuardOwnerVpnService : VpnService() {
     private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == NetGuardVpnStartRequest.STOP) {
+            // Android binds the active VPN. Release its descriptor before stopping the started service.
+            closeTunnel()
+            report(Status.CLOSED)
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         val requested = NetGuardVpnStartRequest.take(intent?.getStringExtra(NetGuardVpnStartRequest.NONCE))
         if (tunnel != null) return START_NOT_STICKY
         if (requested == null || !ownerAvailable()) {

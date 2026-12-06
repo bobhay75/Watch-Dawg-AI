@@ -453,6 +453,12 @@ class DeepSentinelActivity : Activity() {
         }
     }
 
+    private fun stopVpnPreview() {
+        if (runCatching { startService(vpnPreviewIntent().setAction(NetGuardVpnStartRequest.STOP)) }.isFailure) {
+            showMessage("Android could not stop the preview. Disconnect in Android VPN settings.")
+        }
+    }
+
     private fun showNetGuardPolicyTrust(replacing: Boolean = false) {
         val trust = NetGuardPolicyTrust(applicationContext)
         runDashboardTask({
@@ -494,7 +500,7 @@ class DeepSentinelActivity : Activity() {
                         content.button("Review limited VPN preview") { reviewVpnPreview(plan) }
                     }
                     content.button("Stop VPN preview") {
-                        stopService(vpnPreviewIntent())
+                        stopVpnPreview()
                         showNetGuardPolicyTrust()
                     }
                 } else {
@@ -584,7 +590,7 @@ class DeepSentinelActivity : Activity() {
                                 }) { revision ->
                                     if (revision == null) showMessage("Policy rejected. Reopen the review and try again.")
                                     else {
-                                        if (NetGuardVpnStartRequest.status.tunnelOpened) stopService(vpnPreviewIntent())
+                                        if (NetGuardVpnStartRequest.status.tunnelOpened) stopVpnPreview()
                                         showMessage("Imported policy revision $revision")
                                         showNetGuardPolicyTrust()
                                     }

@@ -19,7 +19,14 @@ curl -fsSL --retry 2 --max-time 90 \
   -o "$fixture_aar" || exit 1
 printf '%s  %s\n' ae8a2e96b80b4eccccd037805a4bb4a278090c89dbcae8bc6fcb7634e9a255b9 "$fixture_aar" \
   | sha256sum -c - || exit 1
-python3 scripts/ci/netguard-egress-observer.py "$fixture_dir" &
+if [ "$(cat /proc/sys/net/ipv4/ip_unprivileged_port_start)" -le 53 ]; then
+  python3 scripts/ci/netguard-egress-observer.py "$fixture_dir" &
+else
+  sudo -n setpriv --reuid "$(id -u)" --regid "$(id -g)" --clear-groups \
+    --inh-caps=-all,+net_bind_service --ambient-caps=-all,+net_bind_service \
+    --bounding-set=-all,+net_bind_service \
+    python3 scripts/ci/netguard-egress-observer.py "$fixture_dir" &
+fi
 observer_pid=$!
 for attempt in {1..50}; do
   [ -f "$fixture_dir/ready" ] && break
@@ -193,6 +200,14 @@ if [ "$result" -eq 0 ]; then
     else
       printf 'Owner VPN UDP observed. Deadbolt UDP absent.\n' > "$results_dir/netguard-owner-host.txt"
     fi
+    if [ ! -f "$fixture_dir/owner-dns-approved" ] || [ ! -f "$fixture_dir/owner-dns-mismatched" ] ||
+       [ -f "$fixture_dir/owner-dns-denied" ]; then
+      echo "The host did not observe the expected owner VPN DNS behavior." >&2
+      result=1
+    else
+      printf 'Approved and mismatched-reply DNS fixtures reached the host. Denied-name DNS absent.\n' \
+        >> "$results_dir/netguard-owner-host.txt"
+    fi
     if ! timeout 30s adb shell pm revoke --user 0 com.bobsome1.watchdawg.sensor android.permission.READ_PHONE_STATE; then
       echo "Could not revoke the disposable SIM review grant." >&2
       result=1
@@ -252,6 +267,14 @@ if [ "$result" -eq 0 ]; then
     if [ "$managed_status" -ne 0 ] || ! grep -Eq '^OK \(4 tests\)[[:space:]]*$' "$managed_result"; then
       echo "The required managed policy fixture did not pass." >&2
       result=1
+    fi
+    if [ ! -f "$fixture_dir/owner-dns-approved" ] || [ ! -f "$fixture_dir/owner-dns-mismatched" ] ||
+       [ -f "$fixture_dir/owner-dns-denied" ]; then
+      echo "The host did not observe the expected owner VPN DNS behavior." >&2
+      result=1
+    else
+      printf 'Approved and mismatched-reply DNS fixtures reached the host. Denied-name DNS absent.\n' \
+        >> "$results_dir/netguard-owner-host.txt"
     fi
     if ! timeout 30s adb shell pm revoke --user 0 "$managed_permission_peer" android.permission.RECORD_AUDIO; then
       echo "Android did not clear the test microphone permission." >&2

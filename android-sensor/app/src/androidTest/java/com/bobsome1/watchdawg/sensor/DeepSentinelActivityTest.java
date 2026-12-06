@@ -606,7 +606,10 @@ public final class DeepSentinelActivityTest
         assertNotNull("The package manager must verify the installed Watch-Dawg signer", owner);
         NetGuardRule rule = new NetGuardRule(owner,
                 new NetGuardDestination(4, "10.0.2.2", 17, 51883), true, java.util.Collections.emptySet(), false);
-        byte[] payload = NetGuardPolicy.Companion.signedPayload(43L, java.util.Collections.singletonList(rule));
+        NetGuardRule dnsRule = new NetGuardRule(owner,
+                new NetGuardDestination(4, "10.0.2.2", 17, 53), true,
+                java.util.Collections.singleton("fixture.invalid"), false);
+        byte[] payload = NetGuardPolicy.Companion.signedPayload(43L, Arrays.asList(rule, dnsRule));
         tapDashboardButton(activity, "Import signed NetGuard rules");
         setPolicyField(activity, "Signed policy JSON", new String(payload, StandardCharsets.UTF_8));
         setPolicyField(activity, "Base64 signature",
@@ -631,6 +634,7 @@ public final class DeepSentinelActivityTest
                     () -> AndroidVpnPosture.read(connectivity) == AndroidVpnPosture.VPN);
             Network vpn = connectivity.getActiveNetwork();
             assertNotNull(vpn);
+            verifyOwnerVpnDns(vpn);
             try (DatagramSocket client = new DatagramSocket()) {
                 vpn.bindSocket(client);
                 client.connect(InetAddress.getByName("10.0.2.2"), 51883);
@@ -664,11 +668,57 @@ public final class DeepSentinelActivityTest
                 openVpnPolicyScreen(activity);
                 tapDashboardButton(activity, "Stop VPN preview");
                 await("The stop control must remove the preview tunnel",
-                        () -> AndroidVpnPosture.read(connectivity) == AndroidVpnPosture.NON_VPN);
+                        () -> {
+                            android.net.NetworkCapabilities capabilities = connectivity.getNetworkCapabilities(vpn);
+                            return capabilities == null && NetGuardVpnStartRequest.INSTANCE.getStatus()
+                                    == NetGuardVpnStartRequest.Status.CLOSED;
+                        });
             }
         } finally {
-            getInstrumentation().runOnMainSync(() -> activity.stopService(ownerVpnService(activity)));
+            if (NetGuardVpnStartRequest.INSTANCE.getStatus().getTunnelOpened()) {
+                getInstrumentation().runOnMainSync(() -> activity.startService(
+                        ownerVpnService(activity).setAction(NetGuardVpnStartRequest.STOP)));
+            }
             runShell(ui, "cmd appops set --user 0 " + activity.getPackageName() + " ACTIVATE_VPN default");
+        }
+    }
+
+    private void verifyOwnerVpnDns(Network vpn) throws Exception {
+        byte[] query = {
+                0x4e, 0x46, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0,
+                7, 'f', 'i', 'x', 't', 'u', 'r', 'e', 7, 'i', 'n', 'v', 'a', 'l', 'i', 'd', 0,
+                0, 1, 0, 1
+        };
+        try (DatagramSocket dns = new DatagramSocket()) {
+            vpn.bindSocket(dns);
+            dns.connect(InetAddress.getByName("10.0.2.2"), 53);
+            dns.setSoTimeout(3000);
+            dns.send(new DatagramPacket(query, query.length));
+            DatagramPacket reply = new DatagramPacket(new byte[512], 512);
+            dns.receive(reply);
+            byte[] returned = Arrays.copyOf(reply.getData(), reply.getLength());
+            assertTrue("The owner VPN must return the signed direct DNS answer",
+                    NetGuardDnsPolicy.INSTANCE.matchesDirectAddressReply(query, 0, query.length, returned));
+            assertTrue(Arrays.equals(new byte[] {(byte) 192, 0, 2, 1},
+                    Arrays.copyOfRange(returned, returned.length - 4, returned.length)));
+
+            dns.setSoTimeout(600);
+            byte[] denied = query.clone();
+            System.arraycopy("blocked".getBytes(StandardCharsets.US_ASCII), 0, denied, 13, 7);
+            assertNoOwnerDnsReply(dns, denied, "DNS name outside the signed policy");
+            byte[] mismatch = query.clone();
+            mismatch[1] = 0x49;
+            assertNoOwnerDnsReply(dns, mismatch, "DNS response with a different transaction ID");
+        }
+    }
+
+    private static void assertNoOwnerDnsReply(DatagramSocket dns, byte[] query, String reason) throws Exception {
+        dns.send(new DatagramPacket(query, query.length));
+        try {
+            dns.receive(new DatagramPacket(new byte[512], 512));
+            fail("The preview must discard: " + reason);
+        } catch (SocketTimeoutException expected) {
+            // The host separately records which DNS questions crossed the VPN boundary.
         }
     }
 
