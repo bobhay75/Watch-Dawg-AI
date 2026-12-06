@@ -1,5 +1,6 @@
 package com.bobsome1.watchdawg.netguardfixture;
 
+import com.bobsome1.watchdawg.netguard.AndroidVpnConsent;
 import android.app.UiAutomation;
 import android.app.Activity;
 import android.accessibilityservice.AccessibilityService;
@@ -66,13 +67,13 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
 
         try {
             click(activity, "Request fixture VPN");
-            consent(ui, "android:id/button2");
+            AndroidVpnConsent.click(ui, "android:id/button2");
             awaitCancellation(activity);
             assertNull("Cancellation must leave the fixture stopped", FixtureVpnService.tunnel);
             assertFalse(isVpnActive(connectivity));
 
             click(activity, "Request fixture VPN");
-            consent(ui, "android:id/button1");
+            AndroidVpnConsent.click(ui, "android:id/button1");
             assertTrue("Android did not activate the fixture VPN", awaitVpn(connectivity, true));
             assertNotNull(FixtureVpnService.tunnel);
             Network fixtureNetwork = connectivity.getActiveNetwork();
@@ -295,14 +296,14 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
         getInstrumentation().runOnMainSync(() -> activity.startActivity(peer));
         try {
             findUiText(ui, PEER_PACKAGE, "Request peer VPN", true);
-            consent(ui, "android:id/button2");
+            AndroidVpnConsent.click(ui, "android:id/button2");
             findUiText(ui, PEER_PACKAGE, "Peer VPN stopped", false);
             assertEquals("Canceling peer consent must preserve the original VPN",
                     original, connectivity.getActiveNetwork());
             assertFalse("Canceling peer consent must not revoke the original VPN", FixtureVpnService.revoked);
 
             findUiText(ui, PEER_PACKAGE, "Request peer VPN", true);
-            consent(ui, "android:id/button1");
+            AndroidVpnConsent.click(ui, "android:id/button1");
             findUiText(ui, PEER_PACKAGE, "Peer VPN active", false);
             long deadline = SystemClock.elapsedRealtime() + 7000;
             while (SystemClock.elapsedRealtime() < deadline && (!FixtureVpnService.revoked
@@ -454,20 +455,6 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
             }
         }
         return null;
-    }
-
-    private static void consent(UiAutomation ui, String buttonId) {
-        long deadline = SystemClock.elapsedRealtime() + 7000;
-        while (SystemClock.elapsedRealtime() < deadline) {
-            AccessibilityNodeInfo root = ui.getRootInActiveWindow();
-            if (root != null && "com.android.vpndialogs".contentEquals(root.getPackageName())) {
-                for (AccessibilityNodeInfo button : root.findAccessibilityNodeInfosByViewId(buttonId)) {
-                    if (button.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return;
-                }
-            }
-            SystemClock.sleep(100);
-        }
-        fail("Android VPN consent dialog did not offer " + buttonId);
     }
 
     private static void awaitCancellation(FixtureVpnActivity activity) {

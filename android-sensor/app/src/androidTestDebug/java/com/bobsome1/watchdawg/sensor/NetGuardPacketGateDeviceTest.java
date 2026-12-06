@@ -1,5 +1,6 @@
 package com.bobsome1.watchdawg.sensor;
 
+import com.bobsome1.watchdawg.netguard.AndroidVpnConsent;
 import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.UiAutomation;
 import android.content.Intent;
@@ -44,12 +45,13 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
         AccessibilityServiceInfo info = ui.getServiceInfo();
         info.flags |= AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
         ui.setServiceInfo(info);
+        waitForProbeActivity(ui, activity.getPackageName());
         getInstrumentation().runOnMainSync(() -> {
             Intent consent = VpnService.prepare(activity);
             assertNotNull("Use an emulator without prior authorization for the debug probe", consent);
             activity.startActivityForResult(consent, 5310);
         });
-        approve(ui);
+        AndroidVpnConsent.click(ui, "android:id/button1");
 
         Intent service = new Intent(activity, NetGuardProbeService.class);
         int baselinePolicyDirectories = countFixturePolicyDirectories(activity);
@@ -454,20 +456,6 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
         } while (!expectedDecision.equals(NetGuardProbeService.lastDecision)
                 && SystemClock.elapsedRealtime() < deadline);
         assertEquals("The service must deny the fixture packet", expectedDecision, NetGuardProbeService.lastDecision);
-    }
-
-    private static void approve(UiAutomation ui) {
-        long deadline = SystemClock.elapsedRealtime() + 7000;
-        while (SystemClock.elapsedRealtime() < deadline) {
-            AccessibilityNodeInfo root = ui.getRootInActiveWindow();
-            if (root != null && "com.android.vpndialogs".contentEquals(root.getPackageName())) {
-                for (AccessibilityNodeInfo button : root.findAccessibilityNodeInfosByViewId("android:id/button1")) {
-                    if (button.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return;
-                }
-            }
-            SystemClock.sleep(100);
-        }
-        fail("Android VPN consent did not offer approval");
     }
 
     private static void waitForProbeActivity(UiAutomation ui, String packageName) {

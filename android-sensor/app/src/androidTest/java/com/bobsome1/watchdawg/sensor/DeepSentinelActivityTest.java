@@ -1,5 +1,6 @@
 package com.bobsome1.watchdawg.sensor;
 
+import com.bobsome1.watchdawg.netguard.AndroidVpnConsent;
 import android.Manifest;
 import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.Activity;
@@ -622,14 +623,14 @@ public final class DeepSentinelActivityTest
         try {
             tapDashboardButton(activity, "Review limited VPN preview");
             clickDialogButton(ui, "Request VPN access");
-            clickVpnConsent(ui, "android:id/button2");
+            AndroidVpnConsent.click(ui, "android:id/button2");
             await("The dashboard must regain focus after refusing VPN consent", () -> dashboardHasFocus(activity));
             assertEquals(AndroidVpnPosture.NON_VPN, AndroidVpnPosture.read(connectivity));
             authenticateDashboard(activity, ui);
             openVpnPolicyScreen(activity);
             tapDashboardButton(activity, "Review limited VPN preview");
             clickDialogButton(ui, "Request VPN access");
-            clickVpnConsent(ui, "android:id/button1");
+            AndroidVpnConsent.click(ui, "android:id/button1");
             await("Android must activate the owner-authorized preview",
                     () -> AndroidVpnPosture.read(connectivity) == AndroidVpnPosture.VPN);
             Network vpn = connectivity.getActiveNetwork();
@@ -726,15 +727,6 @@ public final class DeepSentinelActivityTest
         tapDashboardButton(activity, "Review network activity");
         tapDashboardButton(activity, "Review NetGuard policy signer");
         awaitDashboardText(activity, "Verified staged policy revision 43");
-    }
-
-    private static void clickVpnConsent(UiAutomation ui, String buttonId) {
-        await("Expected Android VPN consent control " + buttonId, () -> {
-            AccessibilityNodeInfo root = ui.getRootInActiveWindow();
-            if (root == null || !"com.android.vpndialogs".contentEquals(root.getPackageName())) return false;
-            return root.findAccessibilityNodeInfosByViewId(buttonId).stream()
-                    .anyMatch(button -> button.performAction(AccessibilityNodeInfo.ACTION_CLICK));
-        });
     }
 
     private void setPolicyField(DeepSentinelActivity activity, String hint, String value) {

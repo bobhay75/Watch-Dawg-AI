@@ -10,6 +10,7 @@ android {
     namespace = "com.bobsome1.watchdawg.sensor"
     compileSdk = 35
     sourceSets.getByName("main").java.srcDir(rootProject.file("netguard-common/src/main/java"))
+    sourceSets.getByName("androidTest").java.srcDir(rootProject.file("netguard-common/src/androidTest/java"))
     if (providers.gradleProperty("deepSentinelTestManagedPreview").isPresent) {
         testBuildType = "managedPreview"
     }

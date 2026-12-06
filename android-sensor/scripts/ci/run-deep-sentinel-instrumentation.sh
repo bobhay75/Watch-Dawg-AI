@@ -5,10 +5,16 @@ results_dir="app/build/outputs/androidTest-results/connected"
 mkdir -p "$results_dir" || exit 1
 fixture_dir=$(mktemp -d) || exit 1
 observer_pid=
+previous_stay_on=
 cleanup() {
   if [ -n "$observer_pid" ]; then
     kill "$observer_pid" 2>/dev/null || true
     wait "$observer_pid" 2>/dev/null || true
+  fi
+  if [ "$previous_stay_on" = null ]; then
+    adb shell settings delete global stay_on_while_plugged_in >/dev/null
+  elif [ -n "$previous_stay_on" ]; then
+    adb shell settings put global stay_on_while_plugged_in "$previous_stay_on"
   fi
   rm -rf -- "$fixture_dir"
 }
@@ -34,6 +40,14 @@ for attempt in {1..50}; do
   sleep 0.1
 done
 [ -f "$fixture_dir/ready" ] || exit 1
+case "$(adb shell getprop ro.hardware | tr -d '\r')" in
+  ranchu|goldfish) ;;
+  *) echo "The instrumentation runner requires a disposable Android emulator." >&2; exit 1 ;;
+esac
+previous_stay_on=$(adb shell settings get global stay_on_while_plugged_in | tr -d '\r')
+adb shell svc power stayon true &&
+  adb shell input keyevent KEYCODE_WAKEUP &&
+  adb shell wm dismiss-keyguard || exit 1
 adb logcat -c
 
 dashboard_test=com.bobsome1.watchdawg.sensor.DeepSentinelActivityTest
