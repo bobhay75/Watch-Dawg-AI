@@ -12,6 +12,12 @@ public final class ProtectedTcpConnector {
 
     public static void connect(Socket socket, InetSocketAddress local, InetSocketAddress peer,
             int timeoutMillis, BooleanSupplier authorized, Predicate<Socket> protect) throws IOException {
+        connect(socket, local, peer, timeoutMillis, authorized, protect, ignored -> true);
+    }
+
+    public static void connect(Socket socket, InetSocketAddress local, InetSocketAddress peer,
+            int timeoutMillis, BooleanSupplier authorized, Predicate<Socket> protect,
+            Predicate<Socket> bindUpstream) throws IOException {
         if (socket.isClosed() || socket.isBound() || socket.isConnected()
                 || local.isUnresolved() || peer.isUnresolved() || peer.getPort() == 0
                 || peer.getAddress().isAnyLocalAddress() || peer.getAddress().isMulticastAddress()
@@ -25,6 +31,10 @@ public final class ProtectedTcpConnector {
             socket.bind(local);
             if (!protect.test(socket) || socket.isClosed() || socket.isConnected()) {
                 throw new IOException("Could not protect the TCP socket before connect");
+            }
+            if (!authorized.getAsBoolean()) throw new IOException("TCP authorization ended before upstream binding");
+            if (!bindUpstream.test(socket) || socket.isClosed() || !socket.isBound() || socket.isConnected()) {
+                throw new IOException("Could not bind the protected TCP socket before connect");
             }
             if (!authorized.getAsBoolean()) throw new IOException("TCP authorization ended before connect");
             socket.connect(peer, timeoutMillis);

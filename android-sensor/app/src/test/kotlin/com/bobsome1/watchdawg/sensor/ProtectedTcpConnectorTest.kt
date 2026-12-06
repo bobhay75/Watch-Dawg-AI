@@ -15,6 +15,39 @@ import org.junit.Test
 
 class ProtectedTcpConnectorTest {
     @Test
+    fun upstreamBindingFailureOrRevocationReachesNoPeer() {
+        val loopback = InetAddress.getLoopbackAddress()
+        ServerSocket(0, 1, loopback).use { observer ->
+            observer.soTimeout = 200
+            val local = InetSocketAddress(loopback, 0)
+            val peer = InetSocketAddress(loopback, observer.localPort)
+            for (bindingSucceeds in listOf(false, true)) {
+                var authorized = true
+                var protected = false
+                var attemptedBinding = false
+                Socket().use { client ->
+                    assertThrows(IOException::class.java) {
+                        ProtectedTcpConnector.connect(client, local, peer, 1000, { authorized }, {
+                            protected = true
+                            true
+                        }, {
+                            assertTrue(protected)
+                            assertTrue(it.isBound)
+                            assertFalse(it.isConnected)
+                            attemptedBinding = true
+                            if (bindingSucceeds) authorized = false
+                            bindingSucceeds
+                        })
+                    }
+                    assertTrue(attemptedBinding)
+                    assertTrue(client.isClosed)
+                    assertThrows(SocketTimeoutException::class.java) { observer.accept().close() }
+                }
+            }
+        }
+    }
+
+    @Test
     fun connectedStreamWritesOnlyTheAuthorizedSliceToItsExpectedPeer() {
         val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
         ServerSocket(0, 1, loopback).use { observer ->
