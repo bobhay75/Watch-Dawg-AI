@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
@@ -43,6 +44,7 @@ class NetGuardProbeService : VpnService() {
     @Volatile private var fixturePolicyReady = false
     private var decisionOnlyRules = emptyList<NetGuardRule>()
     private val relayLock = Any()
+    private val relayIpv4Upstreams = linkedSetOf<Network>()
     private var relayEnabled = false
     private var relayUsesLease = false
     private val outbound = NetGuardFlowTable<NetGuardUdpTransport.ProtectedSocket>(MAX_RELAY_FLOWS, RELAY_IDLE_MILLIS,
@@ -189,7 +191,19 @@ class NetGuardProbeService : VpnService() {
 
             override fun onLost(network: Network) {
                 usable.remove(network)
-                revokeUpstreamFlows(arrival = false)
+                synchronized(relayLock) {
+                    relayIpv4Upstreams.remove(network)
+                    revokeUpstreamFlows(arrival = false)
+                }
+            }
+
+            override fun onLinkPropertiesChanged(network: Network, links: LinkProperties) {
+                if (upstreamCallback !== this) return
+                synchronized(relayLock) {
+                    val hasRoute = links.routes.any { it.matches(relayIpv4HostAddress) }
+                    val changed = if (hasRoute) relayIpv4Upstreams.add(network) else relayIpv4Upstreams.remove(network)
+                    if (changed) revokeUpstreamFlows(arrival = false)
+                }
             }
 
             override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
@@ -277,17 +291,23 @@ class NetGuardProbeService : VpnService() {
             expireRelayIfNeeded()
             if (!relayEnabled || gate.inspect(frame, length).flow != flow) return
             val peer = if (ipv6) relayIpv6Peer else relayDestination
+            // The IPv6 observer runs on device loopback. Only the host relay needs an Android upstream.
+            val upstream = if (ipv6) null else relayIpv4Upstreams.firstOrNull() ?: return
+            val isAuthorized = { gate.inspect(frame, length).flow == flow &&
+                (upstream == null || upstream in relayIpv4Upstreams) }
             val protectedSocket = try {
                 outbound.acquire(flow) {
-                    NetGuardUdpTransport.open(peer, 350, { gate.inspect(frame, length).flow == flow }, ::protect)
+                    if (upstream == null) NetGuardUdpTransport.open(peer, 350, isAuthorized, ::protect)
+                    else NetGuardUdpTransport.open(peer, 350, isAuthorized, ::protect) { candidate ->
+                        upstream.bindSocket(candidate)
+                        true
+                    }
                 }
             } catch (_: IOException) {
                 null
             } ?: return
             val sent = try {
-                NetGuardUdpTransport.send(protectedSocket, peer, frame, udpPayloadOffset, payloadLength) {
-                    gate.inspect(frame, length).flow == flow
-                }
+                NetGuardUdpTransport.send(protectedSocket, peer, frame, udpPayloadOffset, payloadLength, isAuthorized)
             } catch (_: IOException) {
                 false
             }
@@ -416,6 +436,7 @@ class NetGuardProbeService : VpnService() {
     private fun closeRelay(corruptSignature: Boolean) {
         synchronized(relayLock) {
             fixturePolicyReady = false
+            relayIpv4Upstreams.clear()
             closeRelaySocket()
             policy?.revokeAllTemporaryAuthorizations()
             val accepted = installFixtureRules(decisionOnlyRules, corruptSignature)
@@ -510,6 +531,7 @@ class NetGuardProbeService : VpnService() {
         const val RELAY_PORT = 51883
         private const val RELAY_SOURCE = "198.18.0.1"
         private val relayDestination = NetGuardDestination(4, RELAY_HOST, 17, RELAY_PORT)
+        private val relayIpv4HostAddress = checkNotNull(NetGuardIpLiteral.parse(RELAY_HOST, 4))
         private val relayIpv4Resolver = NetGuardDestination(4, RELAY_HOST, 17, DNS_PORT)
         private val relayIpv6HostAddress = checkNotNull(NetGuardIpLiteral.parse(RELAY_IPV6, 6)).hostAddress
         private val relayIpv6Peer = NetGuardDestination(6, "::1", 17, RELAY_PORT)
