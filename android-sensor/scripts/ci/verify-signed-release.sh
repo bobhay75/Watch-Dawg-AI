@@ -83,3 +83,4 @@ if grep -Eq 'android:(debuggable|testOnly)="true"|NetGuardProbeService|NetGuardO
 fi
 echo 'APK and App Bundle match the expected Watch-Dawg package, version, and Android SDK levels'
 python3 "$script_dir/check-release-vpn-exclusion.py" "$1" "$2"
+python3 "$script_dir/check-native-page-alignment.py" "$1" "$2"

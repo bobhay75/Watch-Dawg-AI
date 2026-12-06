@@ -90,6 +90,11 @@ jobs:
           fi
           python3 android-sensor/scripts/ci/check-release-vpn-exclusion.py "$release_apk" \
             android-sensor/app/build/outputs/bundle/release/app-release.aab
+      - name: Verify release native-library page alignment
+        run: |
+          python3 android-sensor/scripts/ci/check-native-page-alignment.py \
+            android-sensor/app/build/outputs/apk/release/app-release-unsigned.apk \
+            android-sensor/app/build/outputs/bundle/release/app-release.aab
       - name: Scan release dependencies and tracked source
         shell: bash
         run: |

@@ -78,7 +78,7 @@ BUNDLETOOL_JAR=/path/to/bundletool-all-1.17.1.jar \
   "$APK_CERT_SHA256" "$AAB_CERT_SHA256" "$VERSION_CODE" "$VERSION_NAME"
 ```
 
-The verifier checks APK ZIP alignment and the App Bundle’s 16 KiB alignment setting, uses Android's APK verifier, checks that every App Bundle payload entry has the pinned signer, checks the approved app version and package in both artifacts, and checks both archives for fixture code. It requires JDK 17 or newer, Python 3, and the official bundletool 1.17.1 release. The verifier checks the bundletool SHA-256 before running it. The verifier reads public certificates and artifacts only.
+The verifier checks APK ZIP alignment, the App Bundle’s 16 KiB alignment setting, and native ELF load segments using `readelf`, uses Android's APK verifier, checks that every App Bundle payload entry has the pinned signer, checks the approved app version and package in both artifacts, and checks both archives for fixture code. It requires JDK 17 or newer, Python 3, and the official bundletool 1.17.1 release. The verifier checks the bundletool SHA-256 before running it. The verifier reads public certificates and artifacts only.
 
 ## Pixel 7 Pro build preflight
 
