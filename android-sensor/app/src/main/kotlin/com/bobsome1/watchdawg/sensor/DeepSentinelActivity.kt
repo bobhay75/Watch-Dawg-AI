@@ -57,6 +57,11 @@ class DeepSentinelActivity : Activity() {
     private var countdownLabel: TextView? = null
     private val updateCountdown = Runnable { renderCountdown() }
     private val isManagedPreview get() = packageName == "com.bobsome1.watchdawg.sensor.managed"
+    private val editionLabel get() = when {
+        isManagedPreview -> "Managed test preview"
+        packageName == "com.bobsome1.watchdawg.sensor.vpnpreview" -> "VPN test preview"
+        else -> "Consumer preview"
+    }
     private val gateKeeper = GateKeeper(SystemClock::elapsedRealtime) {
         !getSystemService(PowerManager::class.java).isInteractive ||
             getSystemService(KeyguardManager::class.java).isDeviceLocked
@@ -188,7 +193,7 @@ class DeepSentinelActivity : Activity() {
         dismissEvidenceDialog()
         val content = screen()
         content.heading("Deep Sentinel")
-        val edition = if (isManagedPreview) "Managed test preview" else "Consumer preview"
+        val edition = editionLabel
         val deadboltActive = isDeadboltActive()
         if (deadboltActive) {
             content.heading("Deadbolt is active")
@@ -286,7 +291,7 @@ class DeepSentinelActivity : Activity() {
         val managedEnrollment = if (managedPreview) {
             runCatching { managedPolicies.isEnrolled() }.getOrNull()
         } else null
-        val edition = if (managedPreview) "Managed test preview" else "Consumer preview"
+        val edition = editionLabel
         content.line("$edition. The observations below come from this Android user. " +
             "The dashboard reads settings when opened or refreshed. BlackBox records only on request.")
         content.heading("Android security posture")

@@ -346,7 +346,7 @@ manifest. Apply the change only to the dedicated Deep Sentinel route.
 
 ### Create a signed policy for the Android VPN preview
 
-The owner VPN debug build accepts a signed v1 policy for the installed Watch-Dawg app. On the authenticated dashboard, open **Review app identity** to read the app's Android UID and certificate SHA-256, or read those values directly from your authorized test device. Use the Android certificate fingerprint in the rule. Use the separate policy public key fingerprint when enrolling the policy signer.
+The test-only Watch-Dawg VPN Preview APK accepts a signed v1 policy for its installed app. Use the isolated test APK from a successful Deep Sentinel CI run for an authorized device, verify its included SHA-256, then install it with `adb install -t app-vpnPreview.apk`. Its separate package `com.bobsome1.watchdawg.sensor.vpnpreview` keeps its UID, policy, and evidence separate from the regular Watch-Dawg installation. On the authenticated dashboard, open **Review app identity** to read the app's Android UID and certificate SHA-256, or read those values directly from your authorized test device. Use the Android certificate fingerprint in the rule. Use the separate policy public key fingerprint when enrolling the policy signer.
 
 Save an unsigned policy locally and replace the example identity and destination with values for your device and an endpoint you control.
 
@@ -355,7 +355,7 @@ Save an unsigned policy locally and replace the example identity and destination
   "revision": 1,
   "rules": [
     {
-      "package": "com.bobsome1.watchdawg.sensor",
+      "package": "com.bobsome1.watchdawg.sensor.vpnpreview",
       "uid": 10123,
       "signer_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
       "ip_version": 4,

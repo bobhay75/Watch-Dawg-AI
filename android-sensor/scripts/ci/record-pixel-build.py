@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 
 PACKAGES = {
     "consumer": "com.bobsome1.watchdawg.sensor",
-    "consumer-vpn-preview": "com.bobsome1.watchdawg.sensor",
+    "consumer-vpn-preview": "com.bobsome1.watchdawg.sensor.vpnpreview",
     "managed-preview": "com.bobsome1.watchdawg.sensor.managed",
 }
 

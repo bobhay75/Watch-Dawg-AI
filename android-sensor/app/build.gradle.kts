@@ -11,6 +11,7 @@ android {
     compileSdk = 35
     sourceSets.getByName("main").java.srcDir(rootProject.file("netguard-common/src/main/java"))
     sourceSets.getByName("androidTest").java.srcDir(rootProject.file("netguard-common/src/androidTest/java"))
+    sourceSets.getByName("debug").java.srcDir("src/vpnPreview/kotlin")
     if (providers.gradleProperty("deepSentinelTestManagedPreview").isPresent) {
         testBuildType = "managedPreview"
     }
@@ -30,6 +31,11 @@ android {
     }
 
     buildTypes {
+        create("vpnPreview") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".vpnpreview"
+            matchingFallbacks += "debug"
+        }
         create("managedPreview") {
             initWith(getByName("debug"))
             applicationIdSuffix = ".managed"

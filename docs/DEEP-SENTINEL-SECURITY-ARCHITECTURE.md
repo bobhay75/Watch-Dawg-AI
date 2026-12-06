@@ -93,7 +93,7 @@ The preflight records Android build and security patch information and the insta
 
 ### Physical acceptance records
 
-Use the independently published artifact checksum with `record-pixel-build.py --expected-sha256` and select the installed edition. The owner VPN debug build uses `--edition consumer-vpn-preview`. Consumer and Managed APK evidence has separate edition labels.
+Use the independently published artifact checksum with `record-pixel-build.py --expected-sha256` and select the installed edition. The isolated test-only VPN Preview APK uses `--edition consumer-vpn-preview` and package `com.bobsome1.watchdawg.sensor.vpnpreview`. Consumer and Managed APK evidence has separate edition labels.
 
 Record actual outcomes on the authorized Pixel. Keep attachments beside the report in a local evidence folder. Use only redacted test observations, synthetic data, and hashes. Include both the expected action and Android or independent host observations where a control crosses the device boundary.
 

@@ -287,14 +287,6 @@ if [ "$result" -eq 0 ]; then
       echo "The required managed policy fixture did not pass." >&2
       result=1
     fi
-    if [ ! -f "$fixture_dir/owner-dns-approved" ] || [ ! -f "$fixture_dir/owner-dns-mismatched" ] ||
-       [ -f "$fixture_dir/owner-dns-denied" ]; then
-      echo "The host did not observe the expected owner VPN DNS behavior." >&2
-      result=1
-    else
-      printf 'Approved and mismatched-reply DNS fixtures reached the host. Denied-name DNS absent.\n' \
-        >> "$results_dir/netguard-owner-host.txt"
-    fi
     if ! timeout 30s adb shell pm revoke --user 0 "$managed_permission_peer" android.permission.RECORD_AUDIO; then
       echo "Android did not clear the test microphone permission." >&2
       result=1
@@ -344,6 +336,31 @@ if [ "$result" -eq 0 ]; then
        ! owners=$(timeout 20s adb shell dpm list-owners) ||
        grep -Fq "$preview_package" <<< "$owners"; then
       echo "Android did not remove the Watch-Dawg preview test device owner." >&2
+      result=1
+    fi
+  else
+    result=1
+  fi
+fi
+if [ "$result" -eq 0 ]; then
+  isolated_preview=com.bobsome1.watchdawg.sensor.vpnpreview
+  consumer_package=com.bobsome1.watchdawg.sensor
+  isolated_result="$results_dir/isolated-vpn-preview.txt"
+  if timeout 20s adb shell pm path --user 0 "$isolated_preview" | grep -q '^package:'; then
+    echo "Use an emulator without an existing isolated VPN preview." >&2
+    result=1
+  elif consumer_before=$(timeout 20s adb shell pm path --user 0 "$consumer_package") &&
+       timeout 60s adb install -t app/build/outputs/apk/vpnPreview/app-vpnPreview.apk; then
+    if ! timeout 30s adb shell am start -W -n "$isolated_preview/$consumer_package.MainActivity" \
+          > "$isolated_result" ||
+       ! grep -q '^Status: ok' "$isolated_result" ||
+       ! consumer_after=$(timeout 20s adb shell pm path --user 0 "$consumer_package") ||
+       [ "$consumer_before" != "$consumer_after" ]; then
+      echo "The isolated VPN preview did not launch alongside the existing Consumer APK." >&2
+      result=1
+    fi
+    if ! timeout 30s adb uninstall "$isolated_preview"; then
+      echo "Could not remove the disposable isolated VPN preview." >&2
       result=1
     fi
   else

@@ -53,7 +53,7 @@ jobs:
         run: |
           set -uo pipefail
           for attempt in 1 2 3; do
-            gradle --no-daemon --stacktrace :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleManagedPreview :app:assembleDebugAndroidTest :app:assembleRelease :app:bundleRelease :app:cyclonedxDirectBom \
+            gradle --no-daemon --stacktrace :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleVpnPreview :app:lintVpnPreview :app:assembleManagedPreview :app:assembleDebugAndroidTest :app:assembleRelease :app:bundleRelease :app:cyclonedxDirectBom \
               2>&1 | tee "$RUNNER_TEMP/deep-sentinel-gradle-$attempt.log"
             result=${PIPESTATUS[0]}
             if [[ "$result" -eq 0 ]]; then
@@ -75,8 +75,8 @@ jobs:
           aapt=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name aapt | sort -V | tail -n 1)
           release_apk=android-sensor/app/build/outputs/apk/release/app-release-unsigned.apk
           manifest=$("$aapt" dump xmltree "$release_apk" AndroidManifest.xml)
-          if grep -Eq 'NetGuardProbeService|DeepSentinelAdminReceiver|FixtureNotificationListener|android:(debuggable|testOnly).*0xffffffff' <<< "$manifest"; then
-            echo '::error::An emulator-only or Managed preview component is present in the release variant.'
+          if grep -Eq 'NetGuardProbeService|NetGuardOwnerVpnService|DeepSentinelAdminReceiver|FixtureNotificationListener|android:(debuggable|testOnly).*0xffffffff' <<< "$manifest"; then
+            echo '::error::A VPN or Managed preview component is present in the release variant.'
             exit 1
           fi
           python3 android-sensor/scripts/ci/check-release-vpn-exclusion.py "$release_apk" \
@@ -201,4 +201,28 @@ jobs:
           path: |
             android-sensor/app/build/outputs/apk/debug/app-debug.apk
             android-sensor/app/build/outputs/apk/debug/SHA256SUMS
+          if-no-files-found: error
+      - name: Verify and checksum the isolated VPN preview APK
+        working-directory: android-sensor/app/build/outputs/apk/vpnPreview
+        shell: bash
+        run: |
+          set -euo pipefail
+          aapt=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name aapt | sort -V | tail -n 1)
+          "$aapt" dump badging app-vpnPreview.apk | grep -E "^package: name='com.bobsome1.watchdawg.sensor.vpnpreview' " >/dev/null
+          manifest=$("$aapt" dump xmltree app-vpnPreview.apk AndroidManifest.xml)
+          grep -Fq 'NetGuardOwnerVpnService' <<< "$manifest"
+          grep -Eq 'android:testOnly.*0xffffffff' <<< "$manifest"
+          if grep -Eq 'NetGuardProbeService|DeepSentinelAdminReceiver' <<< "$manifest"; then
+            echo '::error::Unexpected fixture in the isolated VPN preview.'
+            exit 1
+          fi
+          sha256sum app-vpnPreview.apk > SHA256SUMS
+      - name: Upload isolated APK for authorized physical VPN testing
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: deep-sentinel-vpn-device-preview-${{ github.sha }}
+          path: |
+            android-sensor/app/build/outputs/apk/vpnPreview/app-vpnPreview.apk
+            android-sensor/app/build/outputs/apk/vpnPreview/SHA256SUMS
+            android-sensor/app/build/reports/deep-sentinel/BUILD-ORIGIN
           if-no-files-found: error
