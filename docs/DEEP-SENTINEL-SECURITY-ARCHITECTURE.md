@@ -64,3 +64,15 @@ BUNDLETOOL_JAR=/path/to/bundletool-all-1.17.1.jar \
 ```
 
 The verifier uses Android's APK verifier, checks that every App Bundle payload entry has the pinned signer, checks the approved app version and package in both artifacts, and checks both archives for fixture code. It requires JDK 17 or newer, Python 3, and the official bundletool 1.17.1 release. The verifier checks the bundletool SHA-256 before running it. The verifier reads public certificates and artifacts only.
+
+## Pixel 7 Pro build preflight
+
+Before running physical acceptance cases, use Python 3.11 or newer and ADB to identify the authorized Pixel 7 Pro and check the exact single APK installed in the primary Android user. Keep the resulting JSON with the executed test evidence.
+
+```sh
+python3 android-sensor/scripts/ci/record-pixel-build.py \
+  --serial "$AUTHORIZED_PIXEL_ADB_TARGET" --apk /path/to/exact-tested.apk \
+  > pixel-build-preflight.json
+```
+
+The preflight records Android build and security patch information and the installed APK SHA-256. The ADB selector is omitted from the output. This records the test environment and artifact identity. Functional acceptance still requires executed cases and observed outcomes.
