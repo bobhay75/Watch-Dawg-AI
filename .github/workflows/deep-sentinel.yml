@@ -134,6 +134,19 @@ jobs:
             "$evidence_dir/release-sbom.json" \
             "$evidence_dir/watch-dawg-deep-sentinel-source.tar.gz" > "$evidence_dir/RELEASE-BUILD-SHA256SUMS"
           sha256sum -c "$evidence_dir/RELEASE-BUILD-SHA256SUMS"
+          python3 - outputs/bundle/release/app-release.aab > "$evidence_dir/AAB-ENTRIES.tsv" <<'PYTHON'
+          import hashlib
+          import sys
+          import zipfile
+
+          with zipfile.ZipFile(sys.argv[1]) as artifact:
+              for entry in artifact.infolist():
+                  with artifact.open(entry) as stream:
+                      checksum = hashlib.file_digest(stream, "sha256").hexdigest()
+                  print(entry.filename, checksum, entry.file_size, entry.compress_size,
+                        entry.compress_type, entry.date_time, entry.create_system,
+                        entry.external_attr, entry.flag_bits, entry.extra.hex(), sep="\t")
+          PYTHON
           (
             cd "$evidence_dir"
             sha256sum watch-dawg-deep-sentinel-source.tar.gz > SOURCE-SHA256SUMS
@@ -147,6 +160,7 @@ jobs:
             android-sensor/app/build/reports/deep-sentinel/release-sbom.json
             android-sensor/app/build/reports/deep-sentinel/BUILD-ORIGIN
             android-sensor/app/build/reports/deep-sentinel/RELEASE-BUILD-SHA256SUMS
+            android-sensor/app/build/reports/deep-sentinel/AAB-ENTRIES.tsv
           if-no-files-found: error
       - name: Upload reproducible source validation archive
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
