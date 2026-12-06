@@ -56,19 +56,19 @@ internal object DeepSentinelCapabilities {
             ),
             SentinelCapability(
                 "SignalGuard", CapabilityState.MONITORING_ONLY,
-                "Review default phone and messaging apps, and SMS permission grants for Android-visible packages. Optional phone state access shows active SIM counts. Carrier forwarding, SIM changes, linked devices, and interception are not comprehensively observable."
+                "Review default phone and messaging apps, and SMS permission grants for Android-visible packages. Optional phone state access can show changes in Android-visible SIM assignments. Carrier forwarding, linked devices, and interception are not comprehensively observable."
             ),
             SentinelCapability(
                 "NetGuard", CapabilityState.UNSUPPORTED,
-                "A local VPN firewall is not implemented. No outbound traffic filtering is active."
+                "Production Consumer builds have no outbound firewall. The separate VPN test build reports its limited UDP status in Network activity."
             ),
             SentinelCapability(
                 "GeoLock",
                 CapabilityState.MONITORING_ONLY,
                 if (periodicCollectionEnabled) {
-                    "Scheduled scans inventory declared location permission grants; they do not block location access."
+                    "Review observed location grants and, on Android 9 or newer, the live location setting. Scheduled scans inventory declared grants without blocking location access."
                 } else {
-                    "Review Android-reported location grants on demand. Scheduled inventory is disabled."
+                    "Review observed location grants and, on Android 9 or newer, the live location setting. Scheduled inventory is disabled."
                 }
             ),
             SentinelCapability(
