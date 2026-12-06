@@ -22,16 +22,62 @@ def checksum(data):
         acc = (acc >> 16) + (acc & 65535)
     return (~acc) & 65535
 
-def datagram(source, target, client_port, payload):
+def ip_packet(source, target, protocol, body):
     src, dst = ip_address(source).packed, ip_address(target).packed
-    length = 8 + len(payload)
-    body = pack("!4H", client_port, 5300, length, 0) + payload
-    pseudo = src + dst + (pack("!BBH", 0, 17, length) if len(src) == 4 else pack("!I3xB", length, 17))
-    body = body[:6] + pack("!H", checksum(pseudo + body) or 65535) + payload
+    length = len(body)
+    pseudo = src + dst + (pack("!BBH", 0, protocol, length) if len(src) == 4
+                          else pack("!I3xB", length, protocol))
+    checksum_offset = 6 if protocol == 17 else 16
+    body = (body[:checksum_offset] + pack("!H", checksum(pseudo + body) or 65535)
+            + body[checksum_offset + 2:])
     if len(src) == 4:
-        header = pack("!BBHHHBBH4s4s", 0x45, 0, len(body) + 20, 1, 0, 64, 17, 0, src, dst)
+        header = pack("!BBHHHBBH4s4s", 0x45, 0, length + 20, 1, 0, 64, protocol, 0, src, dst)
         return header[:10] + pack("!H", checksum(header)) + header[12:] + body
-    return pack("!IHBB16s16s", 0x60000000, len(body), 17, 64, src, dst) + body
+    return pack("!IHBB16s16s", 0x60000000, length, protocol, 64, src, dst) + body
+
+def datagram(source, target, client_port, payload):
+    return ip_packet(source, target, 17, pack("!4H", client_port, 5300, 8 + len(payload), 0) + payload)
+
+TCP_PAYLOAD = b"fixture-tcp-request"
+TCP_RESPONSE = b"fixture-tcp-response"
+
+def tcp_segment(source, target, client_port, sequence, acknowledgment, flags, payload=b""):
+    header = pack("!HHIIBBHHH", client_port, 5301, sequence, acknowledgment, 0x50, flags, 8192, 0, 0)
+    return ip_packet(source, target, 6, header + payload)
+
+def read_tcp_segment(peer, source, target, client_port):
+    src, dst = ip_address(source), ip_address(target)
+    if src.version == 4:
+        header_length, address_offset, protocol_offset = 20, 12, 9
+    else:
+        header_length, address_offset, protocol_offset = 40, 8, 6
+    for _ in range(8):
+        packet = peer.recv(2048)
+        if (len(packet) >= header_length + 20 and packet[0] >> 4 == src.version
+                and packet[protocol_offset] == 6
+                and packet[address_offset:header_length] == dst.packed + src.packed
+                and unpack("!HH", packet[header_length:header_length + 4]) == (5301, client_port)):
+            return packet[header_length:]
+    raise AssertionError("TCP fixture did not observe the expected flow")
+
+def tcp_round_trip(peer, source, target, client_port):
+    sequence = 1000
+    peer.send(tcp_segment(source, target, client_port, sequence, 0, 0x02))
+    response = read_tcp_segment(peer, source, target, client_port)
+    remote_seq, ack = unpack("!II", response[4:12])
+    assert response[13] & 0x12 == 0x12 and ack == sequence + 1
+    remote_seq = (remote_seq + 1) % (1 << 32)
+    peer.send(tcp_segment(source, target, client_port, ack, remote_seq, 0x10))
+    peer.send(tcp_segment(source, target, client_port, ack, remote_seq, 0x18, TCP_PAYLOAD))
+    for _ in range(8):
+        response = read_tcp_segment(peer, source, target, client_port)
+        data = response[(response[12] >> 4) * 4:]
+        if data:
+            assert data == TCP_RESPONSE
+            peer.send(tcp_segment(source, target, client_port, ack + len(TCP_PAYLOAD),
+                                  (remote_seq + len(data)) % (1 << 32), 0x10))
+            return
+    raise AssertionError("TCP fixture did not receive its response")
 
 def exact(stream, n):
     b = b""
@@ -49,8 +95,18 @@ def handle(stream):
         assert 0 in exact(stream, count)
         stream.sendall(bytes((5, 0)))
         version, command, reserved, address_type = exact(stream, 4)
-        assert (version, command, reserved) == (5, 3, 0)
-        exact(stream, {1: 4, 4: 16}[address_type] + 2)
+        assert version == 5 and reserved == 0
+        address_length = {1: 4, 4: 16}[address_type]
+        address = str(ip_address(exact(stream, address_length)))
+        destination_port = unpack("!H", exact(stream, 2))[0]
+        if command == 1:
+            assert address in {"198.51.100.7", "2001:db8::7"} and destination_port == 5301
+            stream.sendall(bytes((5, 0, 0, 1, 127, 0, 0, 1, 0, 0)))
+            assert exact(stream, len(TCP_PAYLOAD)) == TCP_PAYLOAD
+            stream.sendall(TCP_RESPONSE)
+            handled_tcp.add(address)
+            return
+        assert command == 3
         relay.bind(("127.0.0.1", 0))
         relay.settimeout(8)
         stream.sendall(bytes((5,0,0,1,127,0,0,1)) + pack("!H", relay.getsockname()[1]))
@@ -67,13 +123,14 @@ def handle(stream):
 
 def accept():
     try:
-        for _ in range(2):
+        for _ in range(4):
             con, _ = server.accept()
             handle(con)
     except Exception as exc:
         errors.append(exc)
 
 errors, handled, codes = [], set(), []
+handled_tcp = set()
 with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
     server.bind(("127.0.0.1", 0))
     server.listen()
@@ -112,9 +169,15 @@ misc:
                 assert response[header_length + 8:] == b"fixture-response"
                 assert unpack("!HH", response[header_length:header_length + 4]) == (5300, port)
                 print(f"{target}: UDP loopback fixture received a valid return packet")
+            for source, target, port in [
+                    ("198.18.0.1", "198.51.100.7", 30011),
+                    ("fd00::1", "2001:db8::7", 30012)]:
+                tcp_round_trip(peer, source, target, port)
+                print(f"{target}: TCP loopback fixture received a valid return segment")
             fixture.join(2)
             assert not errors, errors
             assert handled == {"198.51.100.7", "2001:db8::7"}
+            assert handled_tcp == handled
         finally:
             native.hev_socks5_tunnel_quit()
             worker.join(3)
