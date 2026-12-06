@@ -86,15 +86,16 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
             peer.setSoTimeout(450);
             assertReply(sender, "NETGUARD-FORWARDED", "NETGUARD-RETURN");
             vpn.bindSocket(ipv6);
-            ipv6.connect(InetAddress.getByName(NetGuardProbeService.RELAY_IPV6), NetGuardProbeService.RELAY_PORT);
+            ipv6.connect(InetAddress.getByName(NetGuardProbeService.RELAY_IPV6), NetGuardProbeService.DNS_PORT);
             ipv6.setSoTimeout(450);
-            assertIpv6RoundTrip(ipv6, observer);
+            assertRelayDenied(ipv6, dnsQuery("blocked", 0x49), "DNS_QUERY_DENIED");
+            assertIpv6DnsRoundTrip(ipv6, observer);
 
             getInstrumentation().runOnMainSync(() -> activity.startService(
                     new Intent(service).setAction(NetGuardProbeService.REVOKE_RELAY)));
             awaitRelayState("The service must close the revoked relay", () -> NetGuardProbeService.relayRevoked);
             assertRelayDenied(sender, "NETGUARD-REVOKED");
-            assertRelayDenied(ipv6, "NETGUARD-IPV6-REVOKED");
+            assertRelayDenied(ipv6, dnsQuery("fixture", 0x48), "DEFAULT_DENY");
             assertObserverSawNoRevokedIpv6(observer);
 
             getInstrumentation().runOnMainSync(() -> activity.startService(
@@ -121,20 +122,24 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
         }
     }
 
-    private static void assertIpv6RoundTrip(DatagramSocket client, DatagramSocket observer) throws Exception {
+    private static void assertIpv6DnsRoundTrip(DatagramSocket client, DatagramSocket observer) throws Exception {
+        byte[] question = dnsQuery("fixture", 0x47);
+        byte[] response = question.clone();
+        response[2] = (byte) 0x81;
+        response[3] = (byte) 0x83;
         observer.setSoTimeout(5000);
         FutureTask<Void> reply = new FutureTask<>(() -> {
             DatagramPacket probe = new DatagramPacket(new byte[64], 64);
             observer.receive(probe);
             assertTrue(probe.getAddress() instanceof Inet6Address);
             assertTrue(probe.getAddress().isLoopbackAddress());
-            assertEquals("NETGUARD-IPV6", new String(probe.getData(), 0, probe.getLength(), StandardCharsets.US_ASCII));
-            byte[] bytes = "NETGUARD-IPV6-RETURN".getBytes(StandardCharsets.US_ASCII);
-            observer.send(new DatagramPacket(bytes, bytes.length, probe.getSocketAddress()));
+            assertTrue("Only the approved DNS question may reach the IPv6 observer",
+                    Arrays.equals(question, Arrays.copyOf(probe.getData(), probe.getLength())));
+            observer.send(new DatagramPacket(response, response.length, probe.getSocketAddress()));
             return null;
         });
         new Thread(reply, "netguard-ipv6-loopback-observer").start();
-        assertReply(client, "NETGUARD-IPV6", "NETGUARD-IPV6-RETURN");
+        assertReply(client, question, response, "IPv6 AAAA query");
         reply.get(5, TimeUnit.SECONDS);
     }
 
@@ -145,12 +150,19 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
             DatagramPacket probe = new DatagramPacket(new byte[64], 64);
             try {
                 observer.receive(probe);
-                assertEquals("Only a delayed authorized probe may reach the observer",
-                        "NETGUARD-IPV6", new String(probe.getData(), 0, probe.getLength(), StandardCharsets.US_ASCII));
+                assertTrue("Only a delayed authorized query may reach the observer",
+                        Arrays.equals(dnsQuery("fixture", 0x47), Arrays.copyOf(probe.getData(), probe.getLength())));
             } catch (SocketTimeoutException expected) {
                 // Observe several polling intervals after the client receives a denial.
             }
         }
+    }
+
+    private static byte[] dnsQuery(String label, int transactionId) {
+        byte[] query = {0x4e, (byte) transactionId, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0,
+                7, 0, 0, 0, 0, 0, 0, 0, 7, 'i', 'n', 'v', 'a', 'l', 'i', 'd', 0, 0, 28, 0, 1};
+        System.arraycopy(label.getBytes(StandardCharsets.US_ASCII), 0, query, 13, 7);
+        return query;
     }
 
     private static void awaitRelayState(String message, BooleanSupplier condition) {
@@ -162,8 +174,12 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
     }
 
     private static void assertReply(DatagramSocket sender, String marker, String response) throws Exception {
-        byte[] probe = marker.getBytes(StandardCharsets.US_ASCII);
-        byte[] expectedReply = response.getBytes(StandardCharsets.US_ASCII);
+        assertReply(sender, marker.getBytes(StandardCharsets.US_ASCII),
+                response.getBytes(StandardCharsets.US_ASCII), marker);
+    }
+
+    private static void assertReply(DatagramSocket sender, byte[] probe, byte[] expectedReply, String marker)
+            throws Exception {
         DatagramPacket reply = new DatagramPacket(new byte[64], 64);
         long deadline = SystemClock.elapsedRealtime() + 5000;
         do {
@@ -181,16 +197,19 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
     }
 
     private static void assertRelayDenied(DatagramSocket sender, String marker) throws Exception {
+        assertRelayDenied(sender, marker.getBytes(StandardCharsets.US_ASCII), "DEFAULT_DENY");
+    }
+
+    private static void assertRelayDenied(DatagramSocket sender, byte[] probe, String expectedDecision)
+            throws Exception {
         NetGuardProbeService.lastDecision = null;
-        byte[] probe = marker.getBytes(StandardCharsets.US_ASCII);
         long deadline = SystemClock.elapsedRealtime() + 5000;
         do {
             sender.send(new DatagramPacket(probe, probe.length));
             SystemClock.sleep(100);
-        } while (!"DEFAULT_DENY".equals(NetGuardProbeService.lastDecision)
+        } while (!expectedDecision.equals(NetGuardProbeService.lastDecision)
                 && SystemClock.elapsedRealtime() < deadline);
-        assertEquals("The same client flow must be denied for " + marker,
-                "DEFAULT_DENY", NetGuardProbeService.lastDecision);
+        assertEquals("The service must deny the fixture packet", expectedDecision, NetGuardProbeService.lastDecision);
     }
 
     private static void approve(UiAutomation ui) {

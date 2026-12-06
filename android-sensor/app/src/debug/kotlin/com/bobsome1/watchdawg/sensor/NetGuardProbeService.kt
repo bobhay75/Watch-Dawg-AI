@@ -77,7 +77,7 @@ class NetGuardProbeService : VpnService() {
             policy.replaceRules(decisionOnlyRules +
                 listOf(
                     NetGuardRule(ownApp, relayDestination, allowInBackground = true),
-                    NetGuardRule(ownApp, NetGuardDestination(6, RELAY_IPV6, 17, RELAY_PORT), allowInBackground = true),
+                    NetGuardRule(ownApp, NetGuardDestination(6, RELAY_IPV6, 17, DNS_PORT), allowInBackground = true),
                 ),
             )
             val descriptor = checkNotNull(Builder()
@@ -147,12 +147,19 @@ class NetGuardProbeService : VpnService() {
 
     private fun relayProbe(descriptor: ParcelFileDescriptor, gate: NetGuardPacketGate, frame: ByteArray, length: Int) {
         val packet = IpPacketParser.parse(frame, length, strict = true) ?: return
-        if (packet.protocolNumber != 17 || packet.destinationPort != RELAY_PORT) return
+        if (packet.protocolNumber != 17) return
         val ipv6 = packet.ipVersion == 6
-        if (packet.destinationAddress != (if (ipv6) relayIpv6HostAddress else RELAY_HOST)) return
+        if (packet.destinationAddress != (if (ipv6) relayIpv6HostAddress else RELAY_HOST) ||
+            packet.destinationPort != (if (ipv6) DNS_PORT else RELAY_PORT)
+        ) return
         val local = NetGuardLocalEndpoint(packet.sourceAddress, packet.sourcePort ?: return)
-        val payload = frame.copyOfRange(if (ipv6) 48 else 28, length)
-        if ((if (ipv6) IPV6_PROBES else RELAY_PROBES).none { payload.contentEquals(it) }) return
+        val udpPayloadOffset = if (ipv6) 48 else 28
+        if (ipv6 && !NetGuardDnsPolicy.permitsQuery(frame, udpPayloadOffset, length - udpPayloadOffset, DNS_NAMES)) {
+            lastDecision = "DNS_QUERY_DENIED"
+            return
+        }
+        val payload = frame.copyOfRange(udpPayloadOffset, length)
+        if ((if (ipv6) IPV6_DNS_PROBES else RELAY_PROBES).none { payload.contentEquals(it) }) return
         val socket = synchronized(relayLock) {
             expireRelayIfNeeded()
             if (!relayEnabled || (relayUsesLease && !hasFlowLease(local))) return
@@ -184,7 +191,7 @@ class NetGuardProbeService : VpnService() {
             throw error
         }
         val expectedReply = when {
-            ipv6 -> IPV6_RETURN_PROBE
+            ipv6 -> DNS_RESPONSE
             payload.contentEquals(LEASE_PROBE) -> LEASE_RETURN_PROBE
             payload.contentEquals(PEER_PROBE) -> PEER_RETURN_PROBE
             payload.contentEquals(SURVIVOR_PROBE) -> SURVIVOR_RETURN_PROBE
@@ -349,6 +356,7 @@ class NetGuardProbeService : VpnService() {
         const val ALLOWED_PORT = 5300
         const val RELAY_HOST = "10.0.2.2"
         const val RELAY_IPV6 = "2001:db8::8"
+        const val DNS_PORT = 53
         const val RELAY_PORT = 51883
         private const val RELAY_SOURCE = "198.18.0.1"
         private val relayDestination = NetGuardDestination(4, RELAY_HOST, 17, RELAY_PORT)
@@ -367,8 +375,14 @@ class NetGuardProbeService : VpnService() {
         private val PEER_RETURN_PROBE = "NETGUARD-PEER-RETURN".encodeToByteArray()
         private val SURVIVOR_PROBE = "NETGUARD-SURVIVOR".encodeToByteArray()
         private val SURVIVOR_RETURN_PROBE = "NETGUARD-SURVIVOR-RETURN".encodeToByteArray()
-        private val IPV6_RETURN_PROBE = "NETGUARD-IPV6-RETURN".encodeToByteArray()
-        private val IPV6_PROBES = listOf("NETGUARD-IPV6".encodeToByteArray(), "NETGUARD-IPV6-REVOKED".encodeToByteArray())
+        private val DNS_NAMES = setOf("fixture.invalid")
+        private val DNS_QUERY = byteArrayOf(0x4e, 0x47, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 7) +
+            "fixture".encodeToByteArray() + byteArrayOf(7) + "invalid".encodeToByteArray() + byteArrayOf(0, 0, 28, 0, 1)
+        private val DNS_RESPONSE = DNS_QUERY.copyOf().apply {
+            this[2] = 0x81.toByte()
+            this[3] = 0x83.toByte()
+        }
+        private val IPV6_DNS_PROBES = listOf(DNS_QUERY, DNS_QUERY.copyOf().apply { this[1] = 0x48 })
         private val RELAY_PROBES = listOf(
             ALLOWED_PROBE, REVOKED_PROBE, LEASE_PROBE, PEER_PROBE, SURVIVOR_PROBE,
             "NETGUARD-FLOW-REVOKED".encodeToByteArray(),

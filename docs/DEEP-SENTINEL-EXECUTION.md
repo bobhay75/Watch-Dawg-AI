@@ -348,3 +348,10 @@ The API 35 fixture verifies active-VpnService UID attribution, explicit VPN tear
 - Extended the debug VPN with a reserved IPv6 host route for fixed fixture messages. The test uses an IPv6 observer bound to `::1` inside the emulator. The service checks Android attribution and policy, protects the IPv6 socket, and builds a checksummed IPv6 UDP reply for the TUN client. The device checks that the loopback observer sees IPv6, that the original client receives the reply, and that the revoked probe does not reach the observer.
 - The existing IPv4 host-observer test remains separate and continues checking independent revocation and expiry. These changes do not test IPv6 egress through physical Wi-Fi or cellular, nor do they enable forwarding in the release APK. Next action is hosted API 35 verification of the IPv6 path.
 - Local Android JVM tests, instrumentation APK assembly and lint passed for the IPv6 extension.
+
+## Exact-question DNS policy in the IPv6 fixture
+
+- Added a bounded UDP DNS query policy for exact configured names and single uncompressed IN A/AAAA questions. It rejects malformed input, response flags, extra questions or records, unsupported types, compressed names and unexpected trailing bytes. No resolver lookup is used to make the decision.
+- The debug test sends an allowed fixture AAAA question to a reserved IPv6 TUN address on UDP port 53. The protected socket carries only the fixed test bytes to the emulator IPv6 loopback observer. That observer answers with a synthetic NXDOMAIN reply. The test also checks that another name is rejected before forwarding and that the same allowed name is denied after revoking the relay.
+- Next action is hosted API 35 validation of the DNS and IPv6 checks. This is an explicitly scoped UDP fixture. It does not implement production resolver interception, Android Private DNS, DoH, DoT, TCP DNS, or policy enforcement across all apps.
+- Local debug lint and instrumentation APK assembly passed. All 121 Android JVM tests passed, including the DNS parser regressions.
