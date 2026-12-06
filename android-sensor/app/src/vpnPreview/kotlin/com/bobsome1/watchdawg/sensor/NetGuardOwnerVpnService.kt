@@ -95,7 +95,7 @@ class NetGuardOwnerVpnService : VpnService() {
                     AndroidVpnPosture.read(connectivity) == AndroidVpnPosture.VPN
             }
             NetGuardVpnStartRequest.probeTarget = policy.previewProbeRule(packageName)?.let { rule ->
-                val authorizer: ((DatagramSocket, () -> Boolean) -> AutoCloseable?)? =
+                val authorizer: ((DatagramSocket, () -> Boolean) -> NetGuardVpnStartRequest.ProbeLease?)? =
                     if (rule.requireUdpLease) { socket, ownerStillAuthorized ->
                         authorizeProbeSocket(socket, rule, policy, identity, vpnReady, ownerStillAuthorized)
                     } else null
@@ -154,7 +154,7 @@ class NetGuardOwnerVpnService : VpnService() {
         identity: AndroidNetGuardIdentitySource,
         vpnReady: () -> Boolean,
         ownerStillAuthorized: () -> Boolean,
-    ): AutoCloseable? = synchronized(lock) {
+    ): NetGuardVpnStartRequest.ProbeLease? = synchronized(lock) {
         val local = socket.localSocketAddress as? InetSocketAddress ?: return null
         val remote = socket.remoteSocketAddress as? InetSocketAddress ?: return null
         val destination = rule.destination
@@ -168,12 +168,14 @@ class NetGuardOwnerVpnService : VpnService() {
                 ownerAuthenticated = ownerStillAuthorized(), deviceUnlocked = ownerAvailable(),
                 appForeground = appIsForeground(), vpnReady = vpnReady(), localEndpoint = endpoint)
         ) return null
-        AutoCloseable {
+        val deadline = policy.exactTemporaryFlowExpiry(rule.app, destination, endpoint) ?: return null
+        NetGuardVpnStartRequest.ProbeLease(deadline) {
             synchronized(lock) {
                 policy.revokeTemporaryFlow(rule.app, destination, endpoint)
                 activeSockets.entries.firstOrNull { (flow, _) ->
                     flow.app == rule.app && flow.tuple.local == endpoint && flow.tuple.remote == destination
                 }?.value?.socket?.close()
+                socket.close()
             }
         }
     }

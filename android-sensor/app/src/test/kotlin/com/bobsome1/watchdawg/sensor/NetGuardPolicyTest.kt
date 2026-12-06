@@ -100,9 +100,12 @@ class NetGuardPolicyTest {
         assertEquals(NetGuardDecisionReason.ALLOWED_BY_TEMPORARY_LEASE, granted.reason)
         val flow = NetGuardFlowKey(app, NetGuardTransportTuple(local, udp), granted.ruleGeneration, granted.leaseGeneration)
         assertTrue(policy.hasTemporaryFlowAuthorization(flow))
+        assertEquals(now + 1000, policy.exactTemporaryFlowExpiry(app, udp, local))
+        assertNull(policy.exactTemporaryFlowExpiry(app, udp, local.copy(port = local.port + 1)))
         assertEquals(NetGuardDecisionReason.DEFAULT_DENY,
             policy.decide(packet.copy(sourcePort = local.port + 1), app, true, true, true).reason)
         now += 1000
+        assertNull(policy.exactTemporaryFlowExpiry(app, udp, local))
         assertFalse(policy.hasTemporaryFlowAuthorization(flow))
         assertEquals(NetGuardDecisionReason.DEFAULT_DENY, policy.decide(packet, app, true, true, true).reason)
     }

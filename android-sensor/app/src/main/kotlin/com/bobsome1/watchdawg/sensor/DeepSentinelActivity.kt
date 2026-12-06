@@ -36,6 +36,7 @@ import android.provider.Telephony
 import android.service.notification.NotificationListenerService
 import android.telecom.TelecomManager
 import android.telephony.SubscriptionManager
+import android.view.View
 import android.view.Window
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityManager
@@ -47,10 +48,12 @@ import android.widget.TextView
 import android.widget.Toast
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.security.SecureRandom
 import java.time.Instant
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
 
 class DeepSentinelActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
@@ -75,6 +78,9 @@ class DeepSentinelActivity : Activity() {
     private var dashboardTaskInProgress = false
     private var defaultNetworkCallback: ConnectivityManager.NetworkCallback? = null
     private var credentialRequest: CredentialRequest? = null
+    private val activeVpnProbe = AtomicReference<NetGuardVpnStartRequest.ProbeLease?>()
+    private var probeCountdownLabel: TextView? = null
+    private var cancelProbeButton: Button? = null
     private var vpnProbeResult: Pair<NetGuardVpnStartRequest.ProbeTarget, String>? = null
     private var pendingVpnReview: NetGuardPolicyTrust.VpnPlan? = null
     private var pendingVpnDeadline = 0L
@@ -267,6 +273,21 @@ class DeepSentinelActivity : Activity() {
     private fun clearCountdown() {
         handler.removeCallbacks(updateCountdown)
         countdownLabel = null
+        probeCountdownLabel = null
+        cancelProbeButton = null
+        activeVpnProbe.getAndSet(null)?.close()
+    }
+
+    private fun renderProbeCountdown() {
+        val active = activeVpnProbe.get()
+        val remaining = (active?.expiresAtMillis ?: 0L) - SystemClock.elapsedRealtime()
+        val visible = remaining > 0 && active?.isClosed == false && isUnlocked() &&
+            NetGuardVpnStartRequest.status == NetGuardVpnStartRequest.Status.OPEN
+        probeCountdownLabel?.apply {
+            visibility = if (visible) View.VISIBLE else View.GONE
+            if (visible) text = "VPN test authorization ends in ${(remaining + 999L) / 1000L}s"
+        }
+        cancelProbeButton?.visibility = if (visible) View.VISIBLE else View.GONE
     }
 
     private fun renderCountdown() {
@@ -278,6 +299,7 @@ class DeepSentinelActivity : Activity() {
         }
         val seconds = (remaining + 999L) / 1000L
         label.text = "Dashboard locks in ${seconds}s"
+        renderProbeCountdown()
         handler.postDelayed(updateCountdown, remaining - (seconds - 1) * 1000L)
     }
 
@@ -427,6 +449,13 @@ class DeepSentinelActivity : Activity() {
             if (target != null && NetGuardVpnStartRequest.status == NetGuardVpnStartRequest.Status.OPEN) {
                 val probeLabel = if (target.requestLease == null) "Send VPN test datagram" else "Authorize one VPN test datagram"
                 content.button(probeLabel) { confirmVpnProbe(target, deniedPortTest = false) }
+                if (target.requestLease != null) {
+                    probeCountdownLabel = content.line("").apply { visibility = View.GONE }
+                    cancelProbeButton = content.button("Revoke VPN test authorization") {
+                        activeVpnProbe.getAndSet(null)?.close()
+                        renderProbeCountdown()
+                    }.apply { visibility = View.GONE }
+                }
                 content.button("Test a denied VPN port") { confirmVpnProbe(target, deniedPortTest = true) }
                 vpnProbeResult?.takeIf { it.first === target }?.let { content.line(it.second) }
             }
@@ -488,25 +517,37 @@ class DeepSentinelActivity : Activity() {
             DatagramSocket().use { client ->
                 network.bindSocket(client)
                 client.connect(address, port)
-                client.soTimeout = 1200
+                client.soTimeout = if (!deniedPortTest && target.requestLease != null) 2500 else 1200
                 if (!ready()) return "The preview changed before the test datagram was sent."
                 val authorizer = target.requestLease
                 val grant = if (!deniedPortTest && authorizer != null) {
                     authorizer(client, ::ready) ?: return "Android could not authorize the test socket."
                 } else null
+                if (grant != null) {
+                    activeVpnProbe.set(grant)
+                    runOnUiThread(::renderProbeCountdown)
+                }
                 try {
+                    if (!ready() || grant?.isClosed == true) return "VPN test authorization ended."
                     client.send(DatagramPacket(request, request.size))
                     val reply = DatagramPacket(response, response.size)
                     client.receive(reply)
                     when {
+                        grant?.isClosed == true -> "VPN test authorization ended."
                         !ready() -> "The preview changed during the test."
                         deniedPortTest -> "Unexpected reply from the denied test port."
                         reply.length == request.size && request.indices.all { request[it] == response[it] } ->
                             "VPN test reply matched."
                         else -> "The test listener returned a different reply."
                     }
+                } catch (error: SocketException) {
+                    if (grant?.isClosed == true) "VPN test authorization ended." else throw error
                 } finally {
-                    grant?.close()
+                    if (grant != null) {
+                        grant.close()
+                        activeVpnProbe.compareAndSet(grant, null)
+                        runOnUiThread(::renderProbeCountdown)
+                    }
                 }
             }
         } catch (_: SocketTimeoutException) {

@@ -137,8 +137,13 @@ with (
             listener.sendto(packet, peer)
             continue
         if len(packet) == 32 and packet.startswith(b"WATCHDAWG-LEASE:"):
-            (result_dir / "owner-vpn-leased-probe").touch()
-            listener.sendto(packet, peer)
+            observed = result_dir / "owner-vpn-leased-probe"
+            if observed.exists():
+                # Hold the second test reply so the owner can exercise explicit revocation.
+                (result_dir / "owner-vpn-lease-cancellation").touch()
+            else:
+                observed.touch()
+                listener.sendto(packet, peer)
             continue
         if binary_phase and packet[0] == 0:
             (result_dir / binary_phase).touch()

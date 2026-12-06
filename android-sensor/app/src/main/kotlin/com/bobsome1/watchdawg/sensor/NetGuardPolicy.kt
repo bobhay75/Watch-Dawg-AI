@@ -373,6 +373,15 @@ internal class NetGuardPolicy(
     }
 
     @Synchronized
+    fun exactTemporaryFlowExpiry(app: NetGuardAppIdentity, destination: NetGuardDestination,
+        endpoint: NetGuardLocalEndpoint): Long? {
+        purgeExpired() ?: return null
+        val remote = destination.normalizedOrNull() ?: return null
+        val local = endpoint.normalizedOrNull(remote.ipVersion) ?: return null
+        return leases.firstOrNull { it.app == app && it.destination == remote && it.localEndpoint == local }?.expiresAt
+    }
+
+    @Synchronized
     fun hasTemporaryFlowAuthorization(flow: NetGuardFlowKey): Boolean =
         flow.ruleGeneration == ruleGeneration && flow.leaseGeneration > 0 &&
             hasTemporaryFlowAuthorization(flow.app, flow.tuple.remote, flow.tuple.local, flow.leaseGeneration)

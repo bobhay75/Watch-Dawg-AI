@@ -829,6 +829,13 @@ public final class DeepSentinelActivityTest
             assertEquals("The unleased flow must still be denied after the approved test",
                     1L, NetGuardVpnStartRequest.INSTANCE.getTraffic().getForwardedDatagrams());
         }
+        tapDashboardButton(activity, "Authorize one VPN test datagram");
+        clickDialogButton(ui, "Send test datagram");
+        await("The active lease must show a countdown",
+                () -> dashboardHasTextContaining(activity, "VPN test authorization ends in "));
+        tapDashboardButton(activity, "Revoke VPN test authorization");
+        awaitDashboardText(activity, "VPN test authorization ended.");
+        assertFalse(dashboardHasTextContaining(activity, "VPN test authorization ends in "));
         tapDashboardButton(activity, "Review NetGuard policy signer");
         awaitDashboardText(activity, "Verified staged policy revision 44");
         tapDashboardButton(activity, "Stop VPN preview");
