@@ -137,8 +137,8 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
             }
             awaitRelayState("Android must wake", power::isInteractive);
             waitForProbeActivity(ui, activity.getPackageName());
-            assertRelayDenied(sender, "NETGUARD-EXPIRED");
-            assertRelayDenied(peer, "NETGUARD-EXPIRED-PEER");
+            assertRelayDenied(sender, "NETGUARD-SCREEN-OFF");
+            assertRelayDenied(peer, "NETGUARD-SCREEN-OFF-PEER");
         }
     }
 

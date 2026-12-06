@@ -49,6 +49,10 @@ if [ -f "$fixture_dir/expired" ] || [ -f "$fixture_dir/expired-peer" ]; then
   echo "The host received a probe after the relay lease expired" >&2
   result=1
 fi
+if [ -f "$fixture_dir/screen-off" ] || [ -f "$fixture_dir/screen-off-peer" ]; then
+  echo "The host received a probe after screen-off revoked the relay leases" >&2
+  result=1
+fi
 if [ "$result" -eq 0 ] && { [ ! -f "$fixture_dir/forwarded" ] || [ ! -f "$fixture_dir/leased" ]; }; then
   echo "The host did not receive both authorized relay probes" >&2
   result=1
@@ -74,6 +78,7 @@ if [ "$result" -eq 0 ]; then
   echo "The host observed the authorized relay probe and no probe after revocation."
   echo "The host observed both leased relay flows on separate sockets and no probe after expiry."
   echo "Selective revocation left the other flow on its original socket."
+  echo "The host observed no probe after screen-off revocation."
 fi
 if [ "$result" -eq 0 ]; then
   credential_result="$results_dir/credential-instrumentation.txt"

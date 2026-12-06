@@ -412,6 +412,7 @@ class NetGuardProbeService : VpnService() {
             ALLOWED_PROBE, REVOKED_PROBE, LEASE_PROBE, PEER_PROBE, SURVIVOR_PROBE,
             "NETGUARD-FLOW-REVOKED".encodeToByteArray(),
             "NETGUARD-EXPIRED".encodeToByteArray(), "NETGUARD-EXPIRED-PEER".encodeToByteArray(),
+            "NETGUARD-SCREEN-OFF".encodeToByteArray(), "NETGUARD-SCREEN-OFF-PEER".encodeToByteArray(),
         )
         @JvmField @Volatile var lastDecision: String? = null
         @JvmField @Volatile var relayOversizedReplyDropped = false

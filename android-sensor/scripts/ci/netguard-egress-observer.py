@@ -21,6 +21,8 @@ probes = {
     b"NETGUARD-FLOW-REVOKED": "flow-revoked",
     b"NETGUARD-EXPIRED": "expired",
     b"NETGUARD-EXPIRED-PEER": "expired-peer",
+    b"NETGUARD-SCREEN-OFF": "screen-off",
+    b"NETGUARD-SCREEN-OFF-PEER": "screen-off-peer",
 }
 with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as listener:
     listener.bind(("127.0.0.1", 51883))
