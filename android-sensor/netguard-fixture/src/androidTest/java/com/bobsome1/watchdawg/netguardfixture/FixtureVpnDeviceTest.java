@@ -30,6 +30,7 @@ import java.io.DataInputStream;
 import java.net.ConnectException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
+import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
@@ -90,20 +91,25 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
             assertSettingsRevocation(activity, connectivity, ui);
             assertSecondVpnNeedsConsent(activity, connectivity, ui);
             assertEgressObservedOnlyOutsideVpn(activity, connectivity, ui);
-            assertProtectedTcpRoundTrip(activity, connectivity, ui);
+            assertProtectedTcpRoundTrip(activity, connectivity, ui, false);
+            assertProtectedTcpRoundTrip(activity, connectivity, ui, true);
         } finally {
             getInstrumentation().runOnMainSync(activity::stopVpn);
         }
     }
 
     private void assertProtectedTcpRoundTrip(FixtureVpnActivity activity, ConnectivityManager connectivity,
-            UiAutomation ui) throws Exception {
+            UiAutomation ui, boolean ipv6) throws Exception {
         findUiText(ui, activity.getPackageName(), "Request fixture VPN", false);
-        try (ServerSocket observer = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
+        InetAddress loopback = InetAddress.getByName(ipv6 ? "::1" : "127.0.0.1");
+        InetAddress target = InetAddress.getByName(
+                ipv6 ? FixtureVpnService.IPV6_DESTINATION : FixtureVpnService.IPV4_DESTINATION);
+        try (ServerSocket observer = new ServerSocket(0, 1, loopback)) {
             observer.setSoTimeout(7000);
             FutureTask<Void> endpoint = new FutureTask<>(() -> {
                 try (Socket connection = observer.accept()) {
                     assertTrue(connection.getInetAddress().isLoopbackAddress());
+                    assertEquals(ipv6, connection.getInetAddress() instanceof Inet6Address);
                     connection.setSoTimeout(7000);
                     DataInputStream input = new DataInputStream(connection.getInputStream());
                     byte[] payload = new byte[FixtureTcpPath.REQUEST.length];
@@ -119,6 +125,7 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
                 assertNull("Existing fixture consent is required", VpnService.prepare(activity));
                 activity.startForegroundService(new Intent(activity, FixtureVpnService.class)
                         .setAction(FixtureVpnService.ACTION_TCP_TEST)
+                        .putExtra(FixtureVpnService.TCP_IPV6, ipv6)
                         .putExtra(FixtureVpnService.OBSERVER_PORT, observer.getLocalPort()));
             });
             assertTrue("Android did not activate the TCP fixture", awaitVpn(connectivity, true));
@@ -126,7 +133,7 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
             assertNotNull(vpn);
             try (Socket client = new Socket()) {
                 vpn.bindSocket(client);
-                client.connect(new InetSocketAddress(FixtureVpnService.IPV4_DESTINATION, FixtureTcpPath.PORT), 5000);
+                client.connect(new InetSocketAddress(target, FixtureTcpPath.PORT), 5000);
                 client.setSoTimeout(5000);
                 client.getOutputStream().write(FixtureTcpPath.REQUEST);
                 byte[] response = new byte[FixtureTcpPath.REPLY.length];
@@ -135,8 +142,7 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
 
                 try (Socket denied = new Socket()) {
                     vpn.bindSocket(denied);
-                    denied.connect(new InetSocketAddress(FixtureVpnService.IPV4_DESTINATION, FixtureTcpPath.PORT + 1),
-                            700);
+                    denied.connect(new InetSocketAddress(target, FixtureTcpPath.PORT + 1), 700);
                     fail("The adjacent unapproved TCP port must not connect");
                 } catch (SocketTimeoutException | ConnectException expected) {
                     // The VPN admits only the exact fixture destination and TCP port.

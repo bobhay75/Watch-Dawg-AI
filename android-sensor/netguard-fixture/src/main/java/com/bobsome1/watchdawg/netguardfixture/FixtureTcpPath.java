@@ -31,14 +31,16 @@ final class FixtureTcpPath {
     private static final String TAG = "FixtureTcpPath";
     private final VpnService service;
     private final int observerPort;
+    private final boolean ipv6;
     private volatile int localPort;
     private volatile boolean closed;
     private Socket incoming;
     private Socket protectedSocket;
 
-    FixtureTcpPath(VpnService service, int observerPort) {
+    FixtureTcpPath(VpnService service, int observerPort, boolean ipv6) {
         this.service = service;
         this.observerPort = observerPort;
+        this.ipv6 = ipv6;
     }
 
     void run(ParcelFileDescriptor tun) throws Exception {
@@ -48,7 +50,7 @@ final class FixtureTcpPath {
         try (ServerSocket proxy = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
             Os.socketpair(OsConstants.AF_UNIX, OsConstants.SOCK_DGRAM, 0, nativeEnd, pumpEnd);
             Thread relay = new Thread(() -> relay(proxy), "netguard-fixed-tcp-proxy");
-            Files.write(config.toPath(), ("tunnel:\n  mtu: 1500\n  ipv4: 198.18.0.1\n"
+            Files.write(config.toPath(), ("tunnel:\n  mtu: 1500\n  ipv4: 198.18.0.1\n  ipv6: 'fd00::1'\n"
                     + "socks5:\n  address: 127.0.0.1\n  port: " + proxy.getLocalPort()
                     + "\nmisc:\n  log-level: error\n  connect-timeout: 3000\n").getBytes(StandardCharsets.US_ASCII));
             try (ParcelFileDescriptor nativeFd = ParcelFileDescriptor.dup(nativeEnd)) {
@@ -81,15 +83,17 @@ final class FixtureTcpPath {
         StructPollfd[] descriptors = {fromClient, fromNative};
         byte[] packet = new byte[1500];
         ConnectivityManager manager = service.getSystemService(ConnectivityManager.class);
-        InetAddress client = InetAddress.getByName("198.18.0.1");
-        InetAddress target = InetAddress.getByName(FixtureVpnService.IPV4_DESTINATION);
+        InetAddress client = InetAddress.getByName(ipv6 ? "fd00::1" : "198.18.0.1");
+        InetAddress target = InetAddress.getByName(targetHost());
+        int headerLength = ipv6 ? 40 : 20;
         while (tun.valid() && !Thread.currentThread().isInterrupted()) {
             if (Os.poll(descriptors, 200) == 0) continue;
             if ((fromClient.revents & OsConstants.POLLIN) != 0) {
                 int size = Os.read(tun, packet, 0, packet.length);
                 if (!closed && matches(packet, size, client, target)) {
-                    int source = word(packet, 20);
-                    if (word(packet, 22) == PORT && source != 0 && (localPort == 0 || localPort == source)
+                    int source = word(packet, headerLength);
+                    if (word(packet, headerLength + 2) == PORT && source != 0
+                            && (localPort == 0 || localPort == source)
                             && manager.getConnectionOwnerUid(OsConstants.IPPROTO_TCP,
                             new InetSocketAddress(client, source), new InetSocketAddress(target, PORT))
                             == Process.myUid()) {
@@ -101,7 +105,7 @@ final class FixtureTcpPath {
             if ((fromNative.revents & OsConstants.POLLIN) != 0) {
                 int size = Os.read(nativeSocket, packet, 0, packet.length);
                 if (!closed && localPort != 0 && matches(packet, size, target, client)
-                        && word(packet, 20) == PORT && word(packet, 22) == localPort) {
+                        && word(packet, headerLength) == PORT && word(packet, headerLength + 2) == localPort) {
                     Os.write(tun, packet, 0, size);
                 }
             }
@@ -126,15 +130,18 @@ final class FixtureTcpPath {
             for (byte method : methods) if (method == 0) noAuth = true;
             if (!noAuth) return;
             control.getOutputStream().write(new byte[] {5, 0});
-            if (request.readInt() != 0x05010001) return;
-            byte[] destination = new byte[4];
+            if (request.readInt() != (ipv6 ? 0x05010004 : 0x05010001)) return;
+            byte[] destination = new byte[ipv6 ? 16 : 4];
             request.readFully(destination);
-            if (!InetAddress.getByName(FixtureVpnService.IPV4_DESTINATION).equals(InetAddress.getByAddress(destination))
+            if (!InetAddress.getByName(targetHost()).equals(InetAddress.getByAddress(destination))
                     || request.readUnsignedShort() != PORT) return;
             if (!service.protect(upstream)) throw new IOException("Could not protect fixture TCP socket");
-            upstream.connect(new InetSocketAddress("127.0.0.1", observerPort), 3000);
+            InetAddress loopback = InetAddress.getByName(ipv6 ? "::1" : "127.0.0.1");
+            upstream.connect(new InetSocketAddress(loopback, observerPort), 3000);
             upstream.setSoTimeout(5000);
-            control.getOutputStream().write(new byte[] {5, 0, 0, 1, 127, 0, 0, 1, 0, 0});
+            control.getOutputStream().write(new byte[] {5, 0, 0, (byte) (ipv6 ? 4 : 1)});
+            control.getOutputStream().write(loopback.getAddress());
+            control.getOutputStream().write(new byte[] {0, 0});
             byte[] payload = new byte[REQUEST.length];
             request.readFully(payload);
             if (!Arrays.equals(REQUEST, payload)) return;
@@ -172,13 +179,25 @@ final class FixtureTcpPath {
         return poll;
     }
 
-    private static boolean matches(byte[] packet, int size, InetAddress src, InetAddress dst) {
-        if (size < 40 || packet[0] != 0x45 || word(packet, 2) != size || packet[9] != 6
-                || (word(packet, 6) & 0xbfff) != 0) return false;
-        int tcpLength = (packet[32] & 0xf0) >>> 2;
-        return tcpLength >= 20 && tcpLength <= size - 20
-                && Arrays.equals(src.getAddress(), Arrays.copyOfRange(packet, 12, 16))
-                && Arrays.equals(dst.getAddress(), Arrays.copyOfRange(packet, 16, 20));
+    private String targetHost() {
+        return ipv6 ? FixtureVpnService.IPV6_DESTINATION : FixtureVpnService.IPV4_DESTINATION;
+    }
+
+    private boolean matches(byte[] packet, int size, InetAddress src, InetAddress dst) {
+        int headerLength = ipv6 ? 40 : 20;
+        if (size < headerLength + 20) return false;
+        if (ipv6) {
+            if ((packet[0] & 0xf0) != 0x60 || word(packet, 4) != size - headerLength || packet[6] != 6) return false;
+        } else {
+            if (packet[0] != 0x45 || word(packet, 2) != size || packet[9] != 6
+                    || (word(packet, 6) & 0xbfff) != 0) return false;
+        }
+        int addressStart = ipv6 ? 8 : 12;
+        int addressMiddle = ipv6 ? 24 : 16;
+        int tcpLength = (packet[headerLength + 12] & 0xf0) >>> 2;
+        return tcpLength >= 20 && tcpLength <= size - headerLength
+                && Arrays.equals(src.getAddress(), Arrays.copyOfRange(packet, addressStart, addressMiddle))
+                && Arrays.equals(dst.getAddress(), Arrays.copyOfRange(packet, addressMiddle, headerLength));
     }
 
     private static int word(byte[] packet, int offset) {

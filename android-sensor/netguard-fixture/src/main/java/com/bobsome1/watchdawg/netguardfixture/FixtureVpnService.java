@@ -31,6 +31,7 @@ public class FixtureVpnService extends VpnService {
     static final String ACTION_TCP_TEST = "com.bobsome1.watchdawg.netguardfixture.TCP_TEST";
     static final String ACTION_REVOKE_TCP = "com.bobsome1.watchdawg.netguardfixture.REVOKE_TCP";
     static final String OBSERVER_PORT = "observer_port";
+    static final String TCP_IPV6 = "tcp_ipv6";
     static volatile boolean tcpStopped = true;
     static final String EGRESS_TEST_HOST = "10.0.2.2";
     static final int EGRESS_TEST_PORT = 51883;
@@ -75,7 +76,9 @@ public class FixtureVpnService extends VpnService {
                 stopping = false;
                 tcpStopped = !tcpTest;
                 ParcelFileDescriptor descriptor = tunnel;
-                FixtureTcpPath path = tcpTest ? new FixtureTcpPath(this, observerPort) : null;
+                FixtureTcpPath path = tcpTest
+                        ? new FixtureTcpPath(this, observerPort, intent.getBooleanExtra(TCP_IPV6, false))
+                        : null;
                 tcpPath = path;
                 reader = new Thread(path != null ? () -> runTcp(descriptor, path) : this::readTunnel,
                         "netguard-vpn-fixture");
