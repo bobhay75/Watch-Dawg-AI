@@ -210,6 +210,53 @@ public final class DeepSentinelActivityTest
         return signer.sign();
     }
 
+    public void testNetGuardSignerPersistsAndRejectsReplacement() throws Exception {
+        File isolated = java.nio.file.Files.createTempDirectory(getActivity().getCacheDir().toPath(),
+                "netguard-signer-").toFile();
+        Context context = new android.content.ContextWrapper(getActivity()) {
+            @Override
+            public File getNoBackupFilesDir() {
+                return isolated;
+            }
+        };
+        try {
+            KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
+            generator.initialize(new ECGenParameterSpec("secp256r1"));
+            KeyPair original = generator.generateKeyPair();
+            KeyPair replacement = generator.generateKeyPair();
+            NetGuardPolicyTrust first = new NetGuardPolicyTrust(context);
+            assertNull(first.read());
+            first.enroll(new NetGuardPolicyTrust.Enrollment(
+                    (java.security.interfaces.ECPublicKey) original.getPublic(), 42L));
+
+            NetGuardPolicyTrust reopened = new NetGuardPolicyTrust(context);
+            NetGuardPolicyTrust.Enrollment stored = reopened.read();
+            assertNotNull(stored);
+            assertEquals(DeviceIdentity.sha256Hex(original.getPublic().getEncoded()), stored.getFingerprint());
+            assertEquals(42L, stored.getMinimumRevision());
+            try {
+                reopened.enroll(new NetGuardPolicyTrust.Enrollment(
+                        (java.security.interfaces.ECPublicKey) replacement.getPublic(), 1L));
+                fail("Enrollment must reject a replacement signer and revision");
+            } catch (IllegalStateException expected) {
+                assertEquals(stored.getFingerprint(), new NetGuardPolicyTrust(context).read().getFingerprint());
+            }
+
+            NetGuardPolicy verifier = new NetGuardPolicy(() -> 100L, 1000L, stored.getKey(), stored.getMinimumRevision());
+            byte[] older = NetGuardPolicy.Companion.signedPayload(41L, java.util.Collections.emptyList());
+            byte[] current = NetGuardPolicy.Companion.signedPayload(42L, java.util.Collections.emptyList());
+            assertFalse(verifier.installEncodedSignedRules(older, signPolicyBytes(original, older)));
+            assertFalse(verifier.installEncodedSignedRules(current, signPolicyBytes(replacement, current)));
+            assertTrue(verifier.installEncodedSignedRules(current, signPolicyBytes(original, current)));
+        } finally {
+            File[] files = isolated.listFiles();
+            if (files != null) {
+                for (File file : files) java.nio.file.Files.deleteIfExists(file.toPath());
+            }
+            java.nio.file.Files.deleteIfExists(isolated.toPath());
+        }
+    }
+
     public void testStartsLockedWithSecureWindow() {
         DeepSentinelActivity activity = getActivity();
         getInstrumentation().runOnMainSync(() -> {
