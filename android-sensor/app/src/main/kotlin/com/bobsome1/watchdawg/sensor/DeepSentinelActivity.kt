@@ -227,16 +227,7 @@ class DeepSentinelActivity : Activity() {
         content.line("Active device administrators · " + observe {
             "Monitoring only · ${adminCount()} reported"
         })
-        observeDefaultNetwork(content)
-        content.button("Review VPN in Android Settings") {
-            openSettings(Settings.ACTION_VPN_SETTINGS)
-        }
-        content.line("Watch-Dawg outbound traffic since boot · " + observe {
-            val sent = TrafficStats.getUidTxBytes(Process.myUid())
-            if (sent < 0) "Unsupported · Android did not report a counter"
-            else "Monitoring only · %,d bytes".format(sent)
-        })
-        content.line("This snapshot covers the Watch-Dawg Android UID. Refresh to read it again.")
+        content.button("Review network activity") { showNetworkActivity() }
         content.button("Review sensor permissions") { showSensorPermissions() }
         content.button("Review remote-access posture") { showRemoteAccessPosture() }
         content.button("Review communication posture") { showCommunicationPosture() }
@@ -311,6 +302,27 @@ class DeepSentinelActivity : Activity() {
                 }
             }
         }
+    }
+
+    private fun showNetworkActivity() {
+        if (!isUnlocked()) return
+        val content = dashboardScreen("Network activity")
+        observeDefaultNetwork(content)
+        content.button("Review VPN in Android Settings") {
+            openSettings(Settings.ACTION_VPN_SETTINGS)
+        }
+        content.line("Watch-Dawg outbound traffic since boot · " + observe {
+            val sent = TrafficStats.getUidTxBytes(Process.myUid())
+            if (sent < 0) "Unsupported · Android did not report a counter"
+            else "Monitoring only · %,d bytes".format(sent)
+        })
+        content.line("This snapshot covers the Watch-Dawg Android UID. Refresh to read it again.")
+        content.button("Refresh outbound total") { showNetworkActivity() }
+        content.heading("Network coverage")
+        content.line("Outbound filtering and other apps' traffic · Unsupported")
+        content.line("Bluetooth, USB, NFC, and tethered traffic · Unsupported")
+        content.line("Cellular signaling and modem traffic · Unsupported")
+        content.button("Return to dashboard") { showDashboard() }
     }
 
     private fun observeDefaultNetwork(content: LinearLayout) {

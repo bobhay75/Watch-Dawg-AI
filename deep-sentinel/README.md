@@ -75,7 +75,7 @@ separate test device or preserve its local evidence before replacing it.
    the test dashboard. Record what the Pixel actually shows for each attempt.
 5. Check both themes, large display and font sizes, and TalkBack focus order.
    Confirm that the original Sensor and Survival OS entry points still work.
-6. From the authenticated dashboard, open **Review VPN in Android Settings**
+6. From **Review network activity**, open **Review VPN in Android Settings**
    and return. Confirm the dashboard is locked and the countdown is hidden.
    Repeat with the default-app settings link on the communications screen.
    Compare the reported default phone, system phone, and messaging apps with

@@ -113,7 +113,9 @@ public final class DeepSentinelActivityTest
             runShell(ui, "locksettings set-pin " + FIXTURE_PIN);
             assertTrue("Android must configure the fixture credential", keyguard.isDeviceSecure());
             authenticateDashboard(activity, ui);
+            tapDashboardButton(activity, "Review network activity");
             awaitDashboardText(activity, "This snapshot covers the Watch-Dawg Android UID. Refresh to read it again.");
+            awaitDashboardText(activity, "Cellular signaling and modem traffic · Unsupported");
             int initialSeconds = remainingDashboardSeconds(activity);
             assertTrue("The dashboard must show a countdown within the granted minute",
                     initialSeconds > 0 && initialSeconds <= 60);
@@ -121,6 +123,7 @@ public final class DeepSentinelActivityTest
                 int current = remainingDashboardSeconds(activity);
                 return current > 0 && current < initialSeconds;
             });
+            tapDashboardButton(activity, "Return to dashboard");
             tapDashboardButton(activity, "Review remote-access posture");
             awaitDashboardText(activity, "Android screen protection settings");
             tapDashboardButton(activity, "Return to dashboard");
@@ -157,6 +160,7 @@ public final class DeepSentinelActivityTest
             assertEquals(0, remainingDashboardSeconds(activity));
             assertTrue(dashboardHasText(activity, "Unlock with Android screen lock"));
             authenticateDashboard(activity, ui);
+            tapDashboardButton(activity, "Review network activity");
             tapDashboardButton(activity, "Review VPN in Android Settings");
             await("The dashboard must hand focus to Android Settings", () -> {
                 AccessibilityNodeInfo root = ui.getRootInActiveWindow();
