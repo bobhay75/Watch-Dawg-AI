@@ -46,7 +46,25 @@ jobs:
           gradle-version: "8.9"
       - name: Validate Android builds and generate release SBOM
         working-directory: android-sensor
-        run: gradle --no-daemon --stacktrace :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease :app:bundleRelease :app:cyclonedxDirectBom
+        shell: bash
+        run: |
+          set -uo pipefail
+          for attempt in 1 2 3; do
+            gradle --no-daemon --stacktrace :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease :app:bundleRelease :app:cyclonedxDirectBom \
+              2>&1 | tee "$RUNNER_TEMP/deep-sentinel-gradle-$attempt.log"
+            result=${PIPESTATUS[0]}
+            if [[ "$result" -eq 0 ]]; then
+              exit 0
+            fi
+            if ! grep -Fq 'Received status code 429' "$RUNNER_TEMP/deep-sentinel-gradle-$attempt.log"; then
+              exit "$result"
+            fi
+            if [[ "$attempt" -lt 3 ]]; then
+              echo "Maven Central returned HTTP 429; retrying Gradle validation (attempt $((attempt + 1))/3)."
+              sleep "$((attempt * 20))"
+            fi
+          done
+          exit 1
       - name: Scan release dependencies and tracked source
         shell: bash
         run: |
