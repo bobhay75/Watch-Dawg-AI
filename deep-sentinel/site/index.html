@@ -102,6 +102,7 @@
     </section>
     <section id="test-evidence" aria-labelledby="test-evidence-title">
       <h2 id="test-evidence-title">Hosted emulator test evidence</h2>
+      <p>In the isolated NetGuard preview, the owner approved one UDP test flow for up to three seconds. The dashboard showed the countdown, and the emulator rejected the late reply while the VPN stayed connected.</p>
       <ul>
         <li>Deadbolt kept the dashboard locked after the app was stopped and reopened. Recovery required Android credential confirmation. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47660617523">Deadbolt recovery run</a></li>
         <li>BlackBox preserved the verified local journal through lockdown and recovery. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47660426516">Evidence preservation run</a></li>
@@ -109,6 +110,7 @@
         <li>On a disposable Android 15 emulator, the Managed fixture revoked a previously granted microphone permission for a test app and confirmed the permission was denied. The test did not open the microphone. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47667058958">Managed microphone permission run</a></li>
         <li>The Managed test dashboard preserved a microphone grant when the owner cancelled, revoked it when the owner confirmed, and cleared the policy without regranting permission. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47668525372">Managed dashboard run</a></li>
         <li>The Managed dashboard withheld microphone denial for a test app that declared a disabled Android Telecom service. The app kept its microphone grant. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47669312995">Telecom exclusion run</a></li>
+        <li>An independent host observed the approved test probe and sent an echo after the lease expired. Android reported expiry and the tunnel returned no late datagram. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47694129874">NetGuard lease expiry run</a></li>
         <li>In the NetGuard debug fixture, the independent host received a synthetic IPv4 DNS query during its lease. The host received neither probe sent outside that lease. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47663081258">NetGuard DNS run</a></li>
         <li>In separate test fixtures, the emulator host received authorized IPv4 UDP traffic after policy replacement and observed the IPv4 TCP stream close after revocation. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47671248408">NetGuard transport run</a></li>
       </ul>
