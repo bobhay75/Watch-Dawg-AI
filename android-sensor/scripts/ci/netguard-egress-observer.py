@@ -27,7 +27,11 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as listener:
         phase = probes.get(packet)
         if phase is not None:
             if phase in {"leased", "leased-peer", "survivor"}:
-                (result_dir / phase).write_text(str(peer[1]), encoding="ascii")
+                # Keep the first relay's port for the selective-revocation comparison.
+                # Later leases intentionally allocate new protected sockets after cleanup.
+                evidence = result_dir / phase
+                if not evidence.exists():
+                    evidence.write_text(str(peer[1]), encoding="ascii")
             else:
                 (result_dir / phase).touch()
             if phase in {"before", "active", "after"}:
