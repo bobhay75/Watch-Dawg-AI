@@ -17,6 +17,7 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.util.concurrent.atomic.AtomicInteger;
+import hev.htproxy.TProxyService;
 
 public class FixtureVpnService extends VpnService {
     static final String IPV4_DESTINATION = "198.51.100.7";
@@ -28,6 +29,7 @@ public class FixtureVpnService extends VpnService {
     static volatile boolean revoked;
     static final String ACTION_EGRESS_TEST = "com.bobsome1.watchdawg.netguardfixture.EGRESS_TEST";
     static final String ACTION_TCP_TEST = "com.bobsome1.watchdawg.netguardfixture.TCP_TEST";
+    static final String ACTION_REVOKE_TCP = "com.bobsome1.watchdawg.netguardfixture.REVOKE_TCP";
     static final String OBSERVER_PORT = "observer_port";
     static volatile boolean tcpStopped = true;
     static final String EGRESS_TEST_HOST = "10.0.2.2";
@@ -36,6 +38,7 @@ public class FixtureVpnService extends VpnService {
     private boolean egressTest;
     private volatile boolean stopping;
     private volatile Thread reader;
+    private volatile FixtureTcpPath tcpPath;
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
@@ -43,6 +46,11 @@ public class FixtureVpnService extends VpnService {
             closeFixture();
             stopForeground(STOP_FOREGROUND_REMOVE);
             stopSelf(startId);
+            return START_NOT_STICKY;
+        }
+        if (intent != null && ACTION_REVOKE_TCP.equals(intent.getAction())) {
+            FixtureTcpPath path = tcpPath;
+            if (path != null) path.closeRelay();
             return START_NOT_STICKY;
         }
         boolean tcpTest = intent != null && ACTION_TCP_TEST.equals(intent.getAction());
@@ -67,7 +75,9 @@ public class FixtureVpnService extends VpnService {
                 stopping = false;
                 tcpStopped = !tcpTest;
                 ParcelFileDescriptor descriptor = tunnel;
-                reader = new Thread(tcpTest ? () -> runTcp(descriptor, observerPort) : this::readTunnel,
+                FixtureTcpPath path = tcpTest ? new FixtureTcpPath(this, observerPort) : null;
+                tcpPath = path;
+                reader = new Thread(path != null ? () -> runTcp(descriptor, path) : this::readTunnel,
                         "netguard-vpn-fixture");
                 reader.start();
             }
@@ -78,13 +88,14 @@ public class FixtureVpnService extends VpnService {
         return START_NOT_STICKY;
     }
 
-    private void runTcp(ParcelFileDescriptor descriptor, int observerPort) {
+    private void runTcp(ParcelFileDescriptor descriptor, FixtureTcpPath path) {
         try {
-            new FixtureTcpPath(this, observerPort).run(descriptor);
+            path.run(descriptor);
         } catch (Exception error) {
             if (!stopping) Log.e("FixtureVpnService", "TCP fixture failed", error);
         } finally {
-            tcpStopped = true;
+            tcpStopped = !TProxyService.TProxyIsRunning();
+            if (tcpPath == path) tcpPath = null;
             if (!stopping && tunnel == descriptor) stopSelf();
         }
     }

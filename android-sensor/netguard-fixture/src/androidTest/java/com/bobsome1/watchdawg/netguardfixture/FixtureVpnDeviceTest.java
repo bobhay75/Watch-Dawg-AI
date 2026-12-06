@@ -110,7 +110,7 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
                     input.readFully(payload);
                     assertTrue(Arrays.equals(FixtureTcpPath.REQUEST, payload));
                     connection.getOutputStream().write(FixtureTcpPath.REPLY);
-                    assertEquals("Stopping the VPN must close the protected TCP stream", -1, input.read());
+                    assertEquals("Revocation must close the protected TCP stream", -1, input.read());
                 }
                 return null;
             });
@@ -141,9 +141,12 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
                 } catch (SocketTimeoutException | ConnectException expected) {
                     // The VPN admits only the exact fixture destination and TCP port.
                 }
+                getInstrumentation().runOnMainSync(() -> activity.startService(
+                        new Intent(activity, FixtureVpnService.class).setAction(FixtureVpnService.ACTION_REVOKE_TCP)));
+                endpoint.get(7, TimeUnit.SECONDS);
+                assertEquals("Revocation must keep the scoped VPN route active", vpn, connectivity.getActiveNetwork());
                 click(activity, "Stop fixture VPN");
                 assertTrue("The TCP fixture did not stop", awaitVpn(connectivity, false));
-                endpoint.get(7, TimeUnit.SECONDS);
                 long deadline = SystemClock.elapsedRealtime() + 5000;
                 while (!FixtureVpnService.tcpStopped && SystemClock.elapsedRealtime() < deadline) {
                     SystemClock.sleep(100);

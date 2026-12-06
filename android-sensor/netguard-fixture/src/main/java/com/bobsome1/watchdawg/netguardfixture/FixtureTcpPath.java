@@ -32,7 +32,7 @@ final class FixtureTcpPath {
     private final VpnService service;
     private final int observerPort;
     private volatile int localPort;
-    private boolean closed;
+    private volatile boolean closed;
     private Socket incoming;
     private Socket protectedSocket;
 
@@ -87,7 +87,7 @@ final class FixtureTcpPath {
             if (Os.poll(descriptors, 200) == 0) continue;
             if ((fromClient.revents & OsConstants.POLLIN) != 0) {
                 int size = Os.read(tun, packet, 0, packet.length);
-                if (matches(packet, size, client, target)) {
+                if (!closed && matches(packet, size, client, target)) {
                     int source = word(packet, 20);
                     if (word(packet, 22) == PORT && source != 0 && (localPort == 0 || localPort == source)
                             && manager.getConnectionOwnerUid(OsConstants.IPPROTO_TCP,
@@ -100,7 +100,7 @@ final class FixtureTcpPath {
             }
             if ((fromNative.revents & OsConstants.POLLIN) != 0) {
                 int size = Os.read(nativeSocket, packet, 0, packet.length);
-                if (localPort != 0 && matches(packet, size, target, client)
+                if (!closed && localPort != 0 && matches(packet, size, target, client)
                         && word(packet, 20) == PORT && word(packet, 22) == localPort) {
                     Os.write(tun, packet, 0, size);
                 }
@@ -151,7 +151,7 @@ final class FixtureTcpPath {
         }
     }
 
-    private synchronized void closeRelay() {
+    synchronized void closeRelay() {
         closed = true;
         closeSocket(incoming);
         closeSocket(protectedSocket);
