@@ -164,7 +164,7 @@ The new correlation tests and CI workflow passed GitHub Actions reference tests 
 
 - Reviewed HEV Socks5 Tunnel 2.20.0 at upstream commit `75dbc1e9ace6c70d3d1b94df7c283efe1de7effc` with its pinned submodules. Built the Linux executable and shared library. The release Android AAR matched upstream SHA-256 `ae8a2e96b80b4eccccd037805a4bb4a278090c89dbcae8bc6fcb7634e9a255b9`; inspected its four ABIs and JNI start, stop, state, and statistics signatures.
 - Ran the new Linux socket-pair SOCKS fixture. Synthetic IPv4 and IPv6 UDP packets returned with matching endpoints and the native worker stopped and joined. No system route or Android VPN was created. Android consent, tunnel readiness, teardown on revoke, TCP, DNS and leak checks remain open.
-- Use the fixture to validate a dedicated Android test app and scoped routes on the emulator. Multi-app enforcement requires an attribution path that preserves trusted Android flow identity before translation to SOCKS.
+- Use the fixture to validate a dedicated Android test app and scoped routes on the emulator. Android API 29+ provides `ConnectivityManager.getConnectionOwnerUid` to the active VPN for TCP/UDP tuples; actual active-VPN attribution still needs instrumentation against the packet tuples emitted by a VpnService.
 
 ## NetGuard packet metadata groundwork
 
@@ -203,3 +203,9 @@ Run the NetGuard policy tests in CI and inspect the Android native tunnel instru
 - Added owner-authenticated, device-unlocked, foreground-app, VPN-ready temporary authorization leases with monotonic expiration capped at five minutes by default and fifteen minutes maximum. Lock, leaving foreground, rule replacement and explicit revocation remove leases. This engine accepts caller-supplied context and is not yet connected to authenticated Android UI state or packet forwarding.
 - Added regression tests for default-deny, identity/destination matching, background policy, authorization requirements, foreground revocation, expiration, explicit revocation, malformed input and fragments. IPv6 Fragment headers, including atomic fragments, are now surfaced so non-reassembling policy can reject them.
 - Hosted validation and local Gradle test execution are pending. This code does not observe Android network traffic or prove app attribution. NetGuard remains Unsupported.
+
+## NetGuard Android flow attribution
+
+- Added an Android-backed resolver for `ConnectivityManager.getConnectionOwnerUid` (API 29+) using the original packet's local/remote tuple. It resolves the returned UID to exactly one installed package and one current signer fingerprint using PackageManager; unknown owners, shared UIDs, signer ambiguity, unsupported protocols, fragments, older Android versions and lookup errors fail closed.
+- Added unit tests for tuple ordering, unsupported inputs, absent/ambiguous ownership, UID mismatch and system lookup errors. These tests exercise an injected identity source; they do not prove Android returns owners for flows on an active VPN. Active-VpnService instrumentation and OS-generated tuple matching remain open.
+- This owner lookup may support Consumer per-app attribution on supported Android versions, but is not yet wired to the native tunnel or policy engine. NetGuard remains Unsupported.
