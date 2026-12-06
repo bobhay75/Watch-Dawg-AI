@@ -234,7 +234,8 @@ class DeepSentinelActivity : Activity() {
             val content = screen()
             content.heading("Sensor permission review")
             content.line("Monitoring only. Grants apply to packages visible to this Android user. " +
-                "A grant describes permission state. Live use and enforcement are unavailable.")
+                "UIDs can be shared. Signer fingerprints identify certificates reported by Android. " +
+                "Live sensor use and enforcement are unavailable.")
             for ((label, result) in grants) {
                 content.heading(label)
                 content.line(result)
@@ -256,12 +257,13 @@ class DeepSentinelActivity : Activity() {
         }
         val result = permissions.map { (label, permission) ->
             label to observe {
-                packageManager.getPackagesHoldingPermissions(arrayOf(permission), 0)
+                packageManager.getPackagesHoldingPermissions(arrayOf(permission), SensorPackageIdentity.flags())
                     .asSequence()
-                    .map { it.packageName }
-                    .filter { packageManager.checkPermission(permission, it) == PackageManager.PERMISSION_GRANTED }
-                    .sorted()
-                    .joinToString("\n")
+                    .filter {
+                        packageManager.checkPermission(permission, it.packageName) == PackageManager.PERMISSION_GRANTED
+                    }
+                    .sortedBy { it.packageName }
+                    .joinToString("\n\n", transform = SensorPackageIdentity::describe)
                     .ifEmpty { "Android reports no visible packages with this grant." }
             }
         }
