@@ -49,8 +49,8 @@ The new correlation tests and CI workflow passed GitHub Actions reference tests 
 | GateKeeper permission enforcement | Unsupported | Ordinary app has no authority to revoke other apps' permissions |
 | Camera/microphone/screen/location system-wide enforcement | Unsupported in Consumer tier pending API/device verification | Device-owner APIs and coverage have not been validated |
 | NetGuard local VPN | Not implemented | No `VpnService` implementation present in starting PR |
-| GhostWatch | Monitoring preview | Android-reported enabled accessibility service and active administrator counts. No remote-access verdict or containment. |
-| SignalGuard | Not implemented | No device or carrier integration |
+| GhostWatch | Monitoring preview | Android-reported accessibility services and capabilities, active administrators, and debugging settings. No remote-access verdict or containment. |
+| SignalGuard | Monitoring preview | Android-reported default phone and messaging apps. SIM, carrier, forwarding and message-relay coverage pending. |
 | BlackBox encrypted evidence | Owner-triggered posture preview | Local encrypted chain, count retention and signed file export. Device validation and other module event inputs are pending. |
 | Managed tier | Not implemented or provisioned | No device-owner enrollment evidence |
 | Hardened AOSP tier | Not implemented | No AOSP image, kernel integration, or device validation |
@@ -82,9 +82,18 @@ The new correlation tests and CI workflow passed GitHub Actions reference tests 
 - Sentinel's packaged image exposed the same OpenSSL and zstd findings as the backend image. Applied the package version floors to Sentinel and built a local image using a Cloud CA mount during pip installation. Verified the installed versions. The hosted Sentinel scan is the release gate.
 - Confirmed that `bobsome1.com` serves Project Unveiled and that the Watch-Dawg repository's GitHub Pages site uses a separate hostname. Production distribution requires isolated staging and a release manifest.
 
+## December 6 expanded posture and isolated site staging
+
+- API 35 instrumentation passed the locked-start and secure-window flag test at `c4070fd`. Follow the latest workflow for expanded coverage.
+- Reproduced the full synthetic operations recovery drill locally and passed mutual TLS, least privilege, failover, outage recovery and encrypted restore. The disposable MongoDB build needed a build-only Cloud CA mount readable by APT. Narrowly accepted broken-pipe closure in the missing-client-certificate probe while preserving certificate validation and the separate authenticated response check.
+- Added credential-gated review of enabled accessibility service capabilities, active administrators, Developer Options and ADB settings, and default dialer and messaging apps. This review saves no package identifiers.
+- Rebuilt the debug application and instrumentation APKs, ran all 82 Android JVM tests and lint, and verified the debug APK signature. The dashboard APK is available for authorized preview testing. SHA-256 `c02fd42070d535f90bdb2c802bf6ed6640dcd066e806ef780895f16a824c824b`.
+- Staged `deep-sentinel/site/index.html` in the task's isolated preview. Chromium checked navigation and width at 320, 390, 768 and 1280 pixels. The staging page remains private and contains no production download links.
+- At `3dd2ec4`, hosted Sentinel, Android Sensor, backend integration, operations recovery and reference validation passed. Follow the latest branch head for final check statuses.
+
 ## Next action
 
-Verify the BlackBox and dashboard instrumentation results and the Sentinel image scan on the latest PR head. Use the preview acceptance checklist in `deep-sentinel/README.md` for physical device testing. Continue with trusted Android identity and policy adapters, encrypted evidence, and the native VPN before preparing any release. Preserve the API, recovery, and security checks.
+Verify the BlackBox and dashboard instrumentation results and the Sentinel image scan on the latest PR head. Use the preview acceptance checklist in `deep-sentinel/README.md` for physical device testing. Implement the native GateKeeper lease store and its trusted Android identity and enforcement adapters. Extend the evidence schema as validated native modules begin emitting events, then implement and test NetGuard forwarding and policy enforcement. Preserve the API, recovery, and security checks.
 
 ## Release gates not yet passed
 
