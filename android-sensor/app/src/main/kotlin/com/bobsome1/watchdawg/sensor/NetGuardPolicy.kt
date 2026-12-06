@@ -125,6 +125,11 @@ internal class NetGuardPolicy(
             leases.clear()
             return deny(NetGuardDecisionReason.OWNER_LOCKED)
         }
+        val backgroundLeases = if (!foreground && app != null) {
+            leases.filter { it.app == app }.also { leases.removeAll(it.toSet()) }
+        } else {
+            emptyList()
+        }
         if (metadata == null) return deny(NetGuardDecisionReason.MALFORMED_PACKET)
         val destination = metadata.toDestinationOrNull()?.normalizedOrNull()
             ?: return deny(NetGuardDecisionReason.MALFORMED_PACKET)
@@ -139,15 +144,16 @@ internal class NetGuardPolicy(
         }
         val local = metadata.sourcePort?.let { NetGuardLocalEndpoint(metadata.sourceAddress, it) }
             ?.normalizedOrNull(metadata.ipVersion)
-        val lease = leases.firstOrNull {
-            it.app == app && it.destination == destination && (it.localEndpoint == null || it.localEndpoint == local)
-        }
-        if (lease != null) {
-            if (!foreground) {
-                leases.remove(lease)
-                return deny(NetGuardDecisionReason.BACKGROUND_NOT_ALLOWED)
+        val matchingLeases = if (foreground) leases else backgroundLeases
+        if (matchingLeases.any {
+                it.app == app && it.destination == destination && (it.localEndpoint == null || it.localEndpoint == local)
             }
-            return NetGuardDecision(true, NetGuardDecisionReason.ALLOWED_BY_TEMPORARY_LEASE)
+        ) {
+            return if (foreground) {
+                NetGuardDecision(true, NetGuardDecisionReason.ALLOWED_BY_TEMPORARY_LEASE)
+            } else {
+                deny(NetGuardDecisionReason.BACKGROUND_NOT_ALLOWED)
+            }
         }
         val rule = rules.firstOrNull { it.app == app && it.destination == destination }
             ?: return deny(NetGuardDecisionReason.DEFAULT_DENY)

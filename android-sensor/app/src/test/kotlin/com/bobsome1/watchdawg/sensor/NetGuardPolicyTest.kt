@@ -66,6 +66,22 @@ class NetGuardPolicyTest {
     }
 
     @Test
+    fun backgroundObservationRevokesOnlyTheObservedAppsLeasesAcrossDestinations() {
+        val otherDestination = destination.copy(port = 8443)
+        val otherApp = app.copy(uid = app.uid + 1, packageName = "org.example.other")
+        assertTrue(policy.authorizeTemporarily(app, destination, 5_000, true, true, true, true))
+        assertTrue(policy.authorizeTemporarily(app, otherDestination, 5_000, true, true, true, true))
+        assertTrue(policy.authorizeTemporarily(otherApp, otherDestination, 5_000, true, true, true, true))
+
+        assertEquals(NetGuardDecisionReason.BACKGROUND_NOT_ALLOWED,
+            policy.decide(metadata(), app, false, true, true).reason)
+        assertEquals(NetGuardDecisionReason.DEFAULT_DENY,
+            policy.decide(metadata(port = 8443), app, true, true, true).reason)
+        assertEquals(NetGuardDecisionReason.ALLOWED_BY_TEMPORARY_LEASE,
+            policy.decide(metadata(port = 8443), otherApp, true, true, true).reason)
+    }
+
+    @Test
     fun clockRegressionRevokesLeasesAndRejectsNewGrantsUntilRecovery() {
         val local = NetGuardLocalEndpoint("192.0.2.4", 50_000)
         assertTrue(policy.authorizeTemporarily(app, destination, 5_000, true, true, true, true, local))
