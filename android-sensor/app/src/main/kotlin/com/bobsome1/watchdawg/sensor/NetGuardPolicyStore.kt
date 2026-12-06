@@ -28,11 +28,14 @@ internal class NetGuardPolicyStore(private val base: File, private val policy: N
     }
 
     @Synchronized
-    fun verifiedRevision(): Long? {
-        if (restore()) return policy.acceptedSignedRevision()
+    fun verifiedPolicy(): NetGuardPolicy? {
+        if (restore()) return policy
         check(state == State.EMPTY) { "The staged NetGuard policy could not be verified" }
         return null
     }
+
+    @Synchronized
+    fun verifiedRevision(): Long? = verifiedPolicy()?.acceptedSignedRevision()
 
     @Synchronized
     fun reviewRevision(payload: ByteArray, signature: ByteArray): Long? {

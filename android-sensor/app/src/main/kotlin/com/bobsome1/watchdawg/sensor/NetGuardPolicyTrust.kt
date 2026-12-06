@@ -112,11 +112,13 @@ internal class NetGuardPolicyTrust(context: Context) {
         store.verifiedRevision()
     }
 
-    fun stagedRevision(): Long? = synchronized(lock) {
+    /** A fresh engine with verified standing rules and no temporary grants. */
+    fun loadStagedPolicy(): NetGuardPolicy? = synchronized(lock) {
         val enrolled = read() ?: return null
-        openPolicyStore(enrolled).verifiedRevision()
+        openPolicyStore(enrolled).verifiedPolicy()
     }
 
+    fun stagedRevision(): Long? = loadStagedPolicy()?.acceptedSignedRevision()
     private fun openPolicyStore(enrollment: Enrollment): NetGuardPolicyStore = NetGuardPolicyStore(rules,
         NetGuardPolicy(SystemClock::elapsedRealtime, trustedPolicyKey = enrollment.key,
             minimumSignedRevision = enrollment.minimumRevision))

@@ -243,7 +243,10 @@ public final class DeepSentinelActivityTest
             }
 
             byte[] older = NetGuardPolicy.Companion.signedPayload(41L, java.util.Collections.emptyList());
-            byte[] current = NetGuardPolicy.Companion.signedPayload(42L, java.util.Collections.emptyList());
+            NetGuardAppIdentity app = new NetGuardAppIdentity(10123, "org.example.test", "a".repeat(64));
+            NetGuardDestination destination = new NetGuardDestination(4, "192.0.2.1", 17, 5300);
+            NetGuardRule allowed = new NetGuardRule(app, destination, false, java.util.Collections.emptySet(), false);
+            byte[] current = NetGuardPolicy.Companion.signedPayload(42L, java.util.Collections.singletonList(allowed));
             String fingerprint = stored.getFingerprint();
             assertNull(reopened.stagedRevision());
             byte[] signature = signPolicyBytes(original, current);
@@ -259,9 +262,7 @@ public final class DeepSentinelActivityTest
             assertNull(reopened.reviewPolicy(stored, current, signPolicyBytes(replacement, current)));
             assertEquals(42L, originalReview.getRevision());
             assertNull(reopened.stagedRevision());
-            NetGuardRule differentRule = new NetGuardRule(new NetGuardAppIdentity(10123, "org.example.test", "a".repeat(64)),
-                    new NetGuardDestination(4, "192.0.2.1", 17, 5300), false, java.util.Collections.emptySet(), false);
-            byte[] altered = NetGuardPolicy.Companion.signedPayload(42L, java.util.Collections.singletonList(differentRule));
+            byte[] altered = NetGuardPolicy.Companion.signedPayload(42L, java.util.Collections.emptyList());
             assertNull(reopened.importPolicy(originalReview, altered, signPolicyBytes(original, altered)));
             byte[] next = NetGuardPolicy.Companion.signedPayload(43L, java.util.Collections.emptyList());
             byte[] nextSignature = signPolicyBytes(original, next);
@@ -270,6 +271,16 @@ public final class DeepSentinelActivityTest
             assertEquals(Long.valueOf(42L), reopened.importPolicy(originalReview, current, signature));
             NetGuardPolicyTrust restored = new NetGuardPolicyTrust(context);
             assertEquals(Long.valueOf(42L), restored.stagedRevision());
+            NetGuardPolicy loaded = restored.loadStagedPolicy();
+            assertNotNull(loaded);
+            IpPacketParser.Metadata packet = new IpPacketParser.Metadata(4, "192.0.2.4", "192.0.2.1",
+                    17, 50001, 5300, false, false, 28, 28);
+            assertTrue(loaded.decide(packet, app, true, true, true).getAllowed());
+            NetGuardAppIdentity otherApp = new NetGuardAppIdentity(10124, "org.example.other", "b".repeat(64));
+            assertFalse(loaded.decide(packet, otherApp, true, true, true).getAllowed());
+            assertTrue(loaded.authorizeTemporarily(otherApp, destination, 1000L, true, true, true, true, null));
+            assertTrue(loaded.decide(packet, otherApp, true, true, true).getAllowed());
+            assertFalse(restored.loadStagedPolicy().decide(packet, otherApp, true, true, true).getAllowed());
             try {
                 restored.replaceBeforeImport(stored, corrected);
                 fail("A staged policy must prevent signer replacement");
