@@ -155,7 +155,7 @@ class NetGuardProbeService : VpnService() {
                 isDeviceUnlocked = ::isDeviceAvailable,
                 isForeground = { it.uid == Process.myUid() && isOwnAppForeground() },
             )
-            observeUpstreamLoss(connectivity)
+            observeUpstreamChanges(connectivity)
             reader = Thread({ readPackets(descriptor, gate) }, "netguard-authorization-test").also { it.start() }
         } catch (_: Exception) {
             stopProbe()
@@ -164,13 +164,17 @@ class NetGuardProbeService : VpnService() {
         return START_NOT_STICKY
     }
 
-    private fun observeUpstreamLoss(connectivity: ConnectivityManager) {
+    private fun observeUpstreamChanges(connectivity: ConnectivityManager) {
         val request = NetworkRequest.Builder()
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
             .build()
         val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onLost(network: Network) {
+            override fun onAvailable(network: Network) = revokeUpstreamFlows()
+
+            override fun onLost(network: Network) = revokeUpstreamFlows()
+
+            private fun revokeUpstreamFlows() {
                 if (upstreamCallback !== this) return
                 synchronized(relayLock) {
                     val hadActiveLease = relayUsesLease && (policy?.activeTemporaryAuthorizationCount() ?: 0) > 0
