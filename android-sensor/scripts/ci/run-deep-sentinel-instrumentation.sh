@@ -74,6 +74,7 @@ if [ "$result" -eq 0 ]; then
   echo "Selective revocation left the other flow on its original socket."
 fi
 if [ "$result" -ne 0 ]; then
+  adb logcat -d -v brief -s SentinelCredentialTest:I | tee "$results_dir/credential-test-progress.txt" || true
   adb logcat -b crash -d -v threadtime | tee "$results_dir/instrumentation-crash-log.txt" || true
   adb logcat -b all -d -v threadtime > "$results_dir/instrumentation-logcat.txt" || true
   adb shell dumpsys activity activities > "$results_dir/instrumentation-activities.txt" 2>&1 || true

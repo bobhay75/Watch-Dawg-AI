@@ -11,6 +11,7 @@ import android.os.ParcelFileDescriptor;
 import android.os.Process;
 import android.os.SystemClock;
 import android.test.ActivityInstrumentationTestCase2;
+import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -23,6 +24,8 @@ import java.util.function.BooleanSupplier;
 @SuppressWarnings("deprecation")
 public final class DeepSentinelActivityTest
         extends ActivityInstrumentationTestCase2<DeepSentinelActivity> {
+    private static final String CREDENTIAL_TEST_TAG = "SentinelCredentialTest";
+
     public DeepSentinelActivityTest() {
         super(DeepSentinelActivity.class);
     }
@@ -54,12 +57,15 @@ public final class DeepSentinelActivityTest
         DeepSentinelActivity activity = getActivity();
         KeyguardManager keyguard = activity.getSystemService(KeyguardManager.class);
         assertFalse("The emulator must have no credential before the test", keyguard.isDeviceSecure());
+        Log.i(CREDENTIAL_TEST_TAG, "Connecting Android UI automation");
         UiAutomation ui = getInstrumentation().getUiAutomation();
         // A synthetic test PIN on an initially uncredentialed, disposable emulator.
         try {
+            Log.i(CREDENTIAL_TEST_TAG, "Configuring disposable emulator credential");
             runShell(ui, "locksettings set-pin 1937");
             assertTrue("Android must configure the fixture credential", keyguard.isDeviceSecure());
             authenticateDashboard(activity, ui);
+            Log.i(CREDENTIAL_TEST_TAG, "Checking lock on communications view");
             tapDashboardButton(activity, "Review communication posture");
             awaitDashboardText(activity, "Read SMS permission");
             tapDashboardButton(activity, "Lock dashboard");
@@ -67,12 +73,14 @@ public final class DeepSentinelActivityTest
             assertTrue(dashboardHasText(activity, "Unlock with Android screen lock"));
             authenticateDashboard(activity, ui);
         } finally {
+            Log.i(CREDENTIAL_TEST_TAG, "Removing disposable emulator credential");
             runShell(ui, "locksettings clear --old 1937");
             assertFalse("The fixture credential must be removed", keyguard.isDeviceSecure());
         }
     }
 
     private void authenticateDashboard(DeepSentinelActivity activity, UiAutomation ui) throws Exception {
+        Log.i(CREDENTIAL_TEST_TAG, "Opening Android credential prompt");
         tapDashboardButton(activity, "Unlock with Android screen lock");
         await("Android credential prompt must appear", () -> {
             AccessibilityNodeInfo root = ui.getRootInActiveWindow();
@@ -80,6 +88,7 @@ public final class DeepSentinelActivityTest
         });
         runShell(ui, "input keyevent KEYCODE_1 KEYCODE_9 KEYCODE_3 KEYCODE_7 KEYCODE_ENTER");
         awaitDashboardText(activity, "Android security posture");
+        Log.i(CREDENTIAL_TEST_TAG, "Authenticated dashboard reached");
     }
 
     private void awaitDashboardText(DeepSentinelActivity activity, String text) {
