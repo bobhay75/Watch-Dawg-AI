@@ -3,6 +3,7 @@ package com.bobsome1.watchdawg.sensor
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -38,6 +39,21 @@ class NetGuardUdpTransportTest {
         assertTrue(refused.isClosed)
         assertNull(NetGuardUdpTransport.open(destination.copy(address = "localhost"), 200) {
             error("Hostnames must never reach the transport")
+        })
+    }
+
+    @Test
+    fun refusesSocketsChangedDuringProtection() {
+        lateinit var changed: DatagramSocket
+        assertNull(NetGuardUdpTransport.open(destination, 200) {
+            changed = it
+            it.bind(InetSocketAddress(InetAddress.getLoopbackAddress(), 0))
+            true
+        })
+        assertTrue(changed.isClosed)
+        assertNull(NetGuardUdpTransport.open(destination, 200) {
+            it.close()
+            true
         })
     }
 

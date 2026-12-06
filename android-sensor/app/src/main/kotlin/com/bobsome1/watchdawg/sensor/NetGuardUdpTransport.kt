@@ -13,14 +13,19 @@ internal object NetGuardUdpTransport {
     ): DatagramSocket? {
         if (destination.protocolNumber != 17 || destination.port !in 1..65535 || timeoutMillis <= 0) return null
         val address = NetGuardIpLiteral.parse(destination.address, destination.ipVersion) ?: return null
+        val peer = InetSocketAddress(address, destination.port)
         val socket = DatagramSocket(null)
         try {
-            if (!protect(socket)) {
+            if (!protect(socket) || socket.isClosed || socket.isBound || socket.isConnected) {
                 socket.close()
                 return null
             }
             socket.soTimeout = timeoutMillis
-            socket.connect(InetSocketAddress(address, destination.port))
+            socket.connect(peer)
+            if (socket.isClosed || !socket.isConnected || socket.remoteSocketAddress != peer) {
+                socket.close()
+                return null
+            }
             return socket
         } catch (error: Exception) {
             socket.close()
