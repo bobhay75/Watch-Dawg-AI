@@ -16,6 +16,9 @@ import android.content.res.Configuration;
 import android.content.res.TypedArray;
 import android.graphics.Color;
 import android.net.ConnectivityManager;
+import android.net.LinkAddress;
+import android.net.LinkProperties;
+import android.net.RouteInfo;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.VpnService;
@@ -63,6 +66,7 @@ import java.security.Signature;
 import java.security.spec.ECGenParameterSpec;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.function.BooleanSupplier;
 
@@ -74,6 +78,33 @@ public final class DeepSentinelActivityTest
 
     public DeepSentinelActivityTest() {
         super(DeepSentinelActivity.class);
+    }
+
+    public void testUpstreamRouteCaptureDetectsChangedSourceAddress() throws Exception {
+        if (Build.VERSION.SDK_INT < 30) return;
+        InetAddress peer = InetAddress.getByName("198.51.100.7");
+        ConnectivityManager manager = getInstrumentation().getTargetContext()
+                .getSystemService(ConnectivityManager.class);
+        LinkProperties current = manager.getLinkProperties(manager.getActiveNetwork());
+        assertNotNull(current);
+        List<LinkAddress> ipv4 = new ArrayList<>();
+        for (LinkAddress address : current.getLinkAddresses()) {
+            if (address.getAddress().getAddress().length == 4) ipv4.add(address);
+        }
+        assertFalse("The Android fixture must expose an IPv4 address", ipv4.isEmpty());
+        LinkProperties links = new LinkProperties();
+        links.setInterfaceName(current.getInterfaceName());
+        for (RouteInfo route : current.getRoutes()) links.addRoute(route);
+        List<RouteInfo> routes = new ArrayList<>(links.getRoutes());
+        links.setLinkAddresses(ipv4);
+        NetGuardUpstreamRoute admitted = NetGuardUpstreamRoute.capture(links, peer);
+        assertNotNull(admitted);
+        links.setLinkAddresses(current.getLinkAddresses());
+        assertEquals(admitted, NetGuardUpstreamRoute.capture(links, peer));
+        links.setLinkAddresses(Collections.emptyList());
+        assertEquals(routes, links.getRoutes());
+        assertFalse(admitted.equals(NetGuardUpstreamRoute.capture(links, peer)));
+        assertNull(NetGuardUpstreamRoute.capture(new LinkProperties(), peer));
     }
 
     public void testTunReaderRejectsOversizedFramesAndClearsItsBuffer() throws Exception {
