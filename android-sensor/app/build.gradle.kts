@@ -9,6 +9,9 @@ plugins {
 android {
     namespace = "com.bobsome1.watchdawg.sensor"
     compileSdk = 35
+    if (providers.gradleProperty("deepSentinelTestManagedPreview").isPresent) {
+        testBuildType = "managedPreview"
+    }
 
     defaultConfig {
         applicationId = "com.bobsome1.watchdawg.sensor"

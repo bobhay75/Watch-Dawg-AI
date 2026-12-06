@@ -29,7 +29,7 @@ done
 [ -f "$fixture_dir/ready" ] || exit 1
 adb logcat -c
 
-credential_annotation=com.bobsome1.watchdawg.sensor.DeviceCredentialFixture
+dashboard_test=com.bobsome1.watchdawg.sensor.DeepSentinelActivityTest
 timeout --kill-after=20s 8m gradle --no-daemon --stacktrace "-PnetGuardFixtureAar=$fixture_aar" \
   -PdeepSentinelExcludeCredentialFixture \
   :netguard-fixture:installCompetitor :netguard-fixture:assembleManagedVpn :app:connectedDebugAndroidTest :netguard-fixture:connectedDebugAndroidTest
@@ -79,7 +79,7 @@ if [ "$result" -eq 0 ]; then
   credential_result="$results_dir/credential-instrumentation.txt"
   if timeout 60s adb install -r -t app/build/outputs/apk/debug/app-debug.apk &&
      timeout 60s adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk; then
-    timeout --kill-after=10s 90s adb shell am instrument -w -e annotation "$credential_annotation" \
+    timeout --kill-after=10s 90s adb shell am instrument -w -e class "$dashboard_test#testDashboardLockRequiresFreshDeviceCredential" \
       com.bobsome1.watchdawg.sensor.test/android.test.InstrumentationTestRunner | tee "$credential_result"
     credential_status=${PIPESTATUS[0]}
     if [ "$credential_status" -ne 0 ] || ! grep -Eq '^OK \(1 test\)[[:space:]]*$' "$credential_result"; then
@@ -120,6 +120,33 @@ if [ "$result" -eq 0 ]; then
        ! owners=$(timeout 20s adb shell dpm list-owners) ||
        grep -Fq com.bobsome1.watchdawg.netguardfixture <<< "$owners"; then
       echo "Android did not remove the test device owner." >&2
+      result=1
+    fi
+  else
+    result=1
+  fi
+fi
+if [ "$result" -eq 0 ]; then
+  preview_result="$results_dir/managed-preview-instrumentation.txt"
+  preview_package=com.bobsome1.watchdawg.sensor.managed
+  preview_admin="$preview_package/com.bobsome1.watchdawg.sensor.DeepSentinelAdminReceiver"
+  if timeout --kill-after=20s 6m gradle --no-daemon --stacktrace -PdeepSentinelTestManagedPreview \
+       :app:assembleManagedPreview :app:assembleManagedPreviewAndroidTest &&
+     timeout 60s adb install -r -t app/build/outputs/apk/managedPreview/app-managedPreview.apk &&
+     timeout 60s adb install -r -t app/build/outputs/apk/androidTest/managedPreview/app-managedPreview-androidTest.apk &&
+     timeout 30s adb shell dpm set-device-owner --user 0 "$preview_admin"; then
+    timeout --kill-after=10s 90s adb shell am instrument -w \
+      -e class "$dashboard_test#testManagedPreviewPoliciesRequireCredentialAndRoundTrip" \
+      "$preview_package.test/android.test.InstrumentationTestRunner" | tee "$preview_result"
+    preview_status=${PIPESTATUS[0]}
+    if [ "$preview_status" -ne 0 ] || ! grep -Eq '^OK \(1 test\)[[:space:]]*$' "$preview_result"; then
+      echo "The enrolled Watch-Dawg Managed preview fixture did not pass." >&2
+      result=1
+    fi
+    if ! timeout 30s adb shell dpm remove-active-admin --user 0 "$preview_admin" ||
+       ! owners=$(timeout 20s adb shell dpm list-owners) ||
+       grep -Fq "$preview_package" <<< "$owners"; then
+      echo "Android did not remove the Watch-Dawg preview test device owner." >&2
       result=1
     fi
   else

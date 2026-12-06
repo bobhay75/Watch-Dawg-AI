@@ -5,6 +5,7 @@ import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.Activity;
 import android.app.KeyguardManager;
 import android.app.UiAutomation;
+import android.app.admin.DevicePolicyManager;
 import android.content.Context;
 import android.content.pm.PackageInfo;
 import android.os.Build;
@@ -104,6 +105,72 @@ public final class DeepSentinelActivityTest
             runShell(ui, "locksettings clear --old " + FIXTURE_PIN);
             assertFalse("The fixture credential must be removed", keyguard.isDeviceSecure());
         }
+    }
+
+    @DeviceCredentialFixture
+    public void testManagedPreviewPoliciesRequireCredentialAndRoundTrip() throws Exception {
+        DeepSentinelActivity activity = getActivity();
+        assertTrue(activity.getPackageName().endsWith(".managed"));
+
+        assertTrue("Use only the disposable Android emulator",
+                "ranchu".equals(Build.HARDWARE) || "goldfish".equals(Build.HARDWARE));
+        DevicePolicyManager policies = activity.getSystemService(DevicePolicyManager.class);
+        KeyguardManager keyguard = activity.getSystemService(KeyguardManager.class);
+        assertTrue(policies.isDeviceOwnerApp(activity.getPackageName()));
+        assertFalse(keyguard.isDeviceSecure());
+        assertFalse(dashboardHasText(activity, "Review Managed preview policies"));
+
+        UiAutomation ui = getInstrumentation().getUiAutomation();
+        AccessibilityServiceInfo info = ui.getServiceInfo();
+        info.flags |= AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+                | AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+        ui.setServiceInfo(info);
+        try {
+            runShell(ui, "locksettings set-pin " + FIXTURE_PIN);
+            assertTrue(keyguard.isDeviceSecure());
+            authenticateDashboard(activity, ui);
+            tapDashboardButton(activity, "Review Managed preview policies");
+            verifyManagedPolicy(ui, activity, "camera access", () -> policies.getCameraDisabled(null));
+            verifyManagedPolicy(ui, activity, "screen capture",
+                    () -> policies.getScreenCaptureDisabled(null));
+            tapDashboardButton(activity, "Lock dashboard");
+            assertFalse(dashboardHasText(activity, "Managed policy preview"));
+        } finally {
+            runShell(ui, "locksettings clear --old " + FIXTURE_PIN);
+            assertFalse(keyguard.isDeviceSecure());
+        }
+    }
+
+    private void verifyManagedPolicy(UiAutomation ui, DeepSentinelActivity activity,
+            String control, BooleanSupplier blocked) {
+        String apply = "Apply restriction for " + control;
+        String clear = "Clear restriction for " + control;
+        awaitDashboardText(activity, apply);
+        assertFalse(blocked.getAsBoolean());
+        tapDashboardButton(activity, apply);
+        clickDialogButton(ui, "Cancel");
+        assertFalse(blocked.getAsBoolean());
+        tapDashboardButton(activity, apply);
+        clickDialogButton(ui, "Apply restriction");
+        awaitDashboardText(activity, clear);
+        assertTrue(blocked.getAsBoolean());
+        tapDashboardButton(activity, clear);
+        clickDialogButton(ui, "Clear restriction");
+        awaitDashboardText(activity, apply);
+        assertFalse(blocked.getAsBoolean());
+    }
+
+    private void clickDialogButton(UiAutomation ui, String label) {
+        await("Expected confirmation button: " + label, () -> {
+            AccessibilityNodeInfo root = ui.getRootInActiveWindow();
+            if (root == null) return false;
+            for (AccessibilityNodeInfo node : root.findAccessibilityNodeInfosByText(label)) {
+                CharSequence text = node.getText();
+                if (text != null && label.equalsIgnoreCase(text.toString())
+                        && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true;
+            }
+            return false;
+        });
     }
 
     private void authenticateDashboard(DeepSentinelActivity activity, UiAutomation ui) throws Exception {
