@@ -107,11 +107,15 @@ jobs:
       - name: Record unsigned release build integrity evidence
         working-directory: android-sensor/app/build
         shell: bash
+        env:
+          BRANCH_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
           evidence_dir=reports/deep-sentinel
           {
             printf 'source_commit=%s\n' "$(git rev-parse HEAD)"
+            printf 'source_tree=%s\n' "$(git rev-parse 'HEAD^{tree}')"
+            printf 'branch_commit=%s\n' "$BRANCH_COMMIT"
             printf 'artifact_status=unsigned-build-validation\n'
           } > "$evidence_dir/BUILD-ORIGIN"
           sha256sum \
