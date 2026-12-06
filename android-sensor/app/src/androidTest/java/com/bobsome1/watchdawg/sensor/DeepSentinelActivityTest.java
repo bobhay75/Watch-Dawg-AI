@@ -255,7 +255,12 @@ public final class DeepSentinelActivityTest
             assertNull(reopened.importPolicy(fingerprint, older, signPolicyBytes(original, older)));
             assertNull(reopened.importPolicy(fingerprint, current, signPolicyBytes(replacement, current)));
             assertNull(reopened.importPolicy("0".repeat(64), current, signPolicyBytes(original, current)));
-            assertEquals(Long.valueOf(42L), reopened.importPolicy(fingerprint, current, signPolicyBytes(original, current)));
+            byte[] signature = signPolicyBytes(original, current);
+            assertEquals(Long.valueOf(42L), reopened.reviewPolicy(stored, current, signature));
+            assertNull(reopened.stagedRevision());
+            assertNull(reopened.importPolicy(fingerprint, current, signature, 43L, 42L));
+            assertNull(reopened.importPolicy(fingerprint, current, signature, 42L, 41L));
+            assertEquals(Long.valueOf(42L), reopened.importPolicy(fingerprint, current, signature, 42L, 42L));
             NetGuardPolicyTrust restored = new NetGuardPolicyTrust(context);
             assertEquals(Long.valueOf(42L), restored.stagedRevision());
             try {

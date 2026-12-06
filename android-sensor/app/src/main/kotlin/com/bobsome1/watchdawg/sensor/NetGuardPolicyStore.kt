@@ -35,6 +35,12 @@ internal class NetGuardPolicyStore(private val base: File, private val policy: N
     }
 
     @Synchronized
+    fun reviewRevision(payload: ByteArray, signature: ByteArray): Long? {
+        verifiedRevision()
+        return policy.reviewEncodedRevision(payload, signature)
+    }
+
+    @Synchronized
     fun install(payload: ByteArray, signature: ByteArray): Boolean {
         restore()
         if (state == State.UNAVAILABLE) return false

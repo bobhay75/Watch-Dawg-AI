@@ -111,20 +111,34 @@ internal class NetGuardPolicy(
     @Synchronized
     fun installEncodedSignedRules(payload: ByteArray, signature: ByteArray,
         persist: (ByteArray, ByteArray) -> Boolean = { _, _ -> true }): Boolean {
-        val key = trustedPolicyKey ?: return false
         if (payload.size !in 1..MAX_SIGNED_PAYLOAD_BYTES || signature.size !in 1..MAX_SIGNATURE_BYTES) return false
         val stablePayload = payload.copyOf()
         val stableSignature = signature.copyOf()
-        if (!verifies(key, stablePayload, stableSignature)) return false
+        val (revision, normalized) = verifyEncodedRules(stablePayload, stableSignature) ?: return false
+        if (!persist(stablePayload, stableSignature)) return false
+        installRules(normalized)
+        signedRevision = revision
+        return true
+    }
+
+    @Synchronized
+    fun reviewEncodedRevision(payload: ByteArray, signature: ByteArray): Long? {
+        if (payload.size !in 1..MAX_SIGNED_PAYLOAD_BYTES || signature.size !in 1..MAX_SIGNATURE_BYTES) return null
+        return verifyEncodedRules(payload.copyOf(), signature.copyOf())?.first
+    }
+
+    private fun verifyEncodedRules(stablePayload: ByteArray, stableSignature: ByteArray): Pair<Long, List<NetGuardRule>>? {
+        val key = trustedPolicyKey ?: return null
+        if (!verifies(key, stablePayload, stableSignature)) return null
         val decoded = try {
             val json = JSONObject(stablePayload.toString(Charsets.UTF_8))
             val revision = json.getLong("revision")
             val entries = json.getJSONArray("rules")
-            if (entries.length() > 512) return false
+            if (entries.length() > 512) return null
             val rules = List(entries.length()) { index ->
                 val rule = entries.getJSONObject(index)
                 val names = rule.optJSONArray("dns_names")
-                if (names != null && names.length() !in 1..MAX_DNS_NAMES) return false
+                if (names != null && names.length() !in 1..MAX_DNS_NAMES) return null
                 NetGuardRule(
                     NetGuardAppIdentity(rule.getInt("uid"), rule.getString("package"), rule.getString("signer_sha256")),
                     NetGuardDestination(rule.getInt("ip_version"), rule.getString("address"),
@@ -136,15 +150,12 @@ internal class NetGuardPolicy(
             }
             revision to rules
         } catch (_: Exception) {
-            return false
+            return null
         }
         val (revision, decodedRules) = decoded
-        val normalized = prepareSignedRules(revision, decodedRules) ?: return false
-        if (!stablePayload.contentEquals(signedPayload(revision, decodedRules))) return false
-        if (!persist(stablePayload, stableSignature)) return false
-        installRules(normalized)
-        signedRevision = revision
-        return true
+        val normalized = prepareSignedRules(revision, decodedRules) ?: return null
+        if (!stablePayload.contentEquals(signedPayload(revision, decodedRules))) return null
+        return revision to normalized
     }
 
     private fun prepareSignedRules(revision: Long, supplied: List<NetGuardRule>): List<NetGuardRule>? {

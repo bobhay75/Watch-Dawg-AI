@@ -81,10 +81,20 @@ internal class NetGuardPolicyTrust(context: Context) {
         check(stored.minimumRevision == checked.minimumRevision && stored.fingerprint == checked.fingerprint)
     }
 
-    fun importPolicy(expectedSigner: String, payload: ByteArray, signature: ByteArray): Long? = synchronized(lock) {
+    fun reviewPolicy(expected: Enrollment, payload: ByteArray, signature: ByteArray): Long? = synchronized(lock) {
+        val enrolled = read() ?: return null
+        if (enrolled.fingerprint != expected.fingerprint || enrolled.minimumRevision != expected.minimumRevision) return null
+        openPolicyStore(enrolled).reviewRevision(payload, signature)
+    }
+
+    @JvmOverloads
+    fun importPolicy(expectedSigner: String, payload: ByteArray, signature: ByteArray,
+        expectedRevision: Long? = null, expectedMinimumRevision: Long? = null): Long? = synchronized(lock) {
         val enrolled = read() ?: return null
         if (enrolled.fingerprint != expectedSigner) return null
+        if (expectedMinimumRevision != null && enrolled.minimumRevision != expectedMinimumRevision) return null
         val store = openPolicyStore(enrolled)
+        if (expectedRevision != null && store.reviewRevision(payload, signature) != expectedRevision) return null
         if (!store.install(payload, signature)) return null
         store.verifiedRevision()
     }

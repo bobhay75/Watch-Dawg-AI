@@ -482,21 +482,30 @@ class DeepSentinelActivity : Activity() {
                 signed == null || signed.size !in 1..NetGuardPolicy.MAX_SIGNATURE_BYTES) {
                 showMessage("Enter the signed policy JSON and a valid Base64 signature.")
             } else {
-                showProtectedDialog(AlertDialog.Builder(this)
-                    .setTitle("Import this policy?")
-                    .setMessage("The stored signer and minimum revision are used to verify this import.\n\n" +
-                        "Policy SHA-256\n${DeviceIdentity.sha256Hex(payload)}")
-                    .setPositiveButton("Import policy") { _, _ ->
-                        runDashboardTask({ trust.importPolicy(enrollment.fingerprint, payload, signed) }) { revision ->
-                            if (revision == null) showMessage("Policy rejected. Check the signature, format, and revision.")
-                            else {
-                                showMessage("Imported policy revision $revision")
-                                showNetGuardPolicyTrust()
+                runDashboardTask({ trust.reviewPolicy(enrollment, payload, signed) }) { verifiedRevision ->
+                    if (!content.isAttachedToWindow) return@runDashboardTask
+                    if (verifiedRevision == null) {
+                        showMessage("Policy rejected. Check the signature, format, and revision.")
+                    } else {
+                        showProtectedDialog(AlertDialog.Builder(this)
+                            .setTitle("Import verified policy revision $verifiedRevision?")
+                            .setMessage("Policy SHA-256\n${DeviceIdentity.sha256Hex(payload)}")
+                            .setPositiveButton("Import policy") { _, _ ->
+                                runDashboardTask({
+                                    trust.importPolicy(enrollment.fingerprint, payload, signed,
+                                        expectedRevision = verifiedRevision, expectedMinimumRevision = enrollment.minimumRevision)
+                                }) { revision ->
+                                    if (revision == null) showMessage("Policy rejected. Reopen the review and try again.")
+                                    else {
+                                        showMessage("Imported policy revision $revision")
+                                        showNetGuardPolicyTrust()
+                                    }
+                                }
                             }
-                        }
+                            .setNegativeButton("Cancel", null)
+                            .create())
                     }
-                    .setNegativeButton("Cancel", null)
-                    .create())
+                }
             }
         }
         content.button("Return to signer review") { showNetGuardPolicyTrust() }
