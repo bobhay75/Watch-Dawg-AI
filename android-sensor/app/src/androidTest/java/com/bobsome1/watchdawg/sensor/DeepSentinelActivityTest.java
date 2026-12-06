@@ -63,11 +63,8 @@ public final class DeepSentinelActivityTest
             tapDashboardButton(activity, "Review communication posture");
             awaitDashboardText(activity, "Read SMS permission");
             tapDashboardButton(activity, "Lock dashboard");
-            getInstrumentation().runOnMainSync(() -> {
-                View root = activity.getWindow().getDecorView();
-                assertFalse(hasText(root, "Communication posture"));
-                assertTrue(hasText(root, "Unlock with Android screen lock"));
-            });
+            assertFalse(dashboardHasText(activity, "Communication posture"));
+            assertTrue(dashboardHasText(activity, "Unlock with Android screen lock"));
             authenticateDashboard(activity, ui);
         } finally {
             runShell(ui, "locksettings clear --old 1937");
@@ -86,21 +83,23 @@ public final class DeepSentinelActivityTest
     }
 
     private void awaitDashboardText(DeepSentinelActivity activity, String text) {
-        await("Expected dashboard text: " + text, () -> {
-            boolean[] visible = new boolean[1];
-            getInstrumentation().runOnMainSync(() -> {
-                visible[0] = hasText(activity.getWindow().getDecorView(), text);
-            });
-            return visible[0];
-        });
+        await("Expected dashboard text: " + text, () -> dashboardHasText(activity, text));
+    }
+
+    private boolean dashboardHasText(DeepSentinelActivity activity, String text) {
+        boolean[] visible = new boolean[1];
+        getInstrumentation().runOnMainSync(() ->
+                visible[0] = hasText(activity.getWindow().getDecorView(), text));
+        return visible[0];
     }
 
     private void tapDashboardButton(DeepSentinelActivity activity, String label) {
+        boolean[] clicked = new boolean[1];
         getInstrumentation().runOnMainSync(() -> {
             View button = findText(activity.getWindow().getDecorView(), label);
-            assertNotNull(label, button);
-            assertTrue(button.performClick());
+            clicked[0] = button != null && button.performClick();
         });
+        assertTrue("Expected to click: " + label, clicked[0]);
     }
 
     private static void await(String message, BooleanSupplier condition) {

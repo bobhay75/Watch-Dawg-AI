@@ -29,9 +29,12 @@ done
 [ -f "$fixture_dir/ready" ] || exit 1
 adb logcat -c
 
-gradle --no-daemon --stacktrace "-PnetGuardFixtureAar=$fixture_aar" \
+timeout --kill-after=20s 8m gradle --no-daemon --stacktrace "-PnetGuardFixtureAar=$fixture_aar" \
   :netguard-fixture:installCompetitor :app:connectedDebugAndroidTest :netguard-fixture:connectedDebugAndroidTest
 result=$?
+if [ "$result" -eq 124 ] || [ "$result" -eq 137 ]; then
+  echo "Android instrumentation exceeded its time limit. Collecting emulator diagnostics." >&2
+fi
 if [ -f "$fixture_dir/active" ]; then
   echo "The host received protected fixture traffic" >&2
   result=1
