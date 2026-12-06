@@ -242,9 +242,15 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
         else activity.registerReceiver(receiver, filter);
         try (DatagramSocket sender = new DatagramSocket()) {
             network.bindSocket(sender);
-            sender.send(new DatagramPacket(PROBE, PROBE.length, target, PORT));
+            DatagramPacket probe = new DatagramPacket(PROBE, PROBE.length, target, PORT);
+            // Android can report the VPN as active before its routes deliver the first packet.
+            long deadline = SystemClock.elapsedRealtime() + 5000;
+            while (received.getCount() != 0 && SystemClock.elapsedRealtime() < deadline) {
+                sender.send(probe);
+                received.await(200, TimeUnit.MILLISECONDS);
+            }
             assertTrue("Active VPN did not attribute the UDP flow for " + destination,
-                    received.await(5000, TimeUnit.MILLISECONDS));
+                    received.getCount() == 0);
             Intent result = observation.get();
             assertNotNull("Flow-owner observation missing", result);
             assertEquals("Android must attribute the active VPN tuple to the app socket",
