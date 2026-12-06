@@ -250,23 +250,31 @@ class NetGuardProbeService : VpnService() {
             }
             return
         }
-        val approvedReply = if (ipv6) {
-            NetGuardDnsPolicy.matchesEmptyNegativeReply(frame, udpPayloadOffset, payloadLength, reply)
-        } else {
-            expectedReply.contentEquals(reply)
-        }
-        if (!approvedReply) {
-            if (ipv6) relayMismatchedDnsReplyDropped = true
-            return
-        }
+        try {
+            val approvedReply = if (ipv6) {
+                NetGuardDnsPolicy.matchesEmptyNegativeReply(frame, udpPayloadOffset, payloadLength, reply)
+            } else {
+                expectedReply.contentEquals(reply)
+            }
+            if (!approvedReply) {
+                if (ipv6) relayMismatchedDnsReplyDropped = true
+                return
+            }
 
-        synchronized(relayLock) {
-            expireRelayIfNeeded()
-            if (!relayEnabled || tunnel !== descriptor || !outbound.isCurrent(flow, socket) ||
-                gate.inspect(frame, length).flow != flow
-            ) return
-            val response = NetGuardUdpPacket.reply(flow.tuple, reply, RELAY_MTU) ?: return
-            check(Os.write(descriptor.fileDescriptor, response, 0, response.size) == response.size)
+            synchronized(relayLock) {
+                expireRelayIfNeeded()
+                if (!relayEnabled || tunnel !== descriptor || !outbound.isCurrent(flow, socket) ||
+                    gate.inspect(frame, length).flow != flow
+                ) return
+                val response = NetGuardUdpPacket.reply(flow.tuple, reply, RELAY_MTU) ?: return
+                try {
+                    check(Os.write(descriptor.fileDescriptor, response, 0, response.size) == response.size)
+                } finally {
+                    response.fill(0)
+                }
+            }
+        } finally {
+            reply.fill(0)
         }
     }
 
@@ -318,9 +326,8 @@ class NetGuardProbeService : VpnService() {
         val app = relayApp ?: return@synchronized
         val local = NetGuardLocalEndpoint(RELAY_SOURCE, port)
         if (!relayUsesLease || policy?.revokeTemporaryFlow(app, relayDestination, local) != true) return@synchronized
-        relayFlowRevoked = outbound.retireWhere {
-            it.app == app && it.tuple.local == local && it.tuple.remote == relayDestination
-        } == 1
+        relayFlowRevoked = outbound.retireWhere { !hasFlowLease(it) } > 0
+        expireRelayIfNeeded()
     }
 
     private fun closeRelay() {
