@@ -29,12 +29,13 @@ dependencyResolutionManagement {
     repositories {
         google()
         if (System.getenv("GITHUB_ACTIONS") == "true") {
-            // The instrumentation provider also resolves coroutines outside pluginManagement.
+            // The instrumentation provider resolves these pinned modules outside pluginManagement.
             maven("https://maven-central.storage-download.googleapis.com/maven2") {
                 content {
                     includeVersion("org.jetbrains.kotlinx", "kotlinx-coroutines-core", "1.6.4")
                     includeVersion("org.jetbrains.kotlinx", "kotlinx-coroutines-core-jvm", "1.6.4")
                     includeVersion("org.jetbrains.kotlinx", "kotlinx-coroutines-bom", "1.6.4")
+                    includeVersion("org.jetbrains.kotlin", "kotlin-stdlib-common", "1.9.20")
                 }
             }
         }
