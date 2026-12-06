@@ -9,7 +9,7 @@ Deep Sentinel is currently a local Android posture dashboard with explicit capab
 | Tier | Current state | Enforcement boundary |
 | --- | --- | --- |
 | Consumer | Preview | Reads Android-reported settings on demand; secure-window protection applies only to Deep Sentinel's own screen. |
-| Managed | Unsupported | Device-owner provisioning and each DevicePolicyManager restriction require separate implementation and device validation. |
+| Managed | Test preview | Camera and screen-capture restrictions are implemented in a separate test build. Authorized enrollment and physical-device acceptance remain pending. |
 | Hardened | Unsupported | No AOSP image, system service, SELinux policy, or kernel integration is implemented or validated. |
 
 Every capability is labeled Enforced, Monitoring only, Disabled, Unsupported, Unverified, or Error based on the available evidence. A status shown for one boundary does not imply coverage of another boundary.

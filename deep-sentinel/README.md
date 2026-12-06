@@ -71,8 +71,16 @@ separate test device or preserve its local evidence before replacing it.
 5. Check both themes, large display and font sizes, and TalkBack focus order.
    Confirm that the original Sensor and Survival OS entry points still work.
 
-Record the APK SHA-256, Android version and build ID, observed results and any
-failures. These checks cover the preview dashboard. Full release acceptance
+With the authorized Pixel connected and the exact single APK available, capture
+the build record from the repository root:
+
+```sh
+python3 android-sensor/scripts/ci/record-pixel-build.py --serial "$PIXEL_ADB_SERIAL" --apk "$PIXEL_INSTALLED_APK"
+```
+
+The preflight verifies the installed APK hash and prints the device model,
+Android version, build ID, and security patch level without the ADB serial.
+Keep that record with the observed results and any failures. These checks cover the preview dashboard. Full release acceptance
 also requires the networking, communications and enforcement gates in the
 [execution ledger](../docs/DEEP-SENTINEL-EXECUTION.md).
 
