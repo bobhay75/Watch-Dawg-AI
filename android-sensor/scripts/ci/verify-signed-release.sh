@@ -34,6 +34,10 @@ if grep -Eiq '^Signer #[0-9]+ certificate DN:.*CN=Android Debug([,[:space:]]|$)'
   exit 1
 fi
 echo 'APK signature matches the approved certificate'
+if ! "${ZIPALIGN:-zipalign}" -c -P 16 4 "$1"; then
+  echo 'APK does not meet Android 16 KiB ZIP alignment requirements.' >&2
+  exit 1
+fi
 
 "$java" "$script_dir/VerifyBundleSigner.java" "$2" "$bundle_pin"
 apk_manifest=$("${AAPT:-aapt}" dump badging "$1")
@@ -53,6 +57,11 @@ if grep -Eq 'application-debuggable' <<< "$apk_manifest" ||
   exit 1
 fi
 "$java" -jar "$bundletool" validate --bundle="$2"
+bundle_config=$("$java" -jar "$bundletool" dump config --bundle="$2")
+if ! grep -Eq '"alignment":[[:space:]]*"PAGE_ALIGNMENT_16K"' <<< "$bundle_config"; then
+  echo 'App Bundle does not request 16 KiB native-library alignment.' >&2
+  exit 1
+fi
 bundle_package=$("$java" -jar "$bundletool" dump manifest --bundle="$2" --xpath=/manifest/@package)
 bundle_code=$("$java" -jar "$bundletool" dump manifest --bundle="$2" --xpath=/manifest/@android:versionCode)
 bundle_version=$("$java" -jar "$bundletool" dump manifest --bundle="$2" --xpath=/manifest/@android:versionName)

@@ -70,6 +70,7 @@ Run the release signature verifier against the exact APK and App Bundle intended
 
 ```sh
 APKSIGNER=/path/to/android-sdk/build-tools/35.0.0/apksigner \
+ZIPALIGN=/path/to/android-sdk/build-tools/35.0.0/zipalign \
 AAPT=/path/to/android-sdk/build-tools/35.0.0/aapt \
 BUNDLETOOL_JAR=/path/to/bundletool-all-1.17.1.jar \
   bash android-sensor/scripts/ci/verify-signed-release.sh \
@@ -77,7 +78,7 @@ BUNDLETOOL_JAR=/path/to/bundletool-all-1.17.1.jar \
   "$APK_CERT_SHA256" "$AAB_CERT_SHA256" "$VERSION_CODE" "$VERSION_NAME"
 ```
 
-The verifier uses Android's APK verifier, checks that every App Bundle payload entry has the pinned signer, checks the approved app version and package in both artifacts, and checks both archives for fixture code. It requires JDK 17 or newer, Python 3, and the official bundletool 1.17.1 release. The verifier checks the bundletool SHA-256 before running it. The verifier reads public certificates and artifacts only.
+The verifier checks APK ZIP alignment and the App Bundle’s 16 KiB alignment setting, uses Android's APK verifier, checks that every App Bundle payload entry has the pinned signer, checks the approved app version and package in both artifacts, and checks both archives for fixture code. It requires JDK 17 or newer, Python 3, and the official bundletool 1.17.1 release. The verifier checks the bundletool SHA-256 before running it. The verifier reads public certificates and artifacts only.
 
 ## Pixel 7 Pro build preflight
 
