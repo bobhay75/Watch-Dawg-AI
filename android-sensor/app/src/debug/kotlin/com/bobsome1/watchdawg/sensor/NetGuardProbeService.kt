@@ -150,11 +150,18 @@ class NetGuardProbeService : VpnService() {
             fd = descriptor.fileDescriptor
             events = OsConstants.POLLIN.toShort()
         }
+        var lastIdleCheck = SystemClock.elapsedRealtime()
         try {
             while (tunnel === descriptor) {
                 val available = Os.poll(arrayOf(poll), 250)
+                val now = SystemClock.elapsedRealtime()
                 synchronized(relayLock) {
-                    if (!gate.mayKeepFlows()) outbound.retireWhere { true }
+                    if (!gate.mayKeepFlows()) {
+                        outbound.retireWhere { true }
+                    } else if (relayUsesLease && now - lastIdleCheck >= 250) {
+                        lastIdleCheck = now
+                        outbound.retireWhere { !gate.mayKeepTemporaryFlow(it) }
+                    }
                     outbound.reapIdle()
                     expireRelayIfNeeded()
                 }

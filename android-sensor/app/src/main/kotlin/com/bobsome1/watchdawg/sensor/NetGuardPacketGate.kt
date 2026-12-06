@@ -40,6 +40,22 @@ internal class NetGuardPacketGate(
         return false
     }
 
+    /** Revalidates an idle leased socket without retaining or replaying a packet. */
+    fun mayKeepTemporaryFlow(flow: NetGuardFlowKey): Boolean {
+        if (!mayKeepFlows()) return false
+        val app = flow.app
+        val eligible = runCatching {
+            !identity.hasAmbiguousUid(app.uid) && identity.identityForUid(app.uid) == app &&
+                isForeground(app)
+        }.getOrDefault(false)
+        if (!eligible) {
+            policy.revokeAppTemporaryAuthorizations(app)
+            return false
+        }
+        return mayKeepFlows() &&
+            policy.hasTemporaryFlowAuthorization(app, flow.tuple.remote, flow.tuple.local)
+    }
+
     private fun isReady() = runCatching(isVpnReady).getOrDefault(false)
 
     private fun isUnlocked() = runCatching(isDeviceUnlocked).getOrDefault(false)

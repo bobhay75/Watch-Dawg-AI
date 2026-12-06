@@ -2,9 +2,34 @@ package com.bobsome1.watchdawg.sensor
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NetGuardPacketGateTest {
+    @Test
+    fun idleFlowIsRetiredWhenAndroidReportsADifferentSigner() {
+        val app = NetGuardAppIdentity(10123, "org.example.probe", "a".repeat(64))
+        var installedIdentity = app
+        val identity = object : NetGuardIdentitySource {
+            override val sdkInt = 35
+            override fun ownerUid(tuple: NetGuardSocketTuple) = error("No packet under inspection")
+            override fun identityForUid(uid: Int) = installedIdentity
+            override fun hasAmbiguousUid(uid: Int) = false
+        }
+        val remote = NetGuardDestination(4, "198.51.100.7", 17, 5300)
+        val local = NetGuardLocalEndpoint("198.18.0.1", 30001)
+        val flow = NetGuardFlowKey(app, NetGuardTransportTuple(local, remote))
+        val policy = NetGuardPolicy({ 1L })
+        val gate = NetGuardPacketGate(identity, policy, { true }, { true }, { true })
+        assertTrue(policy.authorizeTemporarily(app, remote, 5000, true, true, true, true, local))
+        assertTrue(gate.mayKeepTemporaryFlow(flow))
+
+        installedIdentity = app.copy(signerSha256 = "b".repeat(64))
+        assertFalse(gate.mayKeepTemporaryFlow(flow))
+        installedIdentity = app
+        assertFalse(gate.mayKeepTemporaryFlow(flow))
+    }
+
     @Test
     fun rechecksReadinessAfterAndroidAttribution() {
         val app = NetGuardAppIdentity(10123, "org.example.probe", "a".repeat(64))

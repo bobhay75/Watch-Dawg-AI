@@ -173,6 +173,11 @@ internal class NetGuardPolicy(
     }
 
     @Synchronized
+    fun revokeAppTemporaryAuthorizations(app: NetGuardAppIdentity) {
+        leases.removeAll { it.app == app }
+    }
+
+    @Synchronized
     fun activeTemporaryAuthorizationCount(): Int {
         purgeExpired()
         return leases.size
