@@ -10,8 +10,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
 import android.os.Process
@@ -28,6 +33,7 @@ import java.net.SocketTimeoutException
 class NetGuardProbeService : VpnService() {
     @Volatile private var tunnel: ParcelFileDescriptor? = null
     private var reader: Thread? = null
+    private var upstreamCallback: ConnectivityManager.NetworkCallback? = null
     private var policy: NetGuardPolicy? = null
     private var decisionOnlyRules = emptyList<NetGuardRule>()
     private val relayLock = Any()
@@ -135,12 +141,32 @@ class NetGuardProbeService : VpnService() {
                 isDeviceUnlocked = ::isDeviceAvailable,
                 isForeground = { it.uid == Process.myUid() && isOwnAppForeground() },
             )
+            observeUpstreamLoss(connectivity)
             reader = Thread({ readPackets(descriptor, gate) }, "netguard-authorization-test").also { it.start() }
         } catch (_: Exception) {
             stopProbe()
             stopSelf(startId)
         }
         return START_NOT_STICKY
+    }
+
+    private fun observeUpstreamLoss(connectivity: ConnectivityManager) {
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onLost(network: Network) {
+                if (upstreamCallback !== this) return
+                synchronized(relayLock) {
+                    policy?.revokeAllTemporaryAuthorizations()
+                    outbound.retireWhere { true }
+                    expireRelayIfNeeded()
+                }
+            }
+        }
+        connectivity.registerNetworkCallback(request, callback, Handler(Looper.getMainLooper()))
+        upstreamCallback = callback
     }
 
     private fun readPackets(descriptor: ParcelFileDescriptor, gate: NetGuardPacketGate) {
@@ -347,6 +373,10 @@ class NetGuardProbeService : VpnService() {
     }
 
     private fun stopProbe() {
+        upstreamCallback?.let {
+            upstreamCallback = null
+            getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it)
+        }
         val descriptor = tunnel
         tunnel = null
         closeRelay()
