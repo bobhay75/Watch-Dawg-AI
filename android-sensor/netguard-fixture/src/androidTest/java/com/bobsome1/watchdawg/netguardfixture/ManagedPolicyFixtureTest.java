@@ -111,8 +111,8 @@ public final class ManagedPolicyFixtureTest extends ActivityInstrumentationTestC
             policies.setScreenCaptureDisabled(admin, true);
             assertTrue("Android must report the device-owner camera policy", policies.getCameraDisabled(admin));
             assertTrue("Android must report the device-owner capture policy", policies.getScreenCaptureDisabled(admin));
-            assertEquals("Camera access must be denied by policy",
-                    CameraResult.DISABLED, checkCameraOpen(cameras, ids[0]));
+            assertCameraPolicyEffect(cameras, ids[0], CameraResult.DISABLED,
+                    "Camera access must be denied by policy");
             assertCaptureConsent(activity, ui, true);
         } finally {
             try {
@@ -123,8 +123,8 @@ public final class ManagedPolicyFixtureTest extends ActivityInstrumentationTestC
         }
         assertFalse("Android must report camera policy cleared", policies.getCameraDisabled(admin));
         assertFalse("Android must report capture policy cleared", policies.getScreenCaptureDisabled(admin));
-        assertEquals("Camera access must recover after clearing the policy",
-                CameraResult.OPENED, checkCameraOpen(cameras, ids[0]));
+        assertCameraPolicyEffect(cameras, ids[0], CameraResult.OPENED,
+                "Camera access must recover after clearing the policy");
         assertCaptureConsent(activity, ui, false);
     }
 
@@ -238,6 +238,18 @@ public final class ManagedPolicyFixtureTest extends ActivityInstrumentationTestC
         }
         assertEquals("The fixture must never obtain a projection token",
                 Integer.valueOf(Activity.RESULT_CANCELED), activity.captureResult);
+    }
+
+    private static void assertCameraPolicyEffect(CameraManager cameras, String id, CameraResult expected,
+            String message) throws Exception {
+        long deadline = SystemClock.elapsedRealtime() + 5000;
+        CameraResult actual;
+        do {
+            actual = checkCameraOpen(cameras, id);
+            if (actual == expected || actual == CameraResult.OTHER_FAILURE) break;
+            SystemClock.sleep(100);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        assertEquals(message, expected, actual);
     }
 
     // Caller verifies the fixture's CAMERA grant. No capture session or output surface is created.
