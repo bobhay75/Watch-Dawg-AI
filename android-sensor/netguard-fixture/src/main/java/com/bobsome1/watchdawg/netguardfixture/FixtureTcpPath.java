@@ -2,7 +2,6 @@ package com.bobsome1.watchdawg.netguardfixture;
 
 import android.net.ConnectivityManager;
 import android.net.Network;
-import android.net.RouteInfo;
 import android.net.VpnService;
 import android.os.ParcelFileDescriptor;
 import android.os.Process;
@@ -15,6 +14,7 @@ import android.util.Log;
 import hev.htproxy.TProxyService;
 
 import com.bobsome1.watchdawg.netguard.AndroidUpstreamRoute;
+import com.bobsome1.watchdawg.netguard.NetGuardUpstreamRoute;
 import com.bobsome1.watchdawg.netguard.ProtectedTcpConnector;
 
 import java.io.DataInputStream;
@@ -29,7 +29,6 @@ import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Arrays;
-import java.util.Set;
 import java.util.function.BooleanSupplier;
 
 /** One approved TCP tuple, one fixed exchange, and no relay to external destinations. */
@@ -179,10 +178,11 @@ final class FixtureTcpPath {
                 InetAddress host = InetAddress.getByAddress(new byte[] {10, 0, 2, 2});
                 Network network = findHostUpstream(connectivity, host);
                 if (network == null || observerPort != HOST_OBSERVER_PORT) return;
-                Set<RouteInfo> routes = AndroidUpstreamRoute.matchingRoutes(connectivity.getLinkProperties(network), host);
-                if (routes.isEmpty()) return;
+                NetGuardUpstreamRoute route = NetGuardUpstreamRoute.capture(
+                        connectivity.getLinkProperties(network), host);
+                if (route == null) return;
                 authorized = () -> ownerAuthorized.getAsBoolean() && isHostUpstream(connectivity, network)
-                        && routes.equals(AndroidUpstreamRoute.matchingRoutes(connectivity.getLinkProperties(network), host));
+                        && route.equals(NetGuardUpstreamRoute.capture(connectivity.getLinkProperties(network), host));
                 observer = new InetSocketAddress(host, HOST_OBSERVER_PORT);
                 ProtectedTcpConnector.connect(upstream, new InetSocketAddress(0),
                         observer, 3000, authorized, service::protect, socket -> {

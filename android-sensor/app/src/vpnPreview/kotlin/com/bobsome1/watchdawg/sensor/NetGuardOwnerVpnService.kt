@@ -20,6 +20,7 @@ import android.os.SystemClock
 import android.util.Log
 import com.bobsome1.watchdawg.sensor.NetGuardVpnStartRequest.Status
 import com.bobsome1.watchdawg.netguard.AndroidUpstreamRoute
+import com.bobsome1.watchdawg.netguard.NetGuardUpstreamRoute
 import java.io.IOException
 import java.net.DatagramSocket
 import java.net.InetSocketAddress

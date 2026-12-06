@@ -1,6 +1,7 @@
 package com.bobsome1.watchdawg.sensor;
 
 import com.bobsome1.watchdawg.netguard.AndroidVpnConsent;
+import com.bobsome1.watchdawg.netguard.NetGuardUpstreamRoute;
 import android.Manifest;
 import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.Activity;
