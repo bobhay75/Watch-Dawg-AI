@@ -82,7 +82,7 @@ internal object DeepSentinelCapabilities {
             ),
             SentinelCapability(
                 "Deadbolt", CapabilityState.UNSUPPORTED,
-                "Emergency lockdown and its recovery flow are not implemented."
+                "Engage Deadbolt to lock this dashboard and revoke its export authorization. Recovery requires the Android screen lock. Device-wide emergency lockdown is unsupported."
             )
         )
     }

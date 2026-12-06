@@ -64,18 +64,21 @@ class DeepSentinelActivity : Activity() {
     private var dashboardTaskInProgress = false
     private var defaultNetworkCallback: ConnectivityManager.NetworkCallback? = null
     private var credentialRequest: CredentialRequest? = null
+    private var deadboltActive = false
     private var pendingExport: PendingExport? = null
     private var previousSubscriptionCounts: SubscriptionCounts? = null
     private val previousLocationGrants = mutableMapOf<String, Set<String>>()
     private var evidenceDialog: AlertDialog? = null
 
-    private enum class CredentialRequest { PENDING, INVALIDATED }
+    private enum class CredentialRequest { UNLOCK, RECOVER_DEADBOLT, INVALIDATED }
 
     private data class PendingExport(val bytes: ByteArray, val lease: GateKeeper.Lease)
     private data class SubscriptionCounts(val active: Int, val embedded: Int?)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        deadboltActive = runCatching { getPreferences(MODE_PRIVATE).getBoolean(DEADBOLT_ACTIVE, false) }
+            .getOrDefault(true)
         protectWindow(window)
         val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenOff, filter, RECEIVER_NOT_EXPORTED)
@@ -131,17 +134,24 @@ class DeepSentinelActivity : Activity() {
         if (requestCode == CONFIRM_CREDENTIAL) {
             val request = credentialRequest
             credentialRequest = null
-            if (request == CredentialRequest.PENDING && resultCode == RESULT_OK) {
+            if (resultCode == RESULT_OK &&
+                (request == CredentialRequest.UNLOCK && !deadboltActive ||
+                    request == CredentialRequest.RECOVER_DEADBOLT && deadboltActive)
+            ) {
                 gateKeeper.credentialConfirmed()
+                if (request == CredentialRequest.RECOVER_DEADBOLT && gateKeeper.dashboardLease() != null) {
+                    if (persistDeadbolt(false)) deadboltActive = false
+                    else showMessage("Android could not save Deadbolt recovery. Try again.")
+                }
                 showDashboard()
             }
         }
     }
 
-    private fun isUnlocked() = gateKeeper.dashboardLease() != null
+    private fun isUnlocked() = !deadboltActive && gateKeeper.dashboardLease() != null
 
     private fun lockDashboard() {
-        if (credentialRequest == CredentialRequest.PENDING) {
+        if (credentialRequest != null) {
             credentialRequest = CredentialRequest.INVALIDATED
         }
         gateKeeper.revokeAll()
@@ -155,22 +165,29 @@ class DeepSentinelActivity : Activity() {
         val content = screen()
         content.heading("Deep Sentinel")
         val edition = if (isManagedPreview) "Managed test preview" else "Consumer preview"
-        content.line("$edition. Confirm your Android screen lock to review security posture. " +
-            "Posture is read locally. You can choose to record or export the displayed types of observations.")
-        content.button("Unlock with Android screen lock") { confirmCredential() }
+        if (deadboltActive) {
+            content.heading("Deadbolt is active")
+            content.line("Deep Sentinel access and evidence export are locked. Confirm your Android screen lock to recover.")
+        } else {
+            content.line("$edition. Confirm your Android screen lock to review security posture. " +
+                "Posture is read locally. You can choose to record or export the displayed types of observations.")
+        }
+        val action = if (deadboltActive) "Recover Deadbolt with Android screen lock" else "Unlock with Android screen lock"
+        content.button(action) { confirmCredential() }
     }
 
     @Suppress("DEPRECATION")
     private fun confirmCredential() {
         if (credentialRequest != null) return
         val intent = getSystemService(KeyguardManager::class.java)
-            .createConfirmDeviceCredentialIntent("Deep Sentinel", "Review this device’s security posture")
+            .createConfirmDeviceCredentialIntent("Deep Sentinel", if (deadboltActive) "Recover from Deadbolt"
+                else "Review this device’s security posture")
         if (intent == null) {
             showMessage("Set up an Android PIN, pattern, or password first.")
             openSettings(Settings.ACTION_SECURITY_SETTINGS)
             return
         }
-        credentialRequest = CredentialRequest.PENDING
+        credentialRequest = if (deadboltActive) CredentialRequest.RECOVER_DEADBOLT else CredentialRequest.UNLOCK
         try {
             startActivityForResult(intent, CONFIRM_CREDENTIAL)
         } catch (_: ActivityNotFoundException) {
@@ -199,9 +216,19 @@ class DeepSentinelActivity : Activity() {
     private fun dashboardScreen(title: String) = screen().apply {
         heading(title)
         button("Lock dashboard") { lockDashboard() }
+        button("Engage Deadbolt") {
+            if (!isUnlocked()) return@button
+            deadboltActive = true
+            lockDashboard()
+            if (!persistDeadbolt(true)) showMessage("Deadbolt is active now. Android could not save it for restart.")
+        }
         countdownLabel = line("")
         renderCountdown()
     }
+
+    private fun persistDeadbolt(active: Boolean): Boolean = runCatching {
+        getPreferences(MODE_PRIVATE).edit().putBoolean(DEADBOLT_ACTIVE, active).commit()
+    }.getOrDefault(false)
 
     private fun clearCountdown() {
         handler.removeCallbacks(updateCountdown)
@@ -910,6 +937,7 @@ class DeepSentinelActivity : Activity() {
 
     internal companion object {
         private const val SIM_REVIEW = 3653
+        private const val DEADBOLT_ACTIVE = "deep_sentinel_deadbolt_active"
         private val dashboardExecutor = Executors.newSingleThreadExecutor()
         private const val EXPORT_EVIDENCE = 2
         const val CONFIRM_CREDENTIAL = 1

@@ -270,6 +270,15 @@ public final class DeepSentinelActivityTest
                     () -> dashboardHasFocus(activity));
             assertTrue(dashboardHasText(activity, "Unlock with Android screen lock"));
             assertFalse(dashboardHasText(activity, "Android security posture"));
+            authenticateDashboard(activity, ui);
+            tapDashboardButton(activity, "Engage Deadbolt");
+            assertTrue(dashboardHasText(activity, "Deadbolt is active"));
+            getInstrumentation().runOnMainSync(() -> activity.onActivityResult(
+                    DeepSentinelActivity.CONFIRM_CREDENTIAL, Activity.RESULT_OK, null));
+            assertTrue(dashboardHasText(activity, "Deadbolt is active"));
+            assertEquals(0, remainingDashboardSeconds(activity));
+            authenticateDashboard(activity, ui);
+            assertFalse(dashboardHasText(activity, "Deadbolt is active"));
         } finally {
             Log.i(CREDENTIAL_TEST_TAG, "Removing disposable emulator credential");
             runShell(ui, "locksettings clear --old " + FIXTURE_PIN);
@@ -422,7 +431,8 @@ public final class DeepSentinelActivityTest
 
     private void openCredentialPrompt(DeepSentinelActivity activity, UiAutomation ui) throws Exception {
         Log.i(CREDENTIAL_TEST_TAG, "Opening Android credential prompt");
-        tapDashboardButton(activity, "Unlock with Android screen lock");
+        tapDashboardButton(activity, dashboardHasText(activity, "Deadbolt is active")
+                ? "Recover Deadbolt with Android screen lock" : "Unlock with Android screen lock");
         long deadline = SystemClock.elapsedRealtime() + 7000;
         String focus;
         do {

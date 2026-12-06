@@ -141,6 +141,16 @@ applying a policy. Use only test apps and synthetic content.
    restrictions. If the screen is unavailable, use the test device's existing
    management recovery procedure.
 
+### Deadbolt dashboard lockdown
+
+Choose **Engage Deadbolt** on the authenticated dashboard to end the current
+session and revoke pending evidence export. The lockdown is saved locally and
+applies to the Deep Sentinel dashboard. Previously stored BlackBox evidence
+remains on the device. To recover, reopen Deep Sentinel and select **Recover
+Deadbolt with Android screen lock**, then complete Android's credential prompt.
+Emergency calling and device-wide network or sensor settings are outside this
+dashboard control.
+
 ### BlackBox posture evidence
 
 Choose **Record current posture** while the dashboard is unlocked. The record
