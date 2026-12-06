@@ -508,7 +508,13 @@ public final class DeepSentinelActivityTest
             assertFalse(dashboardHasTextContaining(activity, "Visible grant list changed"));
             if (Build.VERSION.SDK_INT >= 30) verifyLiveLocationSetting(activity, ui);
             verifyLocationGrantChanges(activity, ui);
-            tapDashboardButton(activity, "Return to dashboard");
+            tapDashboardButton(activity, "Lock dashboard");
+            awaitDashboardText(activity, "Unlock with Android screen lock");
+            assertFalse(dashboardHasTextContaining(activity, "Camera availability · "));
+            assertFalse(dashboardHasTextContaining(activity, "Audio recording activity · "));
+            authenticateDashboard(activity, ui);
+            assertFalse(dashboardHasTextContaining(activity, "Camera availability · "));
+            assertFalse(dashboardHasTextContaining(activity, "Audio recording activity · "));
             tapDashboardButton(activity, "Review remote-access posture");
             awaitDashboardText(activity, "Android screen protection settings");
             assertTrue(dashboardHasTextContaining(activity, "Presentation displays · Monitoring only"));
