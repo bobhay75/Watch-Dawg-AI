@@ -2,14 +2,23 @@ package com.bobsome1.watchdawg.sensor;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.KeyguardManager;
+import android.app.UiAutomation;
 import android.content.Context;
 import android.content.pm.PackageInfo;
+import android.os.Build;
+import android.os.ParcelFileDescriptor;
 import android.os.Process;
+import android.os.SystemClock;
 import android.test.ActivityInstrumentationTestCase2;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.TextView;
+
+import java.io.InputStream;
+import java.util.function.BooleanSupplier;
 
 @SuppressWarnings("deprecation")
 public final class DeepSentinelActivityTest
@@ -39,6 +48,73 @@ public final class DeepSentinelActivityTest
         });
     }
 
+    public void testDashboardLockRequiresFreshDeviceCredential() throws Exception {
+        assertTrue("Use only the disposable Android emulator",
+                "ranchu".equals(Build.HARDWARE) || "goldfish".equals(Build.HARDWARE));
+        DeepSentinelActivity activity = getActivity();
+        KeyguardManager keyguard = activity.getSystemService(KeyguardManager.class);
+        assertFalse("The emulator must have no credential before the test", keyguard.isDeviceSecure());
+        UiAutomation ui = getInstrumentation().getUiAutomation();
+        // A synthetic test PIN on an initially uncredentialed, disposable emulator.
+        try {
+            runShell(ui, "locksettings set-pin 1937");
+            assertTrue("Android must configure the fixture credential", keyguard.isDeviceSecure());
+            authenticateDashboard(activity, ui);
+            tapDashboardButton(activity, "Lock dashboard");
+            getInstrumentation().runOnMainSync(() -> {
+                View root = activity.getWindow().getDecorView();
+                assertFalse(hasText(root, "Android security posture"));
+                assertTrue(hasText(root, "Unlock with Android screen lock"));
+            });
+            authenticateDashboard(activity, ui);
+        } finally {
+            runShell(ui, "locksettings clear --old 1937");
+            assertFalse("The fixture credential must be removed", keyguard.isDeviceSecure());
+        }
+    }
+
+    private void authenticateDashboard(DeepSentinelActivity activity, UiAutomation ui) throws Exception {
+        tapDashboardButton(activity, "Unlock with Android screen lock");
+        await("Android credential prompt must appear", () -> {
+            AccessibilityNodeInfo root = ui.getRootInActiveWindow();
+            return root != null && "com.android.settings".contentEquals(root.getPackageName());
+        });
+        runShell(ui, "input keyevent KEYCODE_1 KEYCODE_9 KEYCODE_3 KEYCODE_7 KEYCODE_ENTER");
+        await("Dashboard must accept the Android credential result", () -> {
+            boolean[] visible = new boolean[1];
+            getInstrumentation().runOnMainSync(() -> {
+                visible[0] = hasText(activity.getWindow().getDecorView(), "Android security posture");
+            });
+            return visible[0];
+        });
+    }
+
+    private void tapDashboardButton(DeepSentinelActivity activity, String label) {
+        getInstrumentation().runOnMainSync(() -> {
+            View button = findText(activity.getWindow().getDecorView(), label);
+            assertNotNull(label, button);
+            assertTrue(button.performClick());
+        });
+    }
+
+    private static void await(String message, BooleanSupplier condition) {
+        long deadline = SystemClock.elapsedRealtime() + 7000;
+        do {
+            if (condition.getAsBoolean()) return;
+            SystemClock.sleep(100);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        fail(message);
+    }
+
+    private static void runShell(UiAutomation ui, String command) throws Exception {
+        try (InputStream stdout = new ParcelFileDescriptor.AutoCloseInputStream(ui.executeShellCommand(command))) {
+            byte[] buffer = new byte[256];
+            while (stdout.read(buffer) != -1) {
+                // Drain stdout before the next activity action.
+            }
+        }
+    }
+
     public void testPackageIdentityReadsInstalledAppUidAndSigningCertificate() {
         Context app = getInstrumentation().getTargetContext();
         PackageInfo info = app.getPackageManager()
@@ -55,17 +131,20 @@ public final class DeepSentinelActivityTest
     }
 
     private boolean hasText(View view, String expected) {
+        return findText(view, expected) != null;
+    }
+
+    private View findText(View view, String expected) {
         if (view instanceof TextView && expected.contentEquals(((TextView) view).getText())) {
-            return true;
+            return view;
         }
         if (view instanceof ViewGroup) {
             ViewGroup group = (ViewGroup) view;
             for (int index = 0; index < group.getChildCount(); index++) {
-                if (hasText(group.getChildAt(index), expected)) {
-                    return true;
-                }
+                View match = findText(group.getChildAt(index), expected);
+                if (match != null) return match;
             }
         }
-        return false;
+        return null;
     }
 }
