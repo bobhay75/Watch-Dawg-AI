@@ -266,5 +266,7 @@ The API 35 fixture verifies active-VpnService UID attribution, explicit VPN tear
 
 - Added an API 35 assertion that the isolated VPN fixture exposes its intended reserved IPv4 `/32` and IPv6 `/128` routes and does not install either IP family's default route. This protects the emulator fixture from capturing general device traffic while its lifecycle and attribution tests run.
 - This is a test-harness boundary check only. It does not validate Consumer product routing, VPN failure behavior, transition handling or leak prevention. The product's NetGuard state remains Unsupported.
-- The changed Java test has not yet been compiled or run in hosted Android instrumentation. Validate the route-boundary assertion before recording it as passed.
+- At `beaa305`, all six repository workflows completed successfully, including API 35 instrumentation, Android release-variant builds, SBOM generation, and dependency/source scans. That run predates this route-boundary assertion and the native tunnel negative tests.
+- Local `node --test deep-sentinel/*.test.mjs` passed 18/18, and `npm test` passed 58/58 plus the Watch-Dawg test script. This workspace has no Android SDK/Gradle installation, so the new Java assertion is awaiting hosted API 35 instrumentation.
+- Hosted runs for proxy-denial tests (`47623941567`) and the combined route-boundary revision (`47624030864`) are still in Gradle build at the time of this update. Do not mark those newer Android assertions passed until emulator results complete.
 - Next: assess a controlled second-VPN conflict, test network transitions and leakage at the product boundary, and build the product forwarding path with OS-owned flow attribution before claiming any enforcement.
