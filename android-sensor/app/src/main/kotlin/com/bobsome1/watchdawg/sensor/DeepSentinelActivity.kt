@@ -82,6 +82,7 @@ class DeepSentinelActivity : Activity() {
     private var screenRecordingCallback: Consumer<Int>? = null
     private var debuggingObserver: ContentObserver? = null
     private var locationReceiver: BroadcastReceiver? = null
+    private var removeAccessibilityObserver: (() -> Unit)? = null
     private var previousDebugging: GhostWatchDebugging? = null
     private var credentialRequest: CredentialRequest? = null
     private val activeVpnProbe = AtomicReference<NetGuardVpnStartRequest.ProbeLease?>()
@@ -142,6 +143,7 @@ class DeepSentinelActivity : Activity() {
         stopScreenRecordingObservation()
         stopDebuggingObservation()
         stopLocationObservation()
+        stopAccessibilityObservation()
         previousDebugging = null
         previousSubscriptions = null
         previousCommunicationRoles = null
@@ -259,6 +261,7 @@ class DeepSentinelActivity : Activity() {
         stopScreenRecordingObservation()
         stopDebuggingObservation()
         stopLocationObservation()
+        stopAccessibilityObservation()
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(24), dp(20), dp(24))
@@ -1210,18 +1213,8 @@ class DeepSentinelActivity : Activity() {
         content.line("Monitoring only. Android reports these settings for the current user. " +
             "Services and administrators can support legitimate accessibility or management.")
         content.heading("Enabled accessibility services")
-        content.line(observe {
-            enabledAccessibilityServices().sortedBy { it.id }.joinToString("\n\n") { service ->
-                val capabilities = mutableListOf<String>()
-                if (service.capabilities and AccessibilityServiceInfo.CAPABILITY_CAN_RETRIEVE_WINDOW_CONTENT != 0) {
-                    capabilities.add("Can retrieve window content")
-                }
-                if (service.capabilities and AccessibilityServiceInfo.CAPABILITY_CAN_PERFORM_GESTURES != 0) {
-                    capabilities.add("Can perform gestures")
-                }
-                listOf(service.id).plus(capabilities).joinToString("\n")
-            }.ifEmpty { "Android reports no enabled services." }
-        })
+        val accessibility = content.line(readAccessibilityServiceSummary())
+        if (Build.VERSION.SDK_INT >= 33) startAccessibilityObservation(accessibility)
         content.heading("Active device administrators")
         content.line(observe {
             activeAdmins().map { it.flattenToShortString() }.sorted().joinToString("\n")
@@ -1491,6 +1484,43 @@ class DeepSentinelActivity : Activity() {
         val observer = debuggingObserver ?: return
         debuggingObserver = null
         runCatching { contentResolver.unregisterContentObserver(observer) }
+    }
+
+    private fun readAccessibilityServiceSummary(): String = observe {
+        enabledAccessibilityServices().sortedBy { it.id }.joinToString("\n\n") { service ->
+            val capabilities = mutableListOf<String>()
+            if (service.capabilities and AccessibilityServiceInfo.CAPABILITY_CAN_RETRIEVE_WINDOW_CONTENT != 0) {
+                capabilities.add("Can retrieve window content")
+            }
+            if (service.capabilities and AccessibilityServiceInfo.CAPABILITY_CAN_PERFORM_GESTURES != 0) {
+                capabilities.add("Can perform gestures")
+            }
+            listOf(service.id).plus(capabilities).joinToString("\n")
+        }.ifEmpty { "Android reports no enabled services." }
+    }
+
+    @TargetApi(33)
+    private fun startAccessibilityObservation(summary: TextView) {
+        val manager = getSystemService(AccessibilityManager::class.java) ?: return
+        val listener = AccessibilityManager.AccessibilityServicesStateChangeListener {
+            if (removeAccessibilityObserver != null && summary.isAttachedToWindow && isUnlocked()) {
+                summary.text = readAccessibilityServiceSummary()
+            }
+        }
+        try {
+            manager.addAccessibilityServicesStateChangeListener(mainExecutor, listener)
+        } catch (_: SecurityException) {
+            summary.append("\nError registering for live accessibility updates.")
+            return
+        }
+        removeAccessibilityObserver = { manager.removeAccessibilityServicesStateChangeListener(listener) }
+        summary.text = readAccessibilityServiceSummary()
+    }
+
+    private fun stopAccessibilityObservation() {
+        val remove = removeAccessibilityObserver ?: return
+        removeAccessibilityObserver = null
+        remove()
     }
 
     private fun enabledAccessibilityServices() = getSystemService(AccessibilityManager::class.java)
