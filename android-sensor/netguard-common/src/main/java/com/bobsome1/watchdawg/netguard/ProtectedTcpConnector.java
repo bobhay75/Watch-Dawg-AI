@@ -41,4 +41,14 @@ public final class ProtectedTcpConnector {
             throw failure;
         }
     }
+
+    /** The caller serializes writes with revocation for this exact peer. */
+    public static boolean write(Socket socket, InetSocketAddress peer, byte[] bytes, int offset,
+            int length, BooleanSupplier authorized) throws IOException {
+        if (offset < 0 || length < 0 || offset > bytes.length - length || socket.isClosed()
+                || !socket.isConnected() || !peer.equals(socket.getRemoteSocketAddress())
+                || !authorized.getAsBoolean()) return false;
+        socket.getOutputStream().write(bytes, offset, length);
+        return true;
+    }
 }

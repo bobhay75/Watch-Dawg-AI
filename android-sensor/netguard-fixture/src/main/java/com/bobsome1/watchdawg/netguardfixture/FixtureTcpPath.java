@@ -84,7 +84,7 @@ final class FixtureTcpPath {
         StructPollfd fromClient = poll(tun);
         StructPollfd fromNative = poll(nativeSocket);
         StructPollfd[] descriptors = {fromClient, fromNative};
-        byte[] packet = new byte[1500];
+        byte[] packet = new byte[1501];
         ConnectivityManager manager = service.getSystemService(ConnectivityManager.class);
         InetAddress client = InetAddress.getByName(ipv6 ? "fd00::1" : "198.18.0.1");
         InetAddress target = InetAddress.getByName(targetHost());
@@ -93,28 +93,43 @@ final class FixtureTcpPath {
             if (Os.poll(descriptors, 200) == 0) continue;
             if ((fromClient.revents & OsConstants.POLLIN) != 0) {
                 int size = Os.read(tun, packet, 0, packet.length);
-                if (!closed && matches(packet, size, client, target)) {
-                    int source = word(packet, headerLength);
-                    if (word(packet, headerLength + 2) == PORT && source != 0
-                            && (localPort == 0 || localPort == source)
-                            && manager.getConnectionOwnerUid(OsConstants.IPPROTO_TCP,
-                            new InetSocketAddress(client, source), new InetSocketAddress(target, PORT))
-                            == Process.myUid()) {
-                        localPort = source;
-                        Os.write(nativeSocket, packet, 0, size);
+                if (size <= 0) return;
+                try {
+                    if (!closed && matches(packet, size, client, target)) {
+                        int source = word(packet, headerLength);
+                        if (word(packet, headerLength + 2) == PORT && source != 0
+                                && (localPort == 0 || localPort == source)
+                                && ownsTuple(manager, new InetSocketAddress(client, source),
+                                    new InetSocketAddress(target, PORT))) {
+                            localPort = source;
+                            writeFrame(nativeSocket, packet, size);
+                        }
                     }
+                } finally {
+                    Arrays.fill(packet, 0, size, (byte) 0);
                 }
             }
             if ((fromNative.revents & OsConstants.POLLIN) != 0) {
                 int size = Os.read(nativeSocket, packet, 0, packet.length);
-                if (!closed && localPort != 0 && matches(packet, size, target, client)
-                        && word(packet, headerLength) == PORT && word(packet, headerLength + 2) == localPort) {
-                    Os.write(tun, packet, 0, size);
+                if (size <= 0) return;
+                try {
+                    if (localPort != 0 && matches(packet, size, target, client)
+                            && word(packet, headerLength) == PORT && word(packet, headerLength + 2) == localPort
+                            && isStillAuthorized(manager, new InetSocketAddress(client, localPort),
+                                new InetSocketAddress(target, PORT))) {
+                        writeFrame(tun, packet, size);
+                    }
+                } finally {
+                    Arrays.fill(packet, 0, size, (byte) 0);
                 }
             }
             int error = OsConstants.POLLHUP | OsConstants.POLLNVAL | OsConstants.POLLERR;
             if (((fromClient.revents | fromNative.revents) & error) != 0) return;
         }
+    }
+
+    private static void writeFrame(FileDescriptor destination, byte[] packet, int size) throws Exception {
+        if (Os.write(destination, packet, 0, size) != size) throw new IOException("Incomplete TCP fixture frame");
     }
 
     private void relay(ServerSocket proxy) {
@@ -144,16 +159,17 @@ final class FixtureTcpPath {
             InetSocketAddress admittedPeer = new InetSocketAddress(target, PORT);
             BooleanSupplier authorized = () -> isStillAuthorized(connectivity, admittedClient, admittedPeer);
             InetAddress loopback = InetAddress.getByName(ipv6 ? "::1" : "127.0.0.1");
+            InetSocketAddress observer = new InetSocketAddress(loopback, observerPort);
             ProtectedTcpConnector.connect(upstream, new InetSocketAddress(loopback, 0),
-                    new InetSocketAddress(loopback, observerPort), 3000, authorized, service::protect);
+                    observer, 3000, authorized, service::protect);
             upstream.setSoTimeout(5000);
             control.getOutputStream().write(new byte[] {5, 0, 0, (byte) (ipv6 ? 4 : 1)});
             control.getOutputStream().write(loopback.getAddress());
             control.getOutputStream().write(new byte[] {0, 0});
             byte[] payload = new byte[REQUEST.length];
             request.readFully(payload);
-            if (!authorized.getAsBoolean() || !Arrays.equals(REQUEST, payload)) return;
-            upstream.getOutputStream().write(REQUEST);
+            if (!Arrays.equals(REQUEST, payload)
+                    || !ProtectedTcpConnector.write(upstream, observer, payload, 0, payload.length, authorized)) return;
             byte[] reply = new byte[REPLY.length];
             new DataInputStream(upstream.getInputStream()).readFully(reply);
             if (!authorized.getAsBoolean() || !Arrays.equals(REPLY, reply)) return;
@@ -168,9 +184,13 @@ final class FixtureTcpPath {
 
     private boolean isStillAuthorized(ConnectivityManager connectivity, InetSocketAddress client,
             InetSocketAddress peer) {
+        return !closed && client.getPort() == localPort && ownsTuple(connectivity, client, peer);
+    }
+
+    private static boolean ownsTuple(ConnectivityManager connectivity, InetSocketAddress client,
+            InetSocketAddress peer) {
         try {
-            return !closed && client.getPort() == localPort
-                    && connectivity.getConnectionOwnerUid(OsConstants.IPPROTO_TCP, client, peer) == Process.myUid();
+            return connectivity.getConnectionOwnerUid(OsConstants.IPPROTO_TCP, client, peer) == Process.myUid();
         } catch (SecurityException denied) {
             return false;
         }
@@ -203,7 +223,7 @@ final class FixtureTcpPath {
 
     private boolean matches(byte[] packet, int size, InetAddress src, InetAddress dst) {
         int headerLength = ipv6 ? 40 : 20;
-        if (size < headerLength + 20) return false;
+        if (size < headerLength + 20 || size > 1500) return false;
         if (ipv6) {
             if ((packet[0] & 0xf0) != 0x60 || word(packet, 4) != size - headerLength || packet[6] != 6) return false;
         } else {

@@ -15,6 +15,29 @@ import org.junit.Test
 
 class ProtectedTcpConnectorTest {
     @Test
+    fun connectedStreamWritesOnlyTheAuthorizedSliceToItsExpectedPeer() {
+        val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+        ServerSocket(0, 1, loopback).use { observer ->
+            val peer = InetSocketAddress(loopback, observer.localPort)
+            val wrongPeer = InetSocketAddress(loopback, if (peer.port == 65535) 65534 else peer.port + 1)
+            Socket().use { client ->
+                ProtectedTcpConnector.connect(client, InetSocketAddress(loopback, 0), peer, 1_000, { true }) { true }
+                observer.accept().use { received ->
+                    val payload = byteArrayOf(9, 1, 2, 8)
+                    received.soTimeout = 150
+                    assertFalse(ProtectedTcpConnector.write(client, peer, payload, 1, 2) { false })
+                    assertFalse(ProtectedTcpConnector.write(client, wrongPeer, payload, 1, 2) { true })
+                    assertThrows(SocketTimeoutException::class.java) { received.getInputStream().read() }
+                    assertTrue(ProtectedTcpConnector.write(client, peer, payload, 1, 2) { true })
+                    received.soTimeout = 1_000
+                    assertEquals(1, received.getInputStream().read())
+                    assertEquals(2, received.getInputStream().read())
+                }
+            }
+        }
+    }
+
+    @Test
     fun bindsBeforeProtectionAndConnectsOnlyToTheNumericPeer() {
         for (address in listOf("127.0.0.1", "::1")) {
             val loopback = InetAddress.getByName(address)
