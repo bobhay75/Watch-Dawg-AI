@@ -87,7 +87,7 @@ class NetGuardOwnerVpnService : VpnService() {
             val descriptor = checkNotNull(builder.establish())
             NetGuardVpnStartRequest.resetTraffic()
             tunnel = descriptor
-            observeUpstream(descriptor, upstream)
+            observeUpstream(descriptor, upstream, policy)
             val vpnReady = {
                 tunnel === descriptor && generation == NetGuardPolicyTrust.policyChangeGeneration &&
                     AndroidVpnPosture.read(connectivity) == AndroidVpnPosture.VPN
@@ -234,15 +234,21 @@ class NetGuardOwnerVpnService : VpnService() {
         }
     }
 
-    private fun observeUpstream(descriptor: ParcelFileDescriptor, upstream: Network) = synchronized(lock) {
+    private fun observeUpstream(
+        descriptor: ParcelFileDescriptor, upstream: Network, policy: NetGuardPolicy,
+    ) = synchronized(lock) {
         upstreamBlocked = false
         upstreamLost = false
+        fun retireUpstream() {
+            policy.revokeAllTemporaryAuthorizations()
+            closeActiveSockets()
+        }
         val observer = object : ConnectivityManager.NetworkCallback() {
             override fun onLost(network: Network) {
                 synchronized(lock) {
                     if (network != upstream || tunnel !== descriptor) return
                     upstreamLost = true
-                    closeActiveSockets()
+                    retireUpstream()
                 }
             }
 
@@ -250,22 +256,26 @@ class NetGuardOwnerVpnService : VpnService() {
                 synchronized(lock) {
                     if (network != upstream || tunnel !== descriptor) return
                     upstreamBlocked = blocked
-                    if (blocked) closeActiveSockets()
+                    if (blocked) retireUpstream()
                 }
             }
 
             override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
                 synchronized(lock) {
                     if (network != upstream || tunnel !== descriptor) return
-                    if (!AndroidUpstreamRoute.isUsableNetwork(capabilities)) closeActiveSockets()
+                    if (!AndroidUpstreamRoute.isUsableNetwork(capabilities)) retireUpstream()
                 }
             }
 
             override fun onLinkPropertiesChanged(network: Network, links: LinkProperties) {
                 synchronized(lock) {
                     if (network != upstream || tunnel !== descriptor) return
-                    for (active in activeSockets.values) {
+                    for ((flow, active) in activeSockets) {
                         if (NetGuardUpstreamRoute.capture(links, active.route.peer) != active.route) {
+                            if (flow.leaseGeneration > 0) {
+                                policy.revokeTemporaryFlow(flow.app, flow.tuple.remote, flow.tuple.local,
+                                    flow.leaseGeneration)
+                            }
                             active.socket.close()
                         }
                     }
