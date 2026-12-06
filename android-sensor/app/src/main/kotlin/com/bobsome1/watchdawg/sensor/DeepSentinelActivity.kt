@@ -405,6 +405,7 @@ class DeepSentinelActivity : Activity() {
             if (enrolled != null) {
                 content.line("Signer SHA-256\n${enrolled.fingerprint}")
                 content.line("Minimum policy revision ${enrolled.minimumRevision}")
+                content.button("Import signed NetGuard rules") { showNetGuardPolicyImport(trust, enrolled) }
             } else {
                 val key = EditText(this).apply {
                     hint = "P-256 public key in Base64 DER format"
@@ -439,6 +440,49 @@ class DeepSentinelActivity : Activity() {
             }
             content.button("Return to network activity") { showNetworkActivity() }
         }
+    }
+
+    private fun showNetGuardPolicyImport(trust: NetGuardPolicyTrust, enrollment: NetGuardPolicyTrust.Enrollment) {
+        if (!isUnlocked()) return
+        val content = dashboardScreen("Import signed NetGuard rules")
+        content.line("Paste the exact signed JSON and its Base64 signature. Imported rules are stored locally. Filtering remains unavailable.")
+        val policy = EditText(this).apply {
+            hint = "Signed policy JSON"
+            maxLines = 6
+            filters = arrayOf(android.text.InputFilter.LengthFilter(NetGuardPolicy.MAX_SIGNED_PAYLOAD_BYTES))
+        }
+        val signature = EditText(this).apply {
+            hint = "Base64 signature"
+            setSingleLine()
+            filters = arrayOf(android.text.InputFilter.LengthFilter(NetGuardPolicy.MAX_SIGNATURE_BYTES / 3 * 4))
+        }
+        content.addView(policy)
+        content.addView(signature)
+        content.button("Review policy import") {
+            val payload = policy.text.toString().toByteArray(Charsets.UTF_8)
+            val signed = runCatching { java.util.Base64.getDecoder().decode(signature.text.toString().trim()) }.getOrNull()
+            if (payload.size !in 1..NetGuardPolicy.MAX_SIGNED_PAYLOAD_BYTES ||
+                signed == null || signed.size !in 1..NetGuardPolicy.MAX_SIGNATURE_BYTES) {
+                showMessage("Enter the signed policy JSON and a valid Base64 signature.")
+            } else {
+                showProtectedDialog(AlertDialog.Builder(this)
+                    .setTitle("Import this policy?")
+                    .setMessage("The stored signer and minimum revision are used to verify this import.\n\n" +
+                        "Policy SHA-256\n${DeviceIdentity.sha256Hex(payload)}")
+                    .setPositiveButton("Import policy") { _, _ ->
+                        runDashboardTask({ trust.importPolicy(enrollment.fingerprint, payload, signed) }) { revision ->
+                            if (revision == null) showMessage("Policy rejected. Check the signature, format, and revision.")
+                            else {
+                                showMessage("Imported policy revision $revision")
+                                showNetGuardPolicyTrust()
+                            }
+                        }
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .create())
+            }
+        }
+        content.button("Return to signer review") { showNetGuardPolicyTrust() }
     }
 
     private fun observeDefaultNetwork(content: LinearLayout) {

@@ -1,6 +1,7 @@
 package com.bobsome1.watchdawg.sensor
 
 import android.content.Context
+import android.os.SystemClock
 import android.util.AtomicFile
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -24,6 +25,7 @@ internal class NetGuardPolicyTrust(context: Context) {
 
     private val base = File(context.noBackupFilesDir, "deep-sentinel-netguard-trust-v1")
     private val file = AtomicFile(base)
+    private val rules = File(context.noBackupFilesDir, "deep-sentinel-netguard-rules-v1")
 
     fun read(): Enrollment? = synchronized(lock) {
         try {
@@ -64,6 +66,15 @@ internal class NetGuardPolicyTrust(context: Context) {
         }
         val stored = checkNotNull(read())
         check(stored.minimumRevision == checked.minimumRevision && stored.fingerprint == checked.fingerprint)
+    }
+
+    fun importPolicy(expectedSigner: String, payload: ByteArray, signature: ByteArray): Long? = synchronized(lock) {
+        val enrolled = read() ?: return null
+        if (enrolled.fingerprint != expectedSigner) return null
+        val policy = NetGuardPolicy(SystemClock::elapsedRealtime, trustedPolicyKey = enrolled.key,
+            minimumSignedRevision = enrolled.minimumRevision)
+        if (!NetGuardPolicyStore(rules, policy).install(payload, signature)) return null
+        policy.acceptedSignedRevision()
     }
 
     companion object {

@@ -242,12 +242,14 @@ public final class DeepSentinelActivityTest
                 assertEquals(stored.getFingerprint(), new NetGuardPolicyTrust(context).read().getFingerprint());
             }
 
-            NetGuardPolicy verifier = new NetGuardPolicy(() -> 100L, 1000L, stored.getKey(), stored.getMinimumRevision());
             byte[] older = NetGuardPolicy.Companion.signedPayload(41L, java.util.Collections.emptyList());
             byte[] current = NetGuardPolicy.Companion.signedPayload(42L, java.util.Collections.emptyList());
-            assertFalse(verifier.installEncodedSignedRules(older, signPolicyBytes(original, older)));
-            assertFalse(verifier.installEncodedSignedRules(current, signPolicyBytes(replacement, current)));
-            assertTrue(verifier.installEncodedSignedRules(current, signPolicyBytes(original, current)));
+            String fingerprint = stored.getFingerprint();
+            assertNull(reopened.importPolicy(fingerprint, older, signPolicyBytes(original, older)));
+            assertNull(reopened.importPolicy(fingerprint, current, signPolicyBytes(replacement, current)));
+            assertNull(reopened.importPolicy("0".repeat(64), current, signPolicyBytes(original, current)));
+            assertEquals(Long.valueOf(42L), reopened.importPolicy(fingerprint, current, signPolicyBytes(original, current)));
+            assertNull(new NetGuardPolicyTrust(context).importPolicy(fingerprint, current, signPolicyBytes(original, current)));
         } finally {
             File[] files = isolated.listFiles();
             if (files != null) {
@@ -325,7 +327,7 @@ public final class DeepSentinelActivityTest
             assertTrue("Android must configure the fixture credential", keyguard.isDeviceSecure());
             authenticateDashboard(activity, ui);
             tapDashboardButton(activity, "Review network activity");
-            awaitDashboardText(activity, "This snapshot covers the Watch-Dawg Android UID. Refresh to read it again.");
+            awaitDashboardText(activity, "These counters cover the Watch-Dawg Android UID.");
             awaitDashboardText(activity, "Cellular signaling and modem traffic · Unsupported");
             int initialSeconds = remainingDashboardSeconds(activity);
             assertTrue("The dashboard must show a countdown within the granted minute",

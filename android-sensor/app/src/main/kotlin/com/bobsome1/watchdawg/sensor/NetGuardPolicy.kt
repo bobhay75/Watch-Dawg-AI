@@ -78,6 +78,9 @@ internal class NetGuardPolicy(
     private var ruleGeneration = 0L
     private var leaseGeneration = 0L
 
+    @Synchronized
+    fun acceptedSignedRevision(): Long = signedRevision
+
     init {
         require(maximumLeaseMillis in 1..MAXIMUM_ALLOWED_LEASE_MILLIS)
         require(minimumSignedRevision > 0 && (trustedPolicyKey != null || minimumSignedRevision == 1L))
