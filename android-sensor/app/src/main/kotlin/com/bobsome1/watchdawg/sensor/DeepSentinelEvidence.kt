@@ -55,9 +55,11 @@ internal object DeepSentinelEvidence {
         val file = file(context)
         val records = read(file)
         val last = records.lastOrNull()
+        val recordedAt = System.currentTimeMillis()
+        check(recordedAt > 0) { "Device clock unavailable" }
         val record = Record(
             Math.addExact(last?.sequence ?: 0, 1),
-            System.currentTimeMillis(),
+            recordedAt,
             1,
             posture,
             last?.hash() ?: "0".repeat(64),

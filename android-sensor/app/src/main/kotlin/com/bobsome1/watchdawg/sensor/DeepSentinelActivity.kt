@@ -382,14 +382,16 @@ class DeepSentinelActivity : Activity() {
     }
 
     private fun saveExport(export: PendingExport, destination: Uri) {
+        val keyguard = getSystemService(KeyguardManager::class.java)
         if (destination.scheme != "content" || SystemClock.elapsedRealtime() >= export.expiresAt ||
-            getSystemService(KeyguardManager::class.java).isDeviceLocked) {
+            keyguard.isDeviceLocked) {
             showMessage("Export expired or destination unavailable. Unlock and try again.")
             return
         }
         val resolver = contentResolver
         dashboardExecutor.execute {
             val result = runCatching {
+                check(SystemClock.elapsedRealtime() < export.expiresAt && !keyguard.isDeviceLocked)
                 checkNotNull(resolver.openOutputStream(destination, "wt")).use { it.write(export.bytes) }
             }
             runOnUiThread {
