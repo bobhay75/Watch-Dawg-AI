@@ -189,6 +189,15 @@ public final class DeepSentinelActivityTest
             assertFalse("An invalid stored signature must prevent installing an older policy",
                     damaged.install(older, signPolicyBytes(keys, older)));
             assertTrue(java.util.Arrays.equals(damagedBytes, java.nio.file.Files.readAllBytes(checkpoint.toPath())));
+
+            new android.util.AtomicFile(checkpoint).delete();
+            NetGuardPolicyStore missing = new NetGuardPolicyStore(checkpoint,
+                    new NetGuardPolicy(() -> 100L, 1000L, keys.getPublic(), 2L));
+            assertFalse(missing.restore());
+            assertFalse("An independently supplied minimum revision must survive checkpoint deletion",
+                    missing.install(older, signPolicyBytes(keys, older)));
+            assertTrue("A current policy must be installable with a valid revision floor",
+                    missing.install(canonical, signPolicyBytes(keys, canonical)));
         } finally {
             new android.util.AtomicFile(checkpoint).delete();
         }
