@@ -23,6 +23,7 @@ import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
 import android.util.AtomicFile
+import com.bobsome1.watchdawg.netguard.AndroidUpstreamRoute
 import java.io.File
 import java.io.IOException
 import java.net.SocketTimeoutException
@@ -199,7 +200,7 @@ class NetGuardProbeService : VpnService() {
             }
 
             override fun onLinkPropertiesChanged(network: Network, links: LinkProperties) = updateCurrentUpstream {
-                val hasRoute = links.routes.any { it.matches(relayIpv4HostAddress) }
+                val hasRoute = AndroidUpstreamRoute.hasUsableRoute(links, relayIpv4HostAddress)
                 val changed = if (hasRoute) relayIpv4Upstreams.add(network) else relayIpv4Upstreams.remove(network)
                 if (changed) revokeUpstreamFlows(arrival = false)
             }

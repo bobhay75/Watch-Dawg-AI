@@ -110,6 +110,7 @@
         <li>The Managed test dashboard preserved a microphone grant when the owner cancelled, revoked it when the owner confirmed, and cleared the policy without regranting permission. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47668525372">Managed dashboard run</a></li>
         <li>The Managed dashboard withheld microphone denial for a test app that declared a disabled Android Telecom service. The app kept its microphone grant. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47669312995">Telecom exclusion run</a></li>
         <li>In the NetGuard debug fixture, the independent host received a synthetic IPv4 DNS query during its lease. The host received neither probe sent outside that lease. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47663081258">NetGuard DNS run</a></li>
+        <li>In separate test fixtures, the emulator host received authorized IPv4 UDP traffic after policy replacement and observed the IPv4 TCP stream close after revocation. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47671248408">NetGuard transport run</a></li>
       </ul>
     </section>
     <section id="availability" aria-labelledby="availability-title">

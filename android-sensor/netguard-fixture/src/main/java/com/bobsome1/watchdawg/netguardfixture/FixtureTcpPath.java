@@ -1,7 +1,6 @@
 package com.bobsome1.watchdawg.netguardfixture;
 
 import android.net.ConnectivityManager;
-import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.VpnService;
@@ -14,6 +13,7 @@ import android.util.Log;
 
 import hev.htproxy.TProxyService;
 
+import com.bobsome1.watchdawg.netguard.AndroidUpstreamRoute;
 import com.bobsome1.watchdawg.netguard.ProtectedTcpConnector;
 
 import java.io.DataInputStream;
@@ -207,10 +207,9 @@ final class FixtureTcpPath {
     private static Network findHostUpstream(ConnectivityManager connectivity, InetAddress host) {
         for (Network network : connectivity.getAllNetworks()) {
             NetworkCapabilities caps = connectivity.getNetworkCapabilities(network);
-            LinkProperties links = connectivity.getLinkProperties(network);
             if (caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
                     && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                    && links != null && links.getRoutes().stream().anyMatch(route -> route.matches(host))) {
+                    && AndroidUpstreamRoute.hasUsableRoute(connectivity.getLinkProperties(network), host)) {
                 return network;
             }
         }
