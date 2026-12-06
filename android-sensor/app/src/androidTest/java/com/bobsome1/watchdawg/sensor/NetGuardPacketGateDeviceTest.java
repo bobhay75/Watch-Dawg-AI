@@ -169,25 +169,34 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
         response[3] = (byte) 0x83;
         observer.setSoTimeout(5000);
         byte[] oversized = Arrays.copyOf(response, response.length + 1);
-        FutureTask<Void> oversizedReply = observeIpv6Dns(observer, question, oversized);
-        long deadline = SystemClock.elapsedRealtime() + 5000;
-        do {
-            client.send(new DatagramPacket(question, question.length));
-            SystemClock.sleep(100);
-        } while (!oversizedReply.isDone() && SystemClock.elapsedRealtime() < deadline);
-        oversizedReply.get(5, TimeUnit.SECONDS);
-        awaitRelayState("The VPN must discard the oversized reply",
+        byte[] wrongTransaction = response.clone();
+        wrongTransaction[1] = 0x48;
+        assertIpv6ReplyDropped(client, observer, question, oversized, "oversized reply",
                 () -> NetGuardProbeService.relayOversizedReplyDropped);
-        try {
-            client.receive(new DatagramPacket(new byte[64], 64));
-            fail("An oversized DNS reply must not be written to the tunnel");
-        } catch (SocketTimeoutException expected) {
-            // The oversized datagram was discarded before tunnel reinjection.
-        }
+        assertIpv6ReplyDropped(client, observer, question, wrongTransaction, "mismatched transaction",
+                () -> NetGuardProbeService.relayMismatchedDnsReplyDropped);
 
         FutureTask<Void> validReply = observeIpv6Dns(observer, question, response);
         assertReply(client, question, response, "IPv6 AAAA query");
         validReply.get(5, TimeUnit.SECONDS);
+    }
+
+    private static void assertIpv6ReplyDropped(DatagramSocket client, DatagramSocket observer,
+            byte[] question, byte[] reply, String description, BooleanSupplier dropped) throws Exception {
+        FutureTask<Void> observed = observeIpv6Dns(observer, question, reply);
+        long deadline = SystemClock.elapsedRealtime() + 5000;
+        do {
+            client.send(new DatagramPacket(question, question.length));
+            SystemClock.sleep(100);
+        } while (!observed.isDone() && SystemClock.elapsedRealtime() < deadline);
+        observed.get(5, TimeUnit.SECONDS);
+        awaitRelayState("The VPN must discard the " + description, dropped);
+        try {
+            client.receive(new DatagramPacket(new byte[64], 64));
+            fail("The VPN wrote a rejected DNS reply to the tunnel: " + description);
+        } catch (SocketTimeoutException expected) {
+            // The reply was discarded before tunnel reinjection.
+        }
     }
 
     private static FutureTask<Void> observeIpv6Dns(DatagramSocket observer, byte[] question, byte[] response) {

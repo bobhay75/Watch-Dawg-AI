@@ -121,6 +121,7 @@ class NetGuardProbeService : VpnService() {
                 relayEnabled = true
                 relaySent = false
                 relayOversizedReplyDropped = false
+                relayMismatchedDnsReplyDropped = false
                 relayRevoked = false
                 relayLeaseStarted = false
                 relayExpired = false
@@ -254,7 +255,10 @@ class NetGuardProbeService : VpnService() {
         } else {
             expectedReply.contentEquals(reply)
         }
-        if (!approvedReply) return
+        if (!approvedReply) {
+            if (ipv6) relayMismatchedDnsReplyDropped = true
+            return
+        }
 
         synchronized(relayLock) {
             expireRelayIfNeeded()
@@ -404,6 +408,7 @@ class NetGuardProbeService : VpnService() {
         )
         @JvmField @Volatile var lastDecision: String? = null
         @JvmField @Volatile var relayOversizedReplyDropped = false
+        @JvmField @Volatile var relayMismatchedDnsReplyDropped = false
         @JvmField @Volatile var relaySent = false
         @JvmField @Volatile var relayRevoked = false
         @JvmField @Volatile var relayLeaseStarted = false
