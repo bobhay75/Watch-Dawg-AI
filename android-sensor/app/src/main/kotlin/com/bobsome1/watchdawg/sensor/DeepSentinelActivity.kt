@@ -2,6 +2,7 @@ package com.bobsome1.watchdawg.sensor
 
 import android.Manifest
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.annotation.TargetApi
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.KeyguardManager
@@ -82,9 +83,19 @@ class DeepSentinelActivity : Activity() {
     }
 
     override fun onPause() {
+        leaveDashboard()
+        super.onPause()
+    }
+
+    @TargetApi(Build.VERSION_CODES.Q)
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        if (!isTopResumedActivity && countdownLabel != null) leaveDashboard()
+    }
+
+    private fun leaveDashboard() {
         gateKeeper.background(pendingExport != null)
         showLockedDashboard()
-        super.onPause()
     }
 
     override fun onDestroy() {

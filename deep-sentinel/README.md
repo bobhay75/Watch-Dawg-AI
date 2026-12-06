@@ -30,6 +30,8 @@ On-demand review screens show Android-reported sensor permission grants,
 debugging settings, and the default dialer and messaging apps.
 The dashboard reads these observations on demand. BlackBox retains a record only when the owner explicitly requests it. The dashboard locks when
 you leave it, after 60 seconds, or when you select **Lock dashboard**.
+On Android 10 and newer, it also locks when another activity becomes the
+active one during split-screen use.
 Authenticate again to reopen it. The dashboard requests Android secure-window
 protection. Its runtime behavior and coverage require on-device validation.
 
