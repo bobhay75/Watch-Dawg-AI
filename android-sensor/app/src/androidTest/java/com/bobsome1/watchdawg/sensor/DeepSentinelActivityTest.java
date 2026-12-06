@@ -16,6 +16,8 @@ import android.os.ParcelFileDescriptor;
 import android.os.Process;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.telecom.TelecomManager;
+import android.telephony.TelephonyManager;
 import android.telephony.SubscriptionInfo;
 import android.telephony.SubscriptionManager;
 import android.test.ActivityInstrumentationTestCase2;
@@ -224,9 +226,19 @@ public final class DeepSentinelActivityTest
             assertTrue(keyguard.isDeviceSecure());
             authenticateDashboard(activity, ui);
             tapDashboardButton(activity, "Review Managed preview policies");
-            verifyManagedPolicy(ui, activity, "camera access", () -> policies.getCameraDisabled(null));
+            TelecomManager telecom = activity.getSystemService(TelecomManager.class);
+            TelephonyManager telephony = activity.getSystemService(TelephonyManager.class);
+            String systemDialer = telecom.getSystemDialerPackage();
+            assertNotNull("The fixture must report its system dialer", systemDialer);
+            Runnable verifyDialer = () -> {
+                assertEquals(systemDialer, telecom.getSystemDialerPackage());
+                assertTrue("Android must still classify the fixture emergency number",
+                        telephony.isEmergencyNumber("112"));
+            };
+            verifyDialer.run();
+            verifyManagedPolicy(ui, activity, "camera access", () -> policies.getCameraDisabled(null), verifyDialer);
             verifyManagedPolicy(ui, activity, "screen capture",
-                    () -> policies.getScreenCaptureDisabled(null));
+                    () -> policies.getScreenCaptureDisabled(null), verifyDialer);
             tapDashboardButton(activity, "Lock dashboard");
             assertFalse(dashboardHasText(activity, "Managed policy preview"));
         } finally {
@@ -236,7 +248,7 @@ public final class DeepSentinelActivityTest
     }
 
     private void verifyManagedPolicy(UiAutomation ui, DeepSentinelActivity activity,
-            String control, BooleanSupplier blocked) {
+            String control, BooleanSupplier blocked, Runnable verifyDialer) {
         String apply = "Apply restriction for " + control;
         String clear = "Clear restriction for " + control;
         awaitDashboardText(activity, apply);
@@ -248,10 +260,12 @@ public final class DeepSentinelActivityTest
         clickDialogButton(ui, "Apply restriction");
         awaitDashboardText(activity, clear);
         assertTrue(blocked.getAsBoolean());
+        verifyDialer.run();
         tapDashboardButton(activity, clear);
         clickDialogButton(ui, "Clear restriction");
         awaitDashboardText(activity, apply);
         assertFalse(blocked.getAsBoolean());
+        verifyDialer.run();
     }
 
     private void clickDialogButton(UiAutomation ui, String label) {
