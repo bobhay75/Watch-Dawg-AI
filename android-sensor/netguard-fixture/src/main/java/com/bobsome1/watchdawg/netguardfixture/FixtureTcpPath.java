@@ -29,7 +29,10 @@ import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.function.BooleanSupplier;
 
 /** One approved TCP tuple, one fixed exchange, and no relay to external destinations. */
@@ -40,6 +43,7 @@ final class FixtureTcpPath {
     static final byte[] REPLY = "NETGUARD-TCP-RETURN".getBytes(StandardCharsets.US_ASCII);
     private static final int FIXTURE_READ_LIMIT_MILLIS = 5000;
     private static final int AUTHORIZATION_CHECK_MILLIS = 250;
+    private static final String PROXY_USER = "netguard";
     private static final String TAG = "FixtureTcpPath";
     private final VpnService service;
     private final int observerPort;
@@ -59,11 +63,17 @@ final class FixtureTcpPath {
         File config = File.createTempFile("netguard-tcp-", ".yml", service.getCacheDir());
         FileDescriptor nativeEnd = new FileDescriptor();
         FileDescriptor pumpEnd = new FileDescriptor();
+        byte[] entropy = new byte[24];
+        new SecureRandom().nextBytes(entropy);
+        byte[] proxyPassword = Base64.getUrlEncoder().withoutPadding().encode(entropy);
+        Arrays.fill(entropy, (byte) 0);
         try (ServerSocket proxy = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
             Os.socketpair(OsConstants.AF_UNIX, OsConstants.SOCK_DGRAM, 0, nativeEnd, pumpEnd);
-            Thread relay = new Thread(() -> relay(proxy), "netguard-fixed-tcp-proxy");
+            Thread relay = new Thread(() -> relay(proxy, proxyPassword), "netguard-fixed-tcp-proxy");
             Files.write(config.toPath(), ("tunnel:\n  mtu: 1500\n  ipv4: 198.18.0.1\n  ipv6: 'fd00::1'\n"
                     + "socks5:\n  address: 127.0.0.1\n  port: " + proxy.getLocalPort()
+                    + "\n  username: '" + PROXY_USER + "'\n  password: '"
+                    + new String(proxyPassword, StandardCharsets.US_ASCII) + "'"
                     + "\nmisc:\n  log-level: error\n  connect-timeout: 3000\n").getBytes(StandardCharsets.US_ASCII));
             try (ParcelFileDescriptor nativeFd = ParcelFileDescriptor.dup(nativeEnd)) {
                 if (!TProxyService.TProxyStartService(config.getAbsolutePath(), nativeFd.getFd())) {
@@ -83,6 +93,7 @@ final class FixtureTcpPath {
                 }
             }
         } finally {
+            Arrays.fill(proxyPassword, (byte) 0);
             if (pumpEnd.valid()) Os.close(pumpEnd);
             if (nativeEnd.valid()) Os.close(nativeEnd);
             Files.deleteIfExists(config.toPath());
@@ -141,7 +152,7 @@ final class FixtureTcpPath {
         if (Os.write(destination, packet, 0, size) != size) throw new IOException("Incomplete TCP fixture frame");
     }
 
-    private void relay(ServerSocket proxy) {
+    private void relay(ServerSocket proxy, byte[] proxyPassword) {
         try (Socket control = proxy.accept(); Socket upstream = new Socket()) {
             synchronized (this) {
                 if (closed) return;
@@ -153,10 +164,12 @@ final class FixtureTcpPath {
             if (localPort == 0 || request.readUnsignedByte() != 5) return;
             byte[] methods = new byte[request.readUnsignedByte()];
             request.readFully(methods);
-            boolean noAuth = false;
-            for (byte method : methods) if (method == 0) noAuth = true;
-            if (!noAuth) return;
-            control.getOutputStream().write(new byte[] {5, 0});
+            boolean passwordOffered = false;
+            for (byte method : methods) if (method == 2) passwordOffered = true;
+            if (!passwordOffered) return;
+            control.getOutputStream().write(new byte[] {5, 2});
+            if (!authenticateProxy(request, proxyPassword)) return;
+            control.getOutputStream().write(new byte[] {1, 0});
             if (request.readInt() != (ipv6 ? 0x05010004 : 0x05010001)) return;
             byte[] destination = new byte[ipv6 ? 16 : 4];
             request.readFully(destination);
@@ -211,6 +224,20 @@ final class FixtureTcpPath {
             synchronized (this) {
                 if (!closed) Log.w(TAG, "Fixture TCP exchange ended", error);
             }
+        }
+    }
+
+    private static boolean authenticateProxy(DataInputStream request, byte[] password) throws IOException {
+        if (request.readUnsignedByte() != 1) return false;
+        byte[] username = new byte[request.readUnsignedByte()];
+        request.readFully(username);
+        if (!Arrays.equals(username, PROXY_USER.getBytes(StandardCharsets.US_ASCII))) return false;
+        byte[] supplied = new byte[request.readUnsignedByte()];
+        try {
+            request.readFully(supplied);
+            return MessageDigest.isEqual(password, supplied);
+        } finally {
+            Arrays.fill(supplied, (byte) 0);
         }
     }
 
