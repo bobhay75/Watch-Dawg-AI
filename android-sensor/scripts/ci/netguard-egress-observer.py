@@ -6,7 +6,12 @@ from pathlib import Path
 
 
 result_dir = Path(sys.argv[1])
+dns_query = bytes.fromhex("4e460100000100000000000007") + b"fixture\x07invalid\x00\x00\x01\x00\x01"
+dns_reply = dns_query[:2] + bytes.fromhex("81800001000100000000") + dns_query[12:] + bytes.fromhex(
+    "c00c000100010000001e0004c0000201"
+)
 probes = {
+    dns_query: "dns-ipv4",
     b"NETGUARD-BEFORE": "before",
     b"NETGUARD-MANAGED-BEFORE": "managed-before",
     b"NETGUARD-MANAGED-ACTIVE": "managed-active",
@@ -51,6 +56,8 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as listener:
                 listener.sendto(packet, peer)
             elif phase == "forwarded":
                 listener.sendto(b"NETGUARD-RETURN", peer)
+            elif phase == "dns-ipv4":
+                listener.sendto(dns_reply, peer)
             elif phase == "leased":
                 listener.sendto(b"NETGUARD-LEASE-RETURN", peer)
             elif phase == "leased-peer":

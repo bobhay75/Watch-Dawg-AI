@@ -70,6 +70,10 @@ if [ "$result" -eq 0 ] && { [ ! -f "$fixture_dir/forwarded" ] || [ ! -f "$fixtur
   echo "The host did not receive both authorized relay probes" >&2
   result=1
 fi
+if [ "$result" -eq 0 ] && [ ! -f "$fixture_dir/dns-ipv4" ]; then
+  echo "The independent host did not observe the approved IPv4 DNS query." >&2
+  result=1
+fi
 if [ "$result" -eq 0 ] && { [ ! -s "$fixture_dir/leased-peer" ] || cmp -s "$fixture_dir/leased" "$fixture_dir/leased-peer"; }; then
   echo "The host did not observe both leased relay flows on separate sockets" >&2
   result=1

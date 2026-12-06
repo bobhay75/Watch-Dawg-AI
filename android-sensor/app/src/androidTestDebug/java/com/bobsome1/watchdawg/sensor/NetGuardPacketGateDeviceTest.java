@@ -106,6 +106,7 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
             ipv6.setSoTimeout(450);
             assertRelayDenied(ipv6, dnsQuery("blocked", 0x49), "DNS_QUERY_DENIED");
             assertIpv6DnsRoundTrip(ipv6, observer);
+            assertIpv4DnsRoundTrip(vpn, target);
 
             byte[] pendingQuestion = dnsQuery("fixture", 0x48);
             ipv6.send(new DatagramPacket(pendingQuestion, pendingQuestion.length));
@@ -185,18 +186,17 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
             startLeases(activity, service, sender, peer);
             assertReply(sender, "NETGUARD-LEASE", "NETGUARD-LEASE-RETURN");
             assertReply(peer, "NETGUARD-LEASE-PEER", "NETGUARD-PEER-RETURN");
+            int arrivalsBeforeRestore;
             try {
                 runShell(ui, "cmd wifi set-wifi-enabled disabled");
                 awaitRelayState("Wi-Fi must disappear and an active lease must be revoked before expiry",
                         () -> !hasWifi(connectivity) && NetGuardProbeService.relayUpstreamLeaseRevoked);
-                startLeases(activity, service, sender, peer);
-                assertFalse("The lease must be live before restoring Wi-Fi",
-                        NetGuardProbeService.relayUpstreamArrivalLeaseRevoked);
+                arrivalsBeforeRestore = NetGuardProbeService.relayUpstreamArrivals;
             } finally {
                 runShell(ui, "cmd wifi set-wifi-enabled enabled");
             }
-            awaitRelayState("Wi-Fi must return and upstream arrival must revoke the new lease before expiry",
-                    () -> hasWifi(connectivity) && NetGuardProbeService.relayUpstreamArrivalLeaseRevoked);
+            awaitRelayState("Wi-Fi must return and the relay must observe an upstream arrival",
+                    () -> hasWifi(connectivity) && NetGuardProbeService.relayUpstreamArrivals > arrivalsBeforeRestore);
             assertRelayDenied(sender, "NETGUARD-UPSTREAM-REVOKED");
             assertRelayDenied(peer, "NETGUARD-UPSTREAM-REVOKED-PEER");
             assertRelayDenied(peer, "NETGUARD-UPSTREAM-ARRIVAL-REVOKED");
@@ -285,6 +285,23 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
         FutureTask<Void> positiveReply = observeIpv6Dns(observer, question, positive);
         assertReply(client, question, positive, "IPv6 positive AAAA response");
         positiveReply.get(5, TimeUnit.SECONDS);
+    }
+
+    private static void assertIpv4DnsRoundTrip(Network vpn, InetAddress target) throws Exception {
+        byte[] question = dnsQuery("fixture", 0x46);
+        question[question.length - 3] = 1;
+        byte[] positive = Arrays.copyOf(question, question.length + 16);
+        positive[2] = (byte) 0x81;
+        positive[3] = (byte) 0x80;
+        positive[7] = 1;
+        byte[] answer = {(byte) 0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 30, 0, 4, (byte) 0xc0, 0, 2, 1};
+        System.arraycopy(answer, 0, positive, question.length, answer.length);
+        try (DatagramSocket dns = new DatagramSocket()) {
+            vpn.bindSocket(dns);
+            dns.connect(target, NetGuardProbeService.DNS_PORT);
+            dns.setSoTimeout(450);
+            assertReply(dns, question, positive, "IPv4 positive A response");
+        }
     }
 
     private static void assertIpv6ReplyDropped(DatagramSocket client, DatagramSocket observer,

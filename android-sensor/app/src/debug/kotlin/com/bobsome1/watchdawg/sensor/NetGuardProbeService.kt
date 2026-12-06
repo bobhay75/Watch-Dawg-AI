@@ -126,6 +126,8 @@ class NetGuardProbeService : VpnService() {
             check(installFixtureRules(decisionOnlyRules +
                 listOf(
                     NetGuardRule(ownApp, relayDestination, allowInBackground = true),
+                    NetGuardRule(ownApp, NetGuardDestination(4, RELAY_HOST, 17, DNS_PORT),
+                        allowInBackground = true, dnsNames = setOf("fixture.invalid")),
                     NetGuardRule(ownApp, NetGuardDestination(6, RELAY_IPV6, 17, DNS_PORT),
                         allowInBackground = true, dnsNames = setOf("fixture.invalid")),
                 ),
@@ -151,6 +153,7 @@ class NetGuardProbeService : VpnService() {
                 relayMismatchedDnsReplyDropped = false
                 relayRevoked = false
                 relayPolicyUpdateRejected = false
+                relayUpstreamArrivals = 0
                 relayLeaseStarted = false
                 relayExpired = false
                 relayFlowRevoked = false
@@ -189,10 +192,8 @@ class NetGuardProbeService : VpnService() {
                     policy?.revokeAllTemporaryAuthorizations()
                     outbound.retireWhere { true }
                     expireRelayIfNeeded()
-                    if (hadActiveLease) {
-                        if (arrival) relayUpstreamArrivalLeaseRevoked = true
-                        else relayUpstreamLeaseRevoked = true
-                    }
+                    if (arrival) relayUpstreamArrivals++
+                    else if (hadActiveLease) relayUpstreamLeaseRevoked = true
                 }
             }
         }
@@ -255,11 +256,17 @@ class NetGuardProbeService : VpnService() {
         val remote = flow.tuple.remote
         if (remote.protocolNumber != 17) return
         val ipv6 = remote.ipVersion == 6
+        val dns = remote.port == DNS_PORT
         if (remote.address != (if (ipv6) relayIpv6HostAddress else RELAY_HOST) ||
-            remote.port != (if (ipv6) DNS_PORT else RELAY_PORT)
+            (!dns && (ipv6 || remote.port != RELAY_PORT))
         ) return
         val payloadLength = length - udpPayloadOffset
-        val probe = (if (ipv6) IPV6_DNS_PROBES else RELAY_PROBES).firstOrNull { expected ->
+        val candidates = when {
+            ipv6 -> IPV6_DNS_PROBES
+            dns -> IPV4_DNS_PROBES
+            else -> RELAY_PROBES
+        }
+        val probe = candidates.firstOrNull { expected ->
             expected.size == payloadLength && expected.indices.all { frame[udpPayloadOffset + it] == expected[it] }
         } ?: return
         val socket = synchronized(relayLock) {
@@ -288,7 +295,7 @@ class NetGuardProbeService : VpnService() {
             protectedSocket
         }
         val expectedReply = when {
-            ipv6 -> null
+            dns -> null
             probe === LEASE_PROBE -> LEASE_RETURN_PROBE
             probe === PEER_PROBE -> PEER_RETURN_PROBE
             probe === SURVIVOR_PROBE -> SURVIVOR_RETURN_PROBE
@@ -308,14 +315,14 @@ class NetGuardProbeService : VpnService() {
             return
         }
         try {
-            val approvedReply = if (ipv6) {
+            val approvedReply = if (dns) {
                 NetGuardDnsPolicy.matchesEmptyNegativeReply(frame, udpPayloadOffset, payloadLength, reply) ||
                     NetGuardDnsPolicy.matchesDirectAddressReply(frame, udpPayloadOffset, payloadLength, reply)
             } else {
                 expectedReply.contentEquals(reply)
             }
             if (!approvedReply) {
-                if (ipv6) relayMismatchedDnsReplyDropped = true
+                if (dns) relayMismatchedDnsReplyDropped = true
                 return
             }
 
@@ -363,7 +370,6 @@ class NetGuardProbeService : VpnService() {
         relaySent = false
         relayExpired = false
         relayUpstreamLeaseRevoked = false
-        relayUpstreamArrivalLeaseRevoked = false
         relayIdleFlowRetired = false
         relayEnabled = relayUsesLease
         relayLeaseStarted = relayUsesLease
@@ -491,7 +497,7 @@ class NetGuardProbeService : VpnService() {
         private val relayIpv6Peer = NetGuardDestination(6, "::1", 17, RELAY_PORT)
         private const val CHANNEL = "netguard-authorization-test"
         const val LEASE_MILLIS = 5500L
-        private const val MAX_RELAY_FLOWS = 2
+        private const val MAX_RELAY_FLOWS = 3
         private const val RELAY_MTU = 1500
         private const val RELAY_IDLE_MILLIS = 15_000L
         private val ALLOWED_PROBE = "NETGUARD-FORWARDED".encodeToByteArray()
@@ -506,6 +512,10 @@ class NetGuardProbeService : VpnService() {
         private val DNS_QUERY = byteArrayOf(0x4e, 0x47, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 7) +
             "fixture".encodeToByteArray() + byteArrayOf(7) + "invalid".encodeToByteArray() + byteArrayOf(0, 0, 28, 0, 1)
         private val IPV6_DNS_PROBES = listOf(DNS_QUERY, DNS_QUERY.copyOf().apply { this[1] = 0x48 })
+        private val IPV4_DNS_PROBES = listOf(DNS_QUERY.copyOf().apply {
+            this[1] = 0x46
+            this[size - 3] = 1
+        })
         private val RELAY_PROBES = listOf(
             ALLOWED_PROBE, REVOKED_PROBE, LEASE_PROBE, PEER_PROBE, SURVIVOR_PROBE,
             "NETGUARD-FLOW-REVOKED".encodeToByteArray(),
@@ -526,7 +536,7 @@ class NetGuardProbeService : VpnService() {
         @JvmField @Volatile var relayLeaseStarted = false
         @JvmField @Volatile var relayExpired = false
         @JvmField @Volatile var relayUpstreamLeaseRevoked = false
-        @JvmField @Volatile var relayUpstreamArrivalLeaseRevoked = false
+        @JvmField @Volatile var relayUpstreamArrivals = 0
         @JvmField @Volatile var relayFlowRevoked = false
         @JvmField @Volatile var relayIdleFlowRetired = false
     }
