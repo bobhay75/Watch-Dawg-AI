@@ -71,11 +71,19 @@ internal class NetGuardPolicyTrust(context: Context) {
     fun importPolicy(expectedSigner: String, payload: ByteArray, signature: ByteArray): Long? = synchronized(lock) {
         val enrolled = read() ?: return null
         if (enrolled.fingerprint != expectedSigner) return null
-        val policy = NetGuardPolicy(SystemClock::elapsedRealtime, trustedPolicyKey = enrolled.key,
-            minimumSignedRevision = enrolled.minimumRevision)
-        if (!NetGuardPolicyStore(rules, policy).install(payload, signature)) return null
-        policy.acceptedSignedRevision()
+        val store = openPolicyStore(enrolled)
+        if (!store.install(payload, signature)) return null
+        store.verifiedRevision()
     }
+
+    fun stagedRevision(): Long? = synchronized(lock) {
+        val enrolled = read() ?: return null
+        openPolicyStore(enrolled).verifiedRevision()
+    }
+
+    private fun openPolicyStore(enrollment: Enrollment): NetGuardPolicyStore = NetGuardPolicyStore(rules,
+        NetGuardPolicy(SystemClock::elapsedRealtime, trustedPolicyKey = enrollment.key,
+            minimumSignedRevision = enrollment.minimumRevision))
 
     companion object {
         private val lock = Any()

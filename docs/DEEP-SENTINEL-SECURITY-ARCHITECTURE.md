@@ -117,8 +117,9 @@ fingerprint with the key owner's record before confirming. Android keeps the
 confirmed values in app-private storage outside backups. App-private storage
 replacement can still roll back local files. The same screen can import exact
 signed JSON and its Base64 signature against the enrolled signer and revision
-floor. Imported rules are staged locally for verification. Signer rotation and
-production VPN enforcement remain pending.
+floor. Reopening the signer screen verifies the saved snapshot and shows its
+revision or an integrity error. Signer rotation and production VPN enforcement
+remain pending.
 
 ### TCP tunnel dependency review
 

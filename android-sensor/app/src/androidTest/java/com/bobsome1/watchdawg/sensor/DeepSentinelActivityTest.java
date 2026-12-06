@@ -245,11 +245,22 @@ public final class DeepSentinelActivityTest
             byte[] older = NetGuardPolicy.Companion.signedPayload(41L, java.util.Collections.emptyList());
             byte[] current = NetGuardPolicy.Companion.signedPayload(42L, java.util.Collections.emptyList());
             String fingerprint = stored.getFingerprint();
+            assertNull(reopened.stagedRevision());
             assertNull(reopened.importPolicy(fingerprint, older, signPolicyBytes(original, older)));
             assertNull(reopened.importPolicy(fingerprint, current, signPolicyBytes(replacement, current)));
             assertNull(reopened.importPolicy("0".repeat(64), current, signPolicyBytes(original, current)));
             assertEquals(Long.valueOf(42L), reopened.importPolicy(fingerprint, current, signPolicyBytes(original, current)));
-            assertNull(new NetGuardPolicyTrust(context).importPolicy(fingerprint, current, signPolicyBytes(original, current)));
+            NetGuardPolicyTrust restored = new NetGuardPolicyTrust(context);
+            assertEquals(Long.valueOf(42L), restored.stagedRevision());
+            assertNull(restored.importPolicy(fingerprint, current, signPolicyBytes(original, current)));
+            File snapshot = new File(isolated, "deep-sentinel-netguard-rules-v1");
+            java.nio.file.Files.write(snapshot.toPath(), new byte[] { 1, 2, 3 });
+            try {
+                restored.stagedRevision();
+                fail("A malformed staged policy must report a verification error");
+            } catch (IllegalStateException expected) {
+                assertTrue(snapshot.exists());
+            }
         } finally {
             File[] files = isolated.listFiles();
             if (files != null) {

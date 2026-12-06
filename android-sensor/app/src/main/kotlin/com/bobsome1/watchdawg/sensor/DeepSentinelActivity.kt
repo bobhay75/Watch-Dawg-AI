@@ -399,12 +399,19 @@ class DeepSentinelActivity : Activity() {
 
     private fun showNetGuardPolicyTrust() {
         val trust = NetGuardPolicyTrust(applicationContext)
-        runDashboardTask({ trust.read() }) { enrolled ->
+        runDashboardTask({
+            val enrolled = trust.read()
+            enrolled to enrolled?.let { runCatching { trust.stagedRevision() } }
+        }) { (enrolled, staged) ->
             val content = dashboardScreen("NetGuard policy signer")
             content.line("Save the public key used to verify signed network rules. Outbound filtering is unavailable in this build.")
             if (enrolled != null) {
                 content.line("Signer SHA-256\n${enrolled.fingerprint}")
                 content.line("Minimum policy revision ${enrolled.minimumRevision}")
+                content.line(staged?.fold(
+                    onSuccess = { revision -> if (revision == null) "No signed policy staged" else "Verified staged policy revision $revision" },
+                    onFailure = { "Error · Staged policy could not be verified" }
+                ) ?: "No signed policy staged")
                 content.button("Import signed NetGuard rules") { showNetGuardPolicyImport(trust, enrolled) }
             } else {
                 val key = EditText(this).apply {
