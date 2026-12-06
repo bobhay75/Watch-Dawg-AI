@@ -100,6 +100,7 @@ if [ "$result" -eq 0 ]; then
     result=1
   elif timeout 60s adb install -r -t netguard-fixture/build/outputs/apk/debug/netguard-fixture-debug.apk &&
        timeout 60s adb install -r -t netguard-fixture/build/outputs/apk/androidTest/debug/netguard-fixture-debug-androidTest.apk &&
+       timeout 30s adb shell pm grant --user 0 com.bobsome1.watchdawg.netguardfixture android.permission.CAMERA &&
        timeout 30s adb shell dpm set-device-owner --user 0 "$managed_admin"; then
     timeout --kill-after=10s 90s adb shell am instrument -w \
       -e class com.bobsome1.watchdawg.netguardfixture.ManagedPolicyFixtureTest "$managed_target" \
