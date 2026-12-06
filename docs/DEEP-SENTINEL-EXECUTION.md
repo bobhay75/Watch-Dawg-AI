@@ -16,6 +16,7 @@
 - No changes have been made to `main`, public hosting, production services, release tags, or signing configuration.
 - First implementation milestone is published to the PR branch as `126628e8c211b6d39f02009b7eb8b7914b48704b`. Local Git push was unavailable because no CLI credential is configured; the same tree was published with the connected GitHub Git-data API after verifying the expected branch head.
 - On that commit, GitHub Actions `reference-tests`, `node`, `python`, `evidence`, and repository `test` checks completed successfully. Repository `operations-recovery` and `backend-integration` checks were still running at the last check. These are repository-wide checks, not Android enforcement validation.
+- The follow-up workflow job reported a failure in the existing operations-recovery image scan: the pinned TLS proxy base still contained `busybox`/`ssl_client` 1.37.0-r31 and `libcrypto3`/`libssl3` 3.5.9-r0 even though the scanner reported fixes at 1.37.0-r32 and 3.5.10-r0. The proxy Dockerfile now requests those exact scanner-reported fixed versions; this remediation is awaiting a Docker build and rescan in CI.
 
 ## Completed in this work session
 
@@ -30,6 +31,7 @@
 9. Re-ran the repository Node test command after the changes: **58 passed, 0 failed**; `git diff --check` passed.
 10. Published the validated files to PR #38 at commit `126628e8c211b6d39f02009b7eb8b7914b48704b`; the PR remains open and draft.
 11. Added an Android regression job to the Deep Sentinel workflow. It will run existing Android unit tests, lint, and debug assembly on the next PR commit; no Android checks have run yet.
+12. Investigated the CI failure to its TLS proxy image scan and pinned the listed vulnerable Alpine packages to the fixed versions reported in the workflow log. Docker build and scan verification are pending CI.
 
 The new correlation tests and CI workflow passed GitHub Actions reference tests at commit `126628e8c211b6d39f02009b7eb8b7914b48704b`. The new Android regression job has not run yet. No native capability is implemented by these reference modules.
 
@@ -57,7 +59,7 @@ The new correlation tests and CI workflow passed GitHub Actions reference tests 
 
 ## Next action
 
-Publish the workflow update, inspect the resulting Android baseline checks, and then add a separate native capability/status layer that reports only what Android APIs actually enforce. Do not merge or publish a product release until native build, security, device, and release gates pass.
+Publish the proxy package fix and inspect both Android regression and operations-recovery scan results. If those pass, add a separate native capability/status layer that reports only what Android APIs actually enforce. Do not merge or publish a product release until native build, security, device, and release gates pass.
 
 ## Release gates not yet passed
 
