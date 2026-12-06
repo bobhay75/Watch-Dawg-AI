@@ -102,6 +102,60 @@ if [ "$result" -eq 0 ]; then
   echo "The host observed no probe after screen-off revocation."
 fi
 if [ "$result" -eq 0 ]; then
+  if timeout 60s adb install -r -t app/build/outputs/apk/debug/app-debug.apk &&
+     timeout 60s adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk; then
+    evidence_test=com.bobsome1.watchdawg.sensor.DeepSentinelEvidenceDeviceTest
+    evidence_result="$results_dir/blackbox-export-fixture.txt"
+    timeout --kill-after=10s 90s adb shell am instrument -w \
+      -e class "$evidence_test#testEncryptedRecordRetentionAndSignedExport" \
+      com.bobsome1.watchdawg.sensor.test/android.test.InstrumentationTestRunner | tee "$evidence_result"
+    evidence_status=${PIPESTATUS[0]}
+    if [ "$evidence_status" -ne 0 ] || ! grep -Eq '^OK \(1 test\)[[:space:]]*$' "$evidence_result"; then
+      result=1
+    fi
+  else
+    result=1
+  fi
+fi
+if [ "$result" -eq 0 ]; then
+  for evidence in ci-blackbox-first.json ci-blackbox-retained.json ci-blackbox-key-id; do
+    if ! timeout 15s adb exec-out run-as com.bobsome1.watchdawg.sensor cat "cache/$evidence" > "$fixture_dir/$evidence"; then
+      echo "Could not read the synthetic Android BlackBox export fixture." >&2
+      result=1
+      break
+    fi
+  done
+  if ! timeout 15s adb shell run-as com.bobsome1.watchdawg.sensor rm -f \
+    cache/ci-blackbox-first.json cache/ci-blackbox-retained.json cache/ci-blackbox-key-id; then
+    result=1
+  fi
+fi
+if [ "$result" -eq 0 ]; then
+  node --input-type=module - "$fixture_dir" <<'JS' > "$results_dir/blackbox-offline-verification.txt"
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { verifyPostureExport } from "../deep-sentinel/verify-evidence.mjs";
+
+const read = (name) => readFileSync(join(process.argv[2], `ci-blackbox-${name}`), "utf8");
+const key = read("key-id");
+const first = read("first.json");
+const last = read("retained.json");
+const checkpoint = verifyPostureExport(first, key);
+assert.equal(checkpoint.lastSequence, 1);
+const verified = verifyPostureExport(last, key, { sequence: checkpoint.lastSequence, hash: checkpoint.lastHash });
+assert.equal(verified.firstSequence, 2);
+assert.equal(verified.lastSequence, 3);
+assert.throws(() => verifyPostureExport(first, key, { sequence: checkpoint.lastSequence, hash: checkpoint.lastHash }),
+  /does not extend the checkpoint/);
+console.log("Verified the Android-signed retained export against its earlier checkpoint and rejected replay.");
+JS
+  if [ "$?" -ne 0 ]; then
+    echo "The offline verifier could not authenticate Android's BlackBox exports." >&2
+    result=1
+  fi
+fi
+if [ "$result" -eq 0 ]; then
   credential_result="$results_dir/credential-instrumentation.txt"
   if timeout 60s adb install -r -t netguard-fixture/build/outputs/apk/debug/netguard-fixture-debug.apk &&
      timeout 60s adb install -r -t app/build/outputs/apk/debug/app-debug.apk &&

@@ -2,6 +2,7 @@ package com.bobsome1.watchdawg.sensor;
 
 import android.content.Context;
 import android.content.ContextWrapper;
+import android.os.Build;
 import android.test.InstrumentationTestCase;
 import android.util.Base64;
 
@@ -35,12 +36,13 @@ public final class DeepSentinelEvidenceDeviceTest extends InstrumentationTestCas
             assertFalse(evidence.status(storage).getHasRecords());
             assertEquals(2, evidence.status(storage).getRetention());
             evidence.append(storage, posture);
+            byte[] firstExport = evidence.signedExport(storage);
             evidence.append(storage, posture);
             evidence.append(storage, posture);
             assertEquals(2L, evidence.history(storage).get(0).getSequence());
 
-            JSONObject envelope = new JSONObject(new String(
-                    evidence.signedExport(storage), java.nio.charset.StandardCharsets.UTF_8));
+            byte[] retainedExport = evidence.signedExport(storage);
+            JSONObject envelope = new JSONObject(new String(retainedExport, java.nio.charset.StandardCharsets.UTF_8));
             Signature signature = Signature.getInstance(DeviceIdentity.ALGORITHM);
             signature.initVerify(DeviceIdentity.publicKey());
             signature.update(Base64.decode(envelope.getString("signed_payload"), Base64.NO_WRAP));
@@ -98,6 +100,12 @@ public final class DeepSentinelEvidenceDeviceTest extends InstrumentationTestCas
             } catch (Exception expected) {
                 assertTrue(expected instanceof GeneralSecurityException);
                 assertTrue(java.util.Arrays.equals(altered, Files.readAllBytes(journal.toPath())));
+            }
+            if ("ranchu".equals(Build.HARDWARE) || "goldfish".equals(Build.HARDWARE)) {
+                Files.write(new File(app.getCacheDir(), "ci-blackbox-first.json").toPath(), firstExport);
+                Files.write(new File(app.getCacheDir(), "ci-blackbox-retained.json").toPath(), retainedExport);
+                Files.write(new File(app.getCacheDir(), "ci-blackbox-key-id").toPath(),
+                        DeviceIdentity.keyId().getBytes(java.nio.charset.StandardCharsets.US_ASCII));
             }
         } finally {
             Files.deleteIfExists(journal.toPath());
