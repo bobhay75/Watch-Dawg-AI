@@ -4,6 +4,20 @@ import java.nio.ByteBuffer
 
 /** Encodes one UDP reply from the previously authorized outbound tuple. */
 internal object NetGuardUdpPacket {
+    /** The caller serializes tunnel writes with flow revocation and owns the input payload. */
+    fun writeReply(tuple: NetGuardTransportTuple, payload: ByteArray, mtu: Int,
+        isAuthorized: () -> Boolean, write: (ByteArray) -> Unit): Boolean {
+        if (!isAuthorized()) return false
+        val frame = reply(tuple, payload, mtu) ?: return false
+        try {
+            if (!isAuthorized()) return false
+            write(frame)
+            return true
+        } finally {
+            frame.fill(0)
+        }
+    }
+
     fun reply(tuple: NetGuardTransportTuple, payload: ByteArray, mtu: Int): ByteArray? {
         val remote = tuple.remote
         if (remote.protocolNumber != UDP || remote.port !in 1..65535 || tuple.local.port !in 1..65535) return null

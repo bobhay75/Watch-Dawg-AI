@@ -374,13 +374,10 @@ class NetGuardProbeService : VpnService() {
                     outbound.retireWhere { it == flow }
                     return
                 }
-                val response = NetGuardUdpPacket.reply(flow.tuple, reply, RELAY_MTU) ?: return
-                try {
-                    AndroidNetGuardTun.writeFrame(descriptor.fileDescriptor, response, RELAY_MTU)
-                    relayStage = "reply reinjected"
-                } finally {
-                    response.fill(0)
+                val written = NetGuardUdpPacket.writeReply(flow.tuple, reply, RELAY_MTU, isAuthorized) {
+                    AndroidNetGuardTun.writeFrame(descriptor.fileDescriptor, it, RELAY_MTU)
                 }
+                relayStage = if (written) "reply reinjected" else "reply rejected before tunnel write"
             }
         } finally {
             reply.fill(0)

@@ -3,10 +3,34 @@ package com.bobsome1.watchdawg.sensor
 import java.nio.ByteBuffer
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class NetGuardUdpPacketTest {
+    @Test
+    fun dropsARevokedReplyAndWipesTheEncodedFrameAfterWriteFailure() {
+        val tuple = NetGuardTransportTuple(NetGuardLocalEndpoint("192.0.2.4", 51000),
+            NetGuardDestination(4, "198.51.100.7", 17, 5300))
+        val payload = byteArrayOf(1, 2, 3)
+        var checks = 0
+        assertFalse(NetGuardUdpPacket.writeReply(tuple, payload, 1500, { ++checks == 1 }) {
+            error("Revoked UDP reply reached the tunnel")
+        })
+        assertEquals(2, checks)
+
+        lateinit var attemptedFrame: ByteArray
+        assertThrows(java.io.IOException::class.java) {
+            NetGuardUdpPacket.writeReply(tuple, payload, 1500, { true }) {
+                attemptedFrame = it
+                assertArrayEquals(payload, it.copyOfRange(28, it.size))
+                throw java.io.IOException("Fixture tunnel write failed")
+            }
+        }
+        assertArrayEquals(ByteArray(attemptedFrame.size), attemptedFrame)
+    }
+
     @Test
     fun producesChecksummedRepliesWithTheReversedTupleForBothFamilies() {
         val payload = byteArrayOf(0x57, 0x44, 0x21)
