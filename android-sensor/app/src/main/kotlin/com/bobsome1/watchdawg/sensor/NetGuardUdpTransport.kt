@@ -56,6 +56,18 @@ internal object NetGuardUdpTransport {
     }
 
     /** The caller serializes this send with policy and socket revocation. */
+    fun sendPacket(socket: ProtectedSocket, flow: NetGuardFlowKey, frame: ByteArray, frameLength: Int,
+        isAuthorized: () -> Boolean, peer: NetGuardDestination = flow.tuple.remote): Boolean {
+        val metadata = IpPacketParser.parse(frame, frameLength, strict = true) ?: return false
+        val offset = metadata.udpPayloadOffset ?: return false
+        val (local, remote) = flow.tuple
+        if (metadata.ipVersion != remote.ipVersion || metadata.protocolNumber != remote.protocolNumber ||
+            metadata.sourceAddress != local.address || metadata.sourcePort != local.port ||
+            metadata.destinationAddress != remote.address || metadata.destinationPort != remote.port
+        ) return false
+        return send(socket, peer, frame, offset, frameLength - offset, isAuthorized)
+    }
+
     fun send(socket: ProtectedSocket, destination: NetGuardDestination, packet: ByteArray, offset: Int,
         length: Int, isAuthorized: () -> Boolean): Boolean {
         val maxPayload = if (destination.ipVersion == 4) 65507 else 65527

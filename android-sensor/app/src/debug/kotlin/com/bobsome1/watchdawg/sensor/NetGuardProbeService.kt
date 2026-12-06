@@ -317,7 +317,7 @@ class NetGuardProbeService : VpnService() {
                 null
             } ?: return
             val sent = try {
-                NetGuardUdpTransport.send(protectedSocket, peer, frame, udpPayloadOffset, payloadLength, authorized)
+                NetGuardUdpTransport.sendPacket(protectedSocket, flow, frame, length, authorized, peer)
             } catch (_: IOException) {
                 false
             }

@@ -9,11 +9,38 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NetGuardUdpTransportTest {
     private val destination = NetGuardDestination(4, "127.0.0.1", 17, 5300)
+
+    @Test
+    fun sendsOnlyTheDatagramMatchingTheAuthorizedFlow() {
+        DatagramSocket(0, InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))).use { observer ->
+            observer.soTimeout = 100
+            val peer = destination.copy(port = observer.localPort)
+            val local = NetGuardLocalEndpoint("192.0.2.4", 50_000)
+            val flow = NetGuardFlowKey(NetGuardAppIdentity(10_123, "org.example.udp", "a".repeat(64)),
+                NetGuardTransportTuple(local, peer))
+            val payload = byteArrayOf(1, 2, 3)
+            val outbound = NetGuardTransportTuple(NetGuardLocalEndpoint(peer.address, peer.port),
+                peer.copy(address = local.address, port = local.port))
+            val packet = checkNotNull(NetGuardUdpPacket.reply(outbound, payload, 1500))
+            val socket = checkNotNull(NetGuardUdpTransport.open(peer, 200, { true }) { true })
+            socket.use {
+                val differentFlow = flow.copy(tuple = flow.tuple.copy(local = local.copy(port = 50_001)))
+                assertFalse(NetGuardUdpTransport.sendPacket(socket, differentFlow, packet, packet.size, { true }))
+                assertFalse(NetGuardUdpTransport.sendPacket(socket, flow, packet, packet.size - 1, { true }))
+                val received = DatagramPacket(ByteArray(32), 32)
+                assertThrows(SocketTimeoutException::class.java) { observer.receive(received) }
+                assertTrue(NetGuardUdpTransport.sendPacket(socket, flow, packet, packet.size, { true }))
+                observer.receive(received)
+                assertArrayEquals(payload, received.data.copyOf(received.length))
+            }
+        }
+    }
 
     @Test
     fun upstreamBindingFailureClosesProtectedSocketBeforeConnect() {
