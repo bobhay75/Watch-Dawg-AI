@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <meta name="description" content="Watch-Dawg Deep Sentinel development preview. Review Android security posture and record local evidence.">
+  <title>Deep Sentinel · Watch-Dawg AI</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --background: #11171c;
+      --surface: #19232b;
+      --text: #f1f5f6;
+      --muted: #bac8ce;
+      --accent: #a5d8f3;
+      --line: #41515d;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--background);
+      color: var(--text);
+      font: 1rem/1.6 system-ui, sans-serif;
+    }
+    a { color: var(--accent); text-underline-offset: .2em; }
+    a:focus-visible { outline: .18rem solid var(--accent); outline-offset: .25rem; }
+    header, main, footer { margin-inline: auto; width: min(68rem, calc(100% - 2rem)); }
+    header, footer { padding-block: 1.5rem; }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      flex-wrap: wrap;
+      gap: .5rem 1.5rem;
+      border-bottom: 1px solid var(--line);
+    }
+    nav { display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
+    section { padding-block: clamp(2rem, 5vw, 4rem); border-bottom: 1px solid var(--line); }
+    p { max-width: 66ch; color: var(--muted); }
+    h1, h2, h3, p { margin-block: 0 .8rem; }
+    h1 { font-size: clamp(2.65rem, 8vw, 5.75rem); line-height: 1; letter-spacing: -.055em; }
+    h2 { font-size: clamp(1.55rem, 4vw, 2.25rem); line-height: 1.25; }
+    h3 { font-size: 1.1rem; line-height: 1.4; }
+    .intro { font-size: clamp(1.1rem, 3vw, 1.35rem); }
+    .edition-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: 1rem; }
+    article { background: var(--surface); padding: 1.25rem; border: 1px solid var(--line); border-radius: .65rem; }
+    article p:last-child { margin-bottom: 0; }
+    .skip { position: absolute; top: 1rem; left: 1rem; transform: translateY(-200%); background: var(--surface); padding: .5rem; }
+    .skip:focus { transform: none; }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header>
+    <strong>Watch-Dawg AI</strong>
+    <nav aria-label="Product">
+      <a href="#coverage">Coverage</a>
+      <a href="#availability">Availability</a>
+      <a href="#privacy">Privacy</a>
+      <a href="#support">Support</a>
+    </nav>
+  </header>
+  <main id="main">
+    <section aria-labelledby="title">
+      <h1 id="title">Deep Sentinel</h1>
+      <p class="intro">Review Android security settings in a credential-gated dashboard and record selected posture evidence locally.</p>
+      <p>Development preview. Physical-device acceptance and production release are pending.</p>
+    </section>
+    <section id="coverage" aria-labelledby="coverage-title">
+      <h2 id="coverage-title">Edition coverage</h2>
+      <div class="edition-list">
+        <article>
+          <h3>Consumer · In development</h3>
+          <p>The native dashboard reviews Android-reported accessibility and administrator posture. The preview includes owner-triggered encrypted evidence and a signed export.</p>
+        </article>
+        <article>
+          <h3>Managed · Pending validation</h3>
+          <p>Planned enforcement depends on Android Enterprise enrollment and device-owner authorization.</p>
+        </article>
+        <article>
+          <h3>Hardened · Unsupported</h3>
+          <p>Requires a separately validated AOSP-compatible implementation.</p>
+        </article>
+      </div>
+      <p>System-wide sensor control, a VPN firewall, and emergency lockdown are unavailable in the preview.</p>
+    </section>
+    <section id="availability" aria-labelledby="availability-title">
+      <h2 id="availability-title">Release availability</h2>
+      <p>Production downloads, supported Android versions, and release checksums will appear after device validation and signing. The development build targets Android 15 and requires Android 8 or later and a configured device credential.</p>
+      <a href="https://github.com/bobhay75/Watch-Dawg-AI/pull/38">Follow development on GitHub</a>
+    </section>
+    <section id="privacy" aria-labelledby="privacy-title">
+      <h2 id="privacy-title">Preview privacy</h2>
+      <p>Deep Sentinel's dashboard reads settings locally. Evidence recording requires a deliberate action and captures a timestamp, policy version, credential presence, and counts of enabled accessibility services and active device administrators. Owner-selected retention limits how many records are stored.</p>
+      <p>A signed export identifies the installation and writes to the Android file provider you select. The dashboard requests no credential text, messages, recordings, or screen contents.</p>
+      <a href="https://github.com/bobhay75/Watch-Dawg-AI/tree/deep-sentinel-v1/deep-sentinel#android-dashboard-preview">Read the preview guide</a>
+    </section>
+    <section id="support" aria-labelledby="support-title">
+      <h2 id="support-title">Support and security reports</h2>
+      <p>For preview questions, use the repository issue tracker. Report vulnerabilities privately through the reporting route in the repository security policy.</p>
+      <nav aria-label="Support">
+        <a href="https://github.com/bobhay75/Watch-Dawg-AI/issues">Issue tracker</a>
+        <a href="https://github.com/bobhay75/Watch-Dawg-AI/security/policy">Security policy</a>
+      </nav>
+    </section>
+  </main>
+  <footer>Watch-Dawg AI</footer>
+</body>
+</html>
