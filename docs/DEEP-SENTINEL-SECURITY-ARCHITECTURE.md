@@ -9,7 +9,7 @@ Deep Sentinel is currently a local Android posture dashboard with explicit capab
 | Tier | Current state | Enforcement boundary |
 | --- | --- | --- |
 | Consumer | Preview | Reads Android-reported settings on demand; secure-window protection applies only to Deep Sentinel's own screen. |
-| Managed | Test preview | A separate test build includes camera, screen capture, location sharing, and per-app microphone restrictions. MicLock dashboard instrumentation and physical-device acceptance remain pending. |
+| Managed | Test preview | A separate test build includes camera, screen capture, location sharing, and per-app microphone restrictions. The MicLock dashboard apply-and-clear flow passed on Android 15 in an emulator. Physical-device acceptance remains pending. |
 | Hardened | Unsupported | No AOSP image, system service, SELinux policy, or kernel integration is implemented or validated. |
 
 Every capability is labeled Enforced, Monitoring only, Disabled, Unsupported, Unverified, or Error based on the available evidence. A status shown for one boundary does not imply coverage of another boundary.
