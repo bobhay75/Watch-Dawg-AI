@@ -183,7 +183,7 @@ The new correlation tests and CI workflow passed GitHub Actions reference tests 
 
 ## Next action
 
-Verify the policy and attribution regression suites after the JVM protocol fix, then test `ConnectivityManager.getConnectionOwnerUid` against actual tuples captured by an active VpnService. Extend the pinned HEV fixture to TCP/DNS, consent and readiness, teardown-on-revoke, fail-closed behavior, and IPv4/IPv6 leak checks. Maintain NetGuard as Unsupported until end-to-end enforcement is verified. Integrate the pending Pixel 7 Pro results. Managed enforcement, signing, physical acceptance and production distribution remain open.
+Inspect the current API 35 VPN fixture run, then verify the active-VpnService owner UID assertions for both IPv4 and IPv6 UDP. Extend the pinned HEV fixture to TCP/DNS, teardown-on-revoke, fail-closed behavior, and IPv4/IPv6 leak checks. Integrate the verified attribution resolver into a forwarding path with explicit enforcement boundaries. Maintain NetGuard as Unsupported until end-to-end enforcement is verified. Integrate the pending Pixel 7 Pro results. Managed enforcement, signing, physical acceptance and production distribution remain open.
 
 ## Release gates not yet passed
 
@@ -212,7 +212,6 @@ Verify the policy and attribution regression suites after the JVM protocol fix, 
 - Hosted Android unit validation at `ab0209f` reported 107 passing tests and one failure: the JVM Android stub returned zero for `OsConstants.IPPROTO_TCP`, so a test expected the protocol number but received zero. The resolver now uses the packet's already-validated protocol number (TCP 6 or UDP 17), and the parser explicitly checks the IP address string is non-null. Rerun is pending.
 - On the rerun at `add38d9`, the JVM test suite passed but lint rejected the API 29 owner lookup in a min-26 app. Added a `Build.VERSION.SDK_INT` guard and an API 29 annotation around the call. Full CI rerun is pending.
 - Active-VpnService instrumentation and OS-generated tuple matching remain open. The resolver is not yet wired to the native tunnel or policy engine. NetGuard remains Unsupported.
-- This owner lookup may support Consumer per-app attribution on supported Android versions, but is not yet wired to the native tunnel or policy engine. NetGuard remains Unsupported.
 
 ## Android VPN consent and scoped routing fixture
 
@@ -221,3 +220,4 @@ Verify the policy and attribution regression suites after the JVM protocol fix, 
 - The preceding native Android socket-pair fixture passed alongside three dashboard instrumentation tests on API 35 at `ec183e7` (run 47618071059). All 103 local JVM tests and six hosted workflows passed at that commit.
 - Next action is to inspect the hosted API 35 result for the new platform VPN fixture and fix any failures before adding active VPN UID verification. This fixture does not enable NetGuard in Watch-Dawg Sensor.
 - Hosted API 35 run 47618988345 at `4f8757e` passed the reference tests, dashboard instrumentation and native socket-pair test. The new VPN test passed the consent cancellation and approval steps but failed on the first TUN packet length assertion (76 bytes, expected 48 for the IPv4 UDP probe). The test now reads until it finds the expected IP version, UDP protocol, destination and port, with a five-second deadline, then verifies exact length and fixture bytes. Hosted retest is required for dual-stack capture and teardown. Local Watch-Dawg Sensor validation at `4f8757e` passed all 109 JVM tests, lint and debug assembly.
+- Added an OS flow-owner assertion to the emulator fixture: while the test UDP socket remains open and its packet is captured from the active VPN interface, query `ConnectivityManager.getConnectionOwnerUid` with that packet's local/remote tuple and compare the UID to the app process UID for both address families. This validates Android's attribution handoff, not production policy enforcement. Hosted result is pending.

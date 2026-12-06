@@ -9,6 +9,7 @@ import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.os.Build;
 import android.os.ParcelFileDescriptor;
+import android.os.Process;
 import android.os.SystemClock;
 import android.system.Os;
 import android.system.OsConstants;
@@ -22,6 +23,7 @@ import android.widget.Button;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
@@ -62,8 +64,8 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
             NetworkCapabilities capabilities = connectivity.getNetworkCapabilities(fixtureNetwork);
             assertNotNull(capabilities);
             assertTrue(capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN));
-            assertCaptured(tunnel, fixtureNetwork, FixtureVpnService.IPV4_DESTINATION, 16, 20);
-            assertCaptured(tunnel, fixtureNetwork, FixtureVpnService.IPV6_DESTINATION, 24, 40);
+            assertCaptured(connectivity, tunnel, fixtureNetwork, FixtureVpnService.IPV4_DESTINATION, 16, 20);
+            assertCaptured(connectivity, tunnel, fixtureNetwork, FixtureVpnService.IPV6_DESTINATION, 24, 40);
 
             click(activity, "Stop fixture VPN");
             assertTrue("The fixture VPN did not stop", awaitVpn(connectivity, false));
@@ -130,7 +132,7 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
         return false;
     }
 
-    private static void assertCaptured(ParcelFileDescriptor tunnel, Network network,
+    private static void assertCaptured(ConnectivityManager connectivity, ParcelFileDescriptor tunnel, Network network,
             String destination, int addressOffset, int transportOffset) throws Exception {
         InetAddress target = InetAddress.getByName(destination);
         byte[] targetAddress = target.getAddress();
@@ -157,6 +159,14 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
                 if (port == PORT) {
                     assertEquals(transportOffset + 8 + PROBE.length, length);
                     assertTrue(Arrays.equals(PROBE, Arrays.copyOfRange(packet, transportOffset + 8, length)));
+                    int localPort = ((packet[transportOffset] & 255) << 8)
+                            | (packet[transportOffset + 1] & 255);
+                    InetAddress local = InetAddress.getByAddress(
+                            Arrays.copyOfRange(packet, version == 4 ? 12 : 8, addressOffset));
+                    int owner = connectivity.getConnectionOwnerUid(OsConstants.IPPROTO_UDP,
+                            new InetSocketAddress(local, localPort), new InetSocketAddress(target, port));
+                    assertEquals("Android must attribute the active VPN tuple to the app socket",
+                            Process.myUid(), owner);
                     return;
                 }
             }
