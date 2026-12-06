@@ -179,6 +179,22 @@ list only Android's libc, libm, and libdl as dynamic dependencies. This is
 static binary evidence. Android loader and package alignment still require
 testing on a 16 KiB device.
 
+The pinned Android makefile compiles the tunnel and SOCKS core into the
+shared object and links three static libraries. These are the Git revisions
+and license paths in that source tree.
+
+| Component | Git revision | License path |
+| --- | --- | --- |
+| HEV Socks5 Tunnel | `75dbc1e9ace6c70d3d1b94df7c283efe1de7effc` | `LICENSE` |
+| HEV Socks5 Core | `b43fa857fb39c854da01d13bc55eded66b4f4a3b` | `src/core/LICENSE` |
+| HEV Task System | `ded55c412b3951bc7decb5cb3b9135701e762998` | `third-part/hev-task-system/LICENSE` |
+| lwIP | `8115cd6150ab32500db3d4d8bd8ad7ec6648534c` | `third-part/lwip/LICENSE` |
+| YAML | `0c82efd10dc67b9e7f159d2c7f5d1dc3c1b5bc11` | `third-part/yaml/LICENSE` |
+
+The Android makefile provides the source dependency inventory. The AAR's
+checksum identifies the prebuilt archive used in testing. Reproducing its
+native binaries from the pinned source remains a separate verification step.
+
 The pinned source contains MIT terms for the tunnel, its core, the task
 system, and the YAML library, plus BSD three-clause terms for lwIP.
 Android build files carry Apache 2.0 notices. The downloaded AAR contains no
