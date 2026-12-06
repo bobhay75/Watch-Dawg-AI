@@ -29,6 +29,10 @@ if [[ "$actual_pin" != "$apk_pin" ]]; then
   echo 'APK signer does not match the approved certificate or there are multiple signers.' >&2
   exit 1
 fi
+if grep -Eiq '^Signer #[0-9]+ certificate DN:.*CN=Android Debug([,[:space:]]|$)' <<< "$signer_report"; then
+  echo 'The Android Debug certificate is reserved for test APKs.' >&2
+  exit 1
+fi
 echo 'APK signature matches the approved certificate'
 
 "$java" "$script_dir/VerifyBundleSigner.java" "$2" "$bundle_pin"
@@ -44,7 +48,7 @@ if ! grep -Fxq "sdkVersion:'$min_sdk'" <<< "$apk_manifest" ||
 fi
 apk_xml=$("${AAPT:-aapt}" dump xmltree "$1" AndroidManifest.xml)
 if grep -Eq 'application-debuggable' <<< "$apk_manifest" ||
-   grep -Eq 'android:testOnly.*0xffffffff|NetGuardProbeService|DeepSentinelAdminReceiver|FixtureNotificationListener' <<< "$apk_xml"; then
+   grep -Eq 'android:testOnly.*0xffffffff|NetGuardProbeService|NetGuardOwnerVpnService|DeepSentinelAdminReceiver|FixtureNotificationListener' <<< "$apk_xml"; then
   echo 'APK contains debug or test-only application settings or components.' >&2
   exit 1
 fi
@@ -64,7 +68,7 @@ if [[ "$bundle_min_sdk" != "$min_sdk" || "$bundle_target_sdk" != "$target_sdk" ]
   exit 1
 fi
 bundle_xml=$("$java" -jar "$bundletool" dump manifest --bundle="$2")
-if grep -Eq 'android:(debuggable|testOnly)="true"|NetGuardProbeService|DeepSentinelAdminReceiver|FixtureNotificationListener' <<< "$bundle_xml"; then
+if grep -Eq 'android:(debuggable|testOnly)="true"|NetGuardProbeService|NetGuardOwnerVpnService|DeepSentinelAdminReceiver|FixtureNotificationListener' <<< "$bundle_xml"; then
   echo 'App Bundle contains debug or test-only application settings or components.' >&2
   exit 1
 fi

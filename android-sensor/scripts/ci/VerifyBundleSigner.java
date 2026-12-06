@@ -1,6 +1,7 @@
 import java.io.InputStream;
 import java.security.CodeSigner;
 import java.security.MessageDigest;
+import java.security.cert.X509Certificate;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.Locale;
@@ -33,7 +34,11 @@ class VerifyBundleSigner {
                 if (signers == null || signers.length != 1) {
                     throw new SecurityException("Bundle entry must have one verified signer: " + entry.getName());
                 }
-                var signingCert = signers[0].getSignerCertPath().getCertificates().get(0);
+                var signingCert = (X509Certificate) signers[0].getSignerCertPath().getCertificates().get(0);
+                if (signingCert.getSubjectX500Principal().getName().matches(
+                        "(?i)(?:.*,)?CN=Android Debug(?:,.*)?")) {
+                    throw new SecurityException("The Android Debug certificate is reserved for test bundles");
+                }
                 String actual = HexFormat.of().formatHex(digest.digest(signingCert.getEncoded()));
                 if (!args[1].equals(actual)) {
                     throw new SecurityException("Bundle signer does not match the approved certificate");
