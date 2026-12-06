@@ -198,6 +198,11 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
                         () -> NetGuardProbeService.relayIdleFlowRetired && NetGuardProbeService.relayLeaseStarted);
                 assertReply(peer, "NETGUARD-LEASE-PEER", "NETGUARD-PEER-RETURN");
             }
+            getInstrumentation().runOnMainSync(() -> activity.startService(
+                    new Intent(service).setAction(NetGuardProbeService.REVOKE_WITH_BAD_SIGNATURE)));
+            awaitRelayState("The corrupt replacement signature must be rejected",
+                    () -> NetGuardProbeService.relayPolicyUpdateRejected);
+            assertRelayDenied(peer, "NETGUARD-POLICY-REJECTED".getBytes(StandardCharsets.US_ASCII), "VPN_NOT_READY");
         }
     }
 

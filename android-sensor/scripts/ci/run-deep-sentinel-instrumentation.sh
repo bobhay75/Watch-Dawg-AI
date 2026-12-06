@@ -57,6 +57,10 @@ if [ -f "$fixture_dir/screen-off" ] || [ -f "$fixture_dir/screen-off-peer" ]; th
   echo "The host received a probe after screen-off revoked the relay leases" >&2
   result=1
 fi
+if [ -f "$fixture_dir/policy-rejected" ]; then
+  echo "A relay probe escaped after a signed policy update failed." >&2
+  result=1
+fi
 if [ -f "$fixture_dir/upstream-revoked" ] || [ -f "$fixture_dir/upstream-revoked-peer" ]; then
   echo "The host received a probe after upstream-loss revocation" >&2
   result=1

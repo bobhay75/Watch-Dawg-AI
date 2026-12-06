@@ -41,6 +41,7 @@ class NetGuardProbeService : VpnService() {
     private var policy: NetGuardPolicy? = null
     private var fixtureSigningKey: KeyPair? = null
     private var fixturePolicyRevision = 0L
+    @Volatile private var fixturePolicyReady = false
     private var decisionOnlyRules = emptyList<NetGuardRule>()
     private val relayLock = Any()
     private var relayEnabled = false
@@ -79,8 +80,8 @@ class NetGuardProbeService : VpnService() {
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        if (intent?.action == REVOKE_RELAY) {
-            closeRelay()
+        if (intent?.action == REVOKE_RELAY || intent?.action == REVOKE_WITH_BAD_SIGNATURE) {
+            closeRelay(intent.action == REVOKE_WITH_BAD_SIGNATURE)
             return START_NOT_STICKY
         }
         if (intent?.action == START_RELAY_LEASE) {
@@ -121,6 +122,7 @@ class NetGuardProbeService : VpnService() {
                     NetGuardRule(ownApp, NetGuardDestination(6, RELAY_IPV6, 17, DNS_PORT), allowInBackground = true),
                 ),
             ))
+            fixturePolicyReady = true
             val descriptor = checkNotNull(Builder()
                 .setSession("NetGuard authorization test")
                 .setMtu(RELAY_MTU)
@@ -140,13 +142,15 @@ class NetGuardProbeService : VpnService() {
                 relayOversizedReplyDropped = false
                 relayMismatchedDnsReplyDropped = false
                 relayRevoked = false
+                relayPolicyUpdateRejected = false
                 relayLeaseStarted = false
                 relayExpired = false
                 relayFlowRevoked = false
             }
             val gate = NetGuardPacketGate(identity, policy,
                 isVpnReady = {
-                    tunnel === descriptor && AndroidVpnPosture.read(connectivity) == AndroidVpnPosture.VPN
+                    fixturePolicyReady && tunnel === descriptor &&
+                        AndroidVpnPosture.read(connectivity) == AndroidVpnPosture.VPN
                 },
                 isDeviceUnlocked = ::isDeviceAvailable,
                 isForeground = { it.uid == Process.myUid() && isOwnAppForeground() },
@@ -329,7 +333,7 @@ class NetGuardProbeService : VpnService() {
     private fun startFixtureLease(primaryPort: Int, peerPort: Int) = synchronized(relayLock) {
         val probePolicy = policy ?: return@synchronized
         val identity = relayApp ?: return@synchronized
-        if (relayEnabled || tunnel == null || primaryPort == peerPort) return@synchronized
+        if (!fixturePolicyReady || relayEnabled || tunnel == null || primaryPort == peerPort) return@synchronized
         val connectivity = getSystemService(ConnectivityManager::class.java)
         val vpnReady = AndroidVpnPosture.read(connectivity) == AndroidVpnPosture.VPN
         // The debug test supplies the authentication decision. The production owner gate is separate.
@@ -374,16 +378,20 @@ class NetGuardProbeService : VpnService() {
         expireRelayIfNeeded()
     }
 
-    private fun closeRelay() {
+    private fun closeRelay(corruptSignature: Boolean) {
         synchronized(relayLock) {
+            fixturePolicyReady = false
             closeRelaySocket()
             policy?.revokeAllTemporaryAuthorizations()
-            relayRevoked = installFixtureRules(decisionOnlyRules)
+            val accepted = installFixtureRules(decisionOnlyRules, corruptSignature)
+            fixturePolicyReady = accepted
+            relayRevoked = accepted
+            relayPolicyUpdateRejected = !accepted
         }
     }
 
     /** Signs only the synthetic rules generated in this emulator fixture. */
-    private fun installFixtureRules(rules: List<NetGuardRule>): Boolean {
+    private fun installFixtureRules(rules: List<NetGuardRule>, corruptSignature: Boolean = false): Boolean {
         val engine = policy ?: return false
         val keys = fixtureSigningKey ?: return false
         val revision = fixturePolicyRevision + 1
@@ -395,6 +403,7 @@ class NetGuardProbeService : VpnService() {
                 sign()
             }
         }.getOrNull() ?: return false
+        if (corruptSignature) signature[0] = 0
         if (!engine.installEncodedSignedRules(payload, signature)) return false
         fixturePolicyRevision = revision
         return true
@@ -414,6 +423,7 @@ class NetGuardProbeService : VpnService() {
         val descriptor = tunnel
         tunnel = null
         synchronized(relayLock) {
+            fixturePolicyReady = false
             policy?.revokeAllTemporaryAuthorizations()
             closeRelaySocket()
             policy = null
@@ -446,6 +456,7 @@ class NetGuardProbeService : VpnService() {
     companion object {
         const val STOP = "com.bobsome1.watchdawg.sensor.STOP_NETGUARD_PROBE"
         const val REVOKE_RELAY = "com.bobsome1.watchdawg.sensor.REVOKE_NETGUARD_RELAY"
+        const val REVOKE_WITH_BAD_SIGNATURE = "com.bobsome1.watchdawg.sensor.REVOKE_NETGUARD_BAD_SIGNATURE"
         const val START_RELAY_LEASE = "com.bobsome1.watchdawg.sensor.START_NETGUARD_RELAY_LEASE"
         const val REVOKE_FIXTURE_FLOW = "com.bobsome1.watchdawg.sensor.REVOKE_NETGUARD_FIXTURE_FLOW"
         const val LOCAL_PORT = "local_port"
@@ -485,6 +496,7 @@ class NetGuardProbeService : VpnService() {
             "NETGUARD-EXPIRED".encodeToByteArray(), "NETGUARD-EXPIRED-PEER".encodeToByteArray(),
             "NETGUARD-SCREEN-OFF".encodeToByteArray(), "NETGUARD-SCREEN-OFF-PEER".encodeToByteArray(),
             "NETGUARD-UPSTREAM-REVOKED".encodeToByteArray(), "NETGUARD-UPSTREAM-REVOKED-PEER".encodeToByteArray(),
+            "NETGUARD-POLICY-REJECTED".encodeToByteArray(),
         )
         @JvmField @Volatile var lastDecision: String? = null
         @JvmField @Volatile var relayOversizedReplyDropped = false
@@ -492,6 +504,7 @@ class NetGuardProbeService : VpnService() {
         @JvmField @Volatile var relaySent = false
         @JvmField @Volatile var relayOutboundPayloadBytes = 0L
         @JvmField @Volatile var relayRevoked = false
+        @JvmField @Volatile var relayPolicyUpdateRejected = false
         @JvmField @Volatile var relayLeaseStarted = false
         @JvmField @Volatile var relayExpired = false
         @JvmField @Volatile var relayUpstreamLeaseRevoked = false
