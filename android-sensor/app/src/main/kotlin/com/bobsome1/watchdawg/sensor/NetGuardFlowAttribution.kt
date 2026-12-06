@@ -1,5 +1,6 @@
 package com.bobsome1.watchdawg.sensor
 
+import android.annotation.TargetApi
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.os.Build
@@ -95,7 +96,12 @@ internal class AndroidNetGuardIdentitySource(
     override val sdkInt: Int = Build.VERSION.SDK_INT,
 ) : NetGuardIdentitySource {
     override fun ownerUid(tuple: NetGuardSocketTuple): Int {
-        if (sdkInt < 29) return Process.INVALID_UID
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return Process.INVALID_UID
+        return ownerUidApi29(tuple)
+    }
+
+    @TargetApi(Build.VERSION_CODES.Q)
+    private fun ownerUidApi29(tuple: NetGuardSocketTuple): Int {
         return connectivity.getConnectionOwnerUid(tuple.protocol, tuple.local, tuple.remote)
     }
 
