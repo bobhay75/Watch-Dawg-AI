@@ -235,10 +235,18 @@ if [ "$result" -eq 0 ]; then
       printf 'Approved and mismatched-reply DNS fixtures reached the host. Denied-name DNS absent.\n' \
         >> "$results_dir/netguard-owner-host.txt"
     fi
-    if [ ! -f "$fixture_dir/owner-vpn-leased-probe" ] || [ ! -f "$fixture_dir/owner-vpn-lease-expiry" ] ||
+    if [ ! -f "$fixture_dir/owner-vpn-leased-probe" ] || [ ! -f "$fixture_dir/owner-vpn-lease-cancellation" ] ||
+       [ ! -f "$fixture_dir/owner-vpn-lease-expiry" ] ||
        [ ! -f "$fixture_dir/owner-vpn-lease-late-reply" ] || [ -f "$fixture_dir/owner-vpn-before-lease" ] ||
        [ -f "$fixture_dir/owner-vpn-after-lease" ]; then
       echo "The host did not observe the expected socket-specific VPN lease behavior." >&2
+      for marker in owner-vpn-leased-probe owner-vpn-lease-cancellation owner-vpn-lease-expiry \
+        owner-vpn-lease-late-reply owner-vpn-before-lease owner-vpn-after-lease; do
+        observation=absent
+        if [ -f "$fixture_dir/$marker" ]; then observation=observed; fi
+        printf '%s: %s\n' "$marker" "$observation" |
+          tee -a "$results_dir/netguard-owner-host.txt" >&2
+      done
       result=1
     else
       printf 'The host observed the owner-authorized UDP probe and the expiry trial, sent the late echo, and observed neither unleased attempt.\n' \
