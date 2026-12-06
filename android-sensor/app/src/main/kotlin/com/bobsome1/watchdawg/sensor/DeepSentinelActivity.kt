@@ -18,6 +18,8 @@ import android.content.pm.PackageInfo
 import android.database.ContentObserver
 import android.hardware.camera2.CameraManager
 import android.location.LocationManager
+import android.media.AudioManager
+import android.media.AudioRecordingConfiguration
 import android.hardware.display.DisplayManager
 import android.net.ConnectivityManager
 import android.net.Network
@@ -84,6 +86,7 @@ class DeepSentinelActivity : Activity() {
     private var debuggingObserver: ContentObserver? = null
     private var locationReceiver: BroadcastReceiver? = null
     private var cameraAvailabilityCallback: CameraManager.AvailabilityCallback? = null
+    private var audioRecordingCallback: AudioManager.AudioRecordingCallback? = null
     private var removeAccessibilityObserver: (() -> Unit)? = null
     private var previousDebugging: GhostWatchDebugging? = null
     private var credentialRequest: CredentialRequest? = null
@@ -149,6 +152,7 @@ class DeepSentinelActivity : Activity() {
         stopDebuggingObservation()
         stopLocationObservation()
         stopCameraAvailabilityObservation()
+        stopAudioRecordingObservation()
         stopAccessibilityObservation()
         previousDebugging = null
         previousSubscriptions = null
@@ -268,6 +272,7 @@ class DeepSentinelActivity : Activity() {
         stopDebuggingObservation()
         stopLocationObservation()
         stopCameraAvailabilityObservation()
+        stopAudioRecordingObservation()
         stopAccessibilityObservation()
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1106,11 +1111,14 @@ class DeepSentinelActivity : Activity() {
             val content = dashboardScreen("Sensor permission review")
             content.line("Monitoring only. Grants apply to packages visible to this Android user. " +
                 "UIDs can be shared. Signer fingerprints identify certificates reported by Android. " +
-                "Live sensor use and enforcement are unavailable.")
+                "Per-app live sensor attribution and enforcement are unavailable.")
             content.line("Android administrator camera policy · ${review.cameraPolicy}")
             val cameraAvailability = content.line("Camera availability · Unverified · Waiting for Android")
             startCameraAvailabilityObservation(cameraAvailability)
             content.line("Availability provides no app identity. An unavailable camera may be busy or inaccessible.")
+            val audioActivity = content.line("Audio recording activity · Unverified · Waiting for Android")
+            startAudioRecordingObservation(audioActivity)
+            content.line("Android reports recording configurations without app identity or audio. Coverage can vary by device.")
             content.heading("Android location settings")
             val locationStatus = content.line(readLocationStatus())
             startLocationObservation(locationStatus)
@@ -1183,6 +1191,39 @@ class DeepSentinelActivity : Activity() {
         val callback = cameraAvailabilityCallback ?: return
         cameraAvailabilityCallback = null
         runCatching { getSystemService(CameraManager::class.java)?.unregisterAvailabilityCallback(callback) }
+    }
+
+    private fun startAudioRecordingObservation(status: TextView) {
+        val manager = getSystemService(AudioManager::class.java)
+        if (manager == null || !packageManager.hasSystemFeature(PackageManager.FEATURE_MICROPHONE)) {
+            status.text = "Audio recording activity · Unsupported on this device"
+            return
+        }
+        fun report(count: Int): String =
+            "Audio recording activity · Monitoring only · Android reports $count visible configurations"
+
+        val callback = object : AudioManager.AudioRecordingCallback() {
+            override fun onRecordingConfigChanged(configs: List<AudioRecordingConfiguration>) {
+                if (audioRecordingCallback === this && status.isAttachedToWindow && isUnlocked()) {
+                    status.text = report(configs.size)
+                }
+            }
+        }
+        audioRecordingCallback = callback
+        try {
+            manager.registerAudioRecordingCallback(callback, handler)
+            status.text = manager.activeRecordingConfigurations?.let { report(it.size) }
+                ?: "Audio recording activity · Unverified · Waiting for Android"
+        } catch (_: RuntimeException) {
+            stopAudioRecordingObservation()
+            status.text = "Audio recording activity · Error · Android observation unavailable"
+        }
+    }
+
+    private fun stopAudioRecordingObservation() {
+        val callback = audioRecordingCallback ?: return
+        audioRecordingCallback = null
+        runCatching { getSystemService(AudioManager::class.java)?.unregisterAudioRecordingCallback(callback) }
     }
 
     private fun startLocationObservation(status: TextView) {
