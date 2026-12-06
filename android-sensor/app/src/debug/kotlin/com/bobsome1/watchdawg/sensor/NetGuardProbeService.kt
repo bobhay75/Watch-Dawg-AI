@@ -183,9 +183,22 @@ class NetGuardProbeService : VpnService() {
             .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
             .build()
         val callback = object : ConnectivityManager.NetworkCallback() {
+            private val usable = mutableMapOf<Network, Boolean>()
+
             override fun onAvailable(network: Network) = revokeUpstreamFlows(arrival = true)
 
-            override fun onLost(network: Network) = revokeUpstreamFlows(arrival = false)
+            override fun onLost(network: Network) {
+                usable.remove(network)
+                revokeUpstreamFlows(arrival = false)
+            }
+
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                val currentlyUsable = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
+                    (Build.VERSION.SDK_INT < 28 ||
+                        capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED))
+                val previous = usable.put(network, currentlyUsable)
+                if (previous != null && previous != currentlyUsable) revokeUpstreamFlows(arrival = false)
+            }
 
             private fun revokeUpstreamFlows(arrival: Boolean) {
                 if (upstreamCallback !== this) return
