@@ -7,6 +7,7 @@ import android.app.KeyguardManager;
 import android.app.UiAutomation;
 import android.app.admin.DevicePolicyManager;
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.os.Build;
@@ -14,6 +15,7 @@ import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
 import android.os.Process;
 import android.os.SystemClock;
+import android.provider.Settings;
 import android.telephony.SubscriptionInfo;
 import android.telephony.SubscriptionManager;
 import android.test.ActivityInstrumentationTestCase2;
@@ -165,12 +167,17 @@ public final class DeepSentinelActivityTest
             assertEquals(0, remainingDashboardSeconds(activity));
             assertTrue(dashboardHasText(activity, "Unlock with Android screen lock"));
             authenticateDashboard(activity, ui);
+            getInstrumentation().runOnMainSync(() -> activity.startActivity(new Intent(Settings.ACTION_SETTINGS)));
+            awaitSettingsFocus(ui);
+            assertTrue(dashboardHasText(activity, "Unlock with Android screen lock"));
+            assertEquals(0, remainingDashboardSeconds(activity));
+            runShell(ui, "input keyevent KEYCODE_BACK");
+            await("The paused dashboard must regain focus", () -> dashboardHasFocus(activity));
+            authenticateDashboard(activity, ui);
+
             tapDashboardButton(activity, "Review network activity");
             tapDashboardButton(activity, "Review VPN in Android Settings");
-            await("The dashboard must hand focus to Android Settings", () -> {
-                AccessibilityNodeInfo root = ui.getRootInActiveWindow();
-                return root != null && "com.android.settings".equals(String.valueOf(root.getPackageName()));
-            });
+            awaitSettingsFocus(ui);
             assertTrue(dashboardHasText(activity, "Unlock with Android screen lock"));
             runShell(ui, "input keyevent KEYCODE_BACK");
             await("The dashboard must regain focus when leaving Settings",
@@ -313,6 +320,13 @@ public final class DeepSentinelActivityTest
                 focus.contains("BiometricPrompt"));
         // Wait for SystemUI to finish installing the credential input view after the focus change.
         ui.waitForIdle(400, 3000);
+    }
+
+    private static void awaitSettingsFocus(UiAutomation ui) {
+        await("The dashboard must hand focus to Android Settings", () -> {
+            AccessibilityNodeInfo root = ui.getRootInActiveWindow();
+            return root != null && "com.android.settings".equals(String.valueOf(root.getPackageName()));
+        });
     }
 
     private boolean dashboardHasFocus(DeepSentinelActivity activity) {

@@ -81,10 +81,10 @@ class DeepSentinelActivity : Activity() {
         if (isUnlocked()) showDashboard() else showLockedDashboard()
     }
 
-    override fun onStop() {
+    override fun onPause() {
         gateKeeper.background(pendingExport != null)
         showLockedDashboard()
-        super.onStop()
+        super.onPause()
     }
 
     override fun onDestroy() {
