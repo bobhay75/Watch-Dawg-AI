@@ -32,10 +32,10 @@ import java.util.concurrent.RejectedExecutionException
 class NetGuardOwnerVpnService : VpnService() {
     private val lock = Any()
     @Volatile private var tunnel: ParcelFileDescriptor? = null
+    private data class UpstreamRouteSnapshot(val peer: InetAddress, val routes: Set<RouteInfo>)
     private data class UpstreamExchange(
         val socket: NetGuardUdpTransport.ProtectedSocket,
-        val peer: InetAddress,
-        val routes: Set<RouteInfo>,
+        val route: UpstreamRouteSnapshot,
     )
 
     private val activeSockets = mutableMapOf<NetGuardFlowKey, UpstreamExchange>()
@@ -268,7 +268,7 @@ class NetGuardOwnerVpnService : VpnService() {
                 synchronized(lock) {
                     if (network != upstream || tunnel !== descriptor) return
                     for (active in activeSockets.values) {
-                        if (AndroidUpstreamRoute.matchingRoutes(links, active.peer) != active.routes) {
+                        if (AndroidUpstreamRoute.matchingRoutes(links, active.route.peer) != active.route.routes) {
                             active.socket.close()
                         }
                     }
@@ -289,16 +289,22 @@ class NetGuardOwnerVpnService : VpnService() {
     private fun queueExchange(descriptor: ParcelFileDescriptor, upstream: Network, gate: NetGuardPacketGate,
         frame: ByteArray, length: Int, flow: NetGuardFlowKey, payloadOffset: Int) {
         synchronized(lock) {
-            if (tunnel !== descriptor) return
-            if (pendingFlows.size >= MAX_PARALLEL_EXCHANGES || !pendingFlows.add(flow)) {
+            if (tunnel !== descriptor || !upstreamAvailable(upstream)) return
+            if (pendingFlows.size >= MAX_PARALLEL_EXCHANGES || flow in pendingFlows) {
                 NetGuardVpnStartRequest.recordBusyDrop()
                 return
             }
+            val destination = flow.tuple.remote
+            val peer = NetGuardIpLiteral.parse(destination.address, destination.ipVersion) ?: return
+            val routes = AndroidUpstreamRoute.matchingRoutes(connectivity.getLinkProperties(upstream), peer)
+            if (routes.isEmpty()) return
+            val route = UpstreamRouteSnapshot(peer, routes)
+            pendingFlows.add(flow)
             val workFrame = frame.copyOf(length)
             try {
                 udpWorkers.execute {
                     try {
-                        exchange(descriptor, upstream, gate, workFrame, length, flow, payloadOffset)
+                        exchange(descriptor, upstream, gate, workFrame, length, flow, payloadOffset, route)
                     } catch (_: Exception) {
                         failTunnel(descriptor)
                     } finally {
@@ -315,21 +321,18 @@ class NetGuardOwnerVpnService : VpnService() {
     }
 
     private fun exchange(descriptor: ParcelFileDescriptor, upstream: Network, gate: NetGuardPacketGate,
-        frame: ByteArray, length: Int, flow: NetGuardFlowKey, payloadOffset: Int) {
+        frame: ByteArray, length: Int, flow: NetGuardFlowKey, payloadOffset: Int, route: UpstreamRouteSnapshot) {
         val remote = flow.tuple.remote
-        val peer = NetGuardIpLiteral.parse(remote.address, remote.ipVersion) ?: return
-        val routes = AndroidUpstreamRoute.matchingRoutes(connectivity.getLinkProperties(upstream), peer)
         val authorized = {
-            routes.isNotEmpty() && tunnel === descriptor && gate.inspect(frame, length).flow == flow &&
-                upstreamAvailable(upstream) &&
-                AndroidUpstreamRoute.matchingRoutes(connectivity.getLinkProperties(upstream), peer) == routes
+            tunnel === descriptor && gate.inspect(frame, length).flow == flow && upstreamAvailable(upstream) &&
+                AndroidUpstreamRoute.matchingRoutes(connectivity.getLinkProperties(upstream), route.peer) == route.routes
         }
         val current = synchronized(lock) {
             try {
                 NetGuardUdpTransport.open(remote, UPSTREAM_TIMEOUT_MILLIS, authorized, ::protect) {
                     upstream.bindSocket(it)
                     true
-                }?.also { activeSockets[flow] = UpstreamExchange(it, peer, routes) }
+                }?.also { activeSockets[flow] = UpstreamExchange(it, route) }
             } catch (_: IOException) {
                 null
             }
