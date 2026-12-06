@@ -67,6 +67,10 @@ the test installation.
 
 ### Pixel 7 Pro preview acceptance
 
+For the Consumer dashboard checklist, use the [debug-signed Android test APK
+and checksum](https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47669312995/artifacts/15996202861).
+Verify `app-debug.apk` against the included `SHA256SUMS` before installation.
+
 Use a test installation and a device with a known screen-lock credential.
 If an existing installation uses a different signing certificate, use a
 separate test device or preserve its local evidence before replacing it.
