@@ -27,7 +27,6 @@ import android.system.StructPollfd
 import android.util.AtomicFile
 import java.io.File
 import java.io.IOException
-import java.net.DatagramSocket
 import java.net.SocketTimeoutException
 import java.security.KeyPair
 import java.security.KeyPairGenerator
@@ -49,7 +48,7 @@ class NetGuardProbeService : VpnService() {
     private val relayLock = Any()
     private var relayEnabled = false
     private var relayUsesLease = false
-    private val outbound = NetGuardFlowTable<DatagramSocket>(MAX_RELAY_FLOWS, RELAY_IDLE_MILLIS,
+    private val outbound = NetGuardFlowTable<NetGuardUdpTransport.ProtectedSocket>(MAX_RELAY_FLOWS, RELAY_IDLE_MILLIS,
         SystemClock::elapsedRealtime)
     private var relayApp: NetGuardAppIdentity? = null
     private val screenOffReceiver = object : BroadcastReceiver() {

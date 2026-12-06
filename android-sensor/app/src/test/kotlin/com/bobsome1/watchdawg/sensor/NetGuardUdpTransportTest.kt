@@ -17,17 +17,20 @@ class NetGuardUdpTransportTest {
 
     @Test
     fun protectsBeforeBindingAndConnectsToTheExactNumericPeer() {
+        lateinit var raw: DatagramSocket
         val socket = checkNotNull(NetGuardUdpTransport.open(destination, 200, { true }) {
             assertFalse(it.isBound)
             assertFalse(it.isConnected)
+            raw = it
             true
         })
         socket.use {
-            assertTrue(it.isConnected)
-            assertEquals(destination.address, it.inetAddress.hostAddress)
-            assertEquals(destination.port, it.port)
-            assertEquals(200, it.soTimeout)
+            assertTrue(raw.isConnected)
+            assertEquals(destination.address, raw.inetAddress.hostAddress)
+            assertEquals(destination.port, raw.port)
+            assertEquals(200, raw.soTimeout)
         }
+        assertTrue(raw.isClosed)
     }
 
     @Test
@@ -123,9 +126,8 @@ class NetGuardUdpTransportTest {
                 true
             })
             socket.use {
-                assertEquals(InetSocketAddress(address, peer.localPort), it.remoteSocketAddress)
                 val payload = byteArrayOf(4, 5, 6)
-                it.send(DatagramPacket(payload, payload.size))
+                assertTrue(NetGuardUdpTransport.send(it, target, payload, 0, payload.size) { true })
                 val inbound = DatagramPacket(ByteArray(payload.size + 1), payload.size + 1)
                 peer.receive(inbound)
                 assertArrayEquals(payload, inbound.data.copyOf(inbound.length))
@@ -162,14 +164,22 @@ class NetGuardUdpTransportTest {
     fun dropsOversizedRepliesInsteadOfReturningTheValidPrefix() {
         val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
         DatagramSocket(0, loopback).use { peer ->
-            val socket = checkNotNull(NetGuardUdpTransport.open(destination.copy(port = peer.localPort), 1000, { true }) { true })
+            lateinit var raw: DatagramSocket
+            val socket = checkNotNull(NetGuardUdpTransport.open(destination.copy(port = peer.localPort), 1000, { true }) {
+                raw = it
+                true
+            })
             socket.use {
                 val payload = byteArrayOf(1, 2, 3)
                 val oversized = payload + byteArrayOf(4, 5)
-                peer.send(DatagramPacket(oversized, oversized.size, loopback, socket.localPort))
+                peer.send(DatagramPacket(oversized, oversized.size, loopback, raw.localPort))
                 assertNull(NetGuardUdpTransport.receive(socket, payload.size))
-                peer.send(DatagramPacket(payload, payload.size, loopback, socket.localPort))
+                peer.send(DatagramPacket(payload, payload.size, loopback, raw.localPort))
                 assertArrayEquals(payload, NetGuardUdpTransport.receive(socket, payload.size))
+                raw.disconnect()
+                assertNull(NetGuardUdpTransport.receive(socket, payload.size))
+                assertFalse(NetGuardUdpTransport.send(socket, destination.copy(port = peer.localPort),
+                    payload, 0, payload.size) { true })
             }
         }
     }

@@ -1,17 +1,26 @@
 package com.bobsome1.watchdawg.sensor
 
+import java.io.Closeable
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetSocketAddress
 
 /** Opens a single peer socket with the VPN exemption applied before bind or connect. */
 internal object NetGuardUdpTransport {
+    sealed interface ProtectedSocket : Closeable
+
+    private class PeerSocket(val socket: DatagramSocket, val peer: InetSocketAddress) : ProtectedSocket {
+        override fun close() = socket.close()
+
+        fun isConnectedToPeer(): Boolean = !socket.isClosed && socket.isConnected && socket.remoteSocketAddress == peer
+    }
+
     fun open(
         destination: NetGuardDestination,
         timeoutMillis: Int,
         isAuthorized: () -> Boolean,
         protect: (DatagramSocket) -> Boolean,
-    ): DatagramSocket? {
+    ): ProtectedSocket? {
         if (timeoutMillis <= 0) return null
         val peer = peerAddress(destination) ?: return null
         if (!isAuthorized()) return null
@@ -27,7 +36,7 @@ internal object NetGuardUdpTransport {
                 socket.close()
                 return null
             }
-            return socket
+            return PeerSocket(socket, peer)
         } catch (error: Exception) {
             socket.close()
             throw error
@@ -35,13 +44,14 @@ internal object NetGuardUdpTransport {
     }
 
     /** The caller serializes this send with policy and socket revocation. */
-    fun send(socket: DatagramSocket, destination: NetGuardDestination, packet: ByteArray, offset: Int,
+    fun send(socket: ProtectedSocket, destination: NetGuardDestination, packet: ByteArray, offset: Int,
         length: Int, isAuthorized: () -> Boolean): Boolean {
         val maxPayload = if (destination.ipVersion == 4) 65507 else 65527
         if (offset < 0 || length !in 0..maxPayload || offset > packet.size - length) return false
         val peer = peerAddress(destination) ?: return false
-        if (socket.isClosed || !socket.isConnected || socket.remoteSocketAddress != peer || !isAuthorized()) return false
-        socket.send(DatagramPacket(packet, offset, length, peer))
+        val protected = socket as? PeerSocket ?: return false
+        if (protected.peer != peer || !protected.isConnectedToPeer() || !isAuthorized()) return false
+        protected.socket.send(DatagramPacket(packet, offset, length, peer))
         return true
     }
 
@@ -52,13 +62,17 @@ internal object NetGuardUdpTransport {
     }
 
     /** Discards a datagram that cannot fit without truncation. */
-    fun receive(socket: DatagramSocket, maxPayloadBytes: Int): ByteArray? {
+    fun receive(socket: ProtectedSocket, maxPayloadBytes: Int): ByteArray? {
         require(maxPayloadBytes in 0..65527)
+        val protected = socket as? PeerSocket ?: return null
+        if (!protected.isConnectedToPeer()) return null
         val buffer = ByteArray(maxPayloadBytes + 1)
         val reply = DatagramPacket(buffer, buffer.size)
         return try {
-            socket.receive(reply)
-            if (reply.length > maxPayloadBytes) null else buffer.copyOf(reply.length)
+            protected.socket.receive(reply)
+            if (!protected.isConnectedToPeer() || reply.socketAddress != protected.peer || reply.length > maxPayloadBytes) {
+                null
+            } else buffer.copyOf(reply.length)
         } finally {
             buffer.fill(0)
         }
