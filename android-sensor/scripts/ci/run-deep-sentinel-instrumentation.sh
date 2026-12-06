@@ -61,7 +61,8 @@ if [ -f "$fixture_dir/policy-rejected" ] || [ -f "$fixture_dir/policy-recovered-
   echo "A relay probe escaped during signed policy rejection or recovery." >&2
   result=1
 fi
-if [ -f "$fixture_dir/upstream-revoked" ] || [ -f "$fixture_dir/upstream-revoked-peer" ]; then
+if [ -f "$fixture_dir/upstream-revoked" ] || [ -f "$fixture_dir/upstream-revoked-peer" ] ||
+   [ -f "$fixture_dir/upstream-arrival-revoked" ]; then
   echo "The host received a probe after upstream-loss revocation" >&2
   result=1
 fi

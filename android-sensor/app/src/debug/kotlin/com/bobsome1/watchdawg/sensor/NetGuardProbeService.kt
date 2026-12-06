@@ -170,18 +170,21 @@ class NetGuardProbeService : VpnService() {
             .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
             .build()
         val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) = revokeUpstreamFlows()
+            override fun onAvailable(network: Network) = revokeUpstreamFlows(arrival = true)
 
-            override fun onLost(network: Network) = revokeUpstreamFlows()
+            override fun onLost(network: Network) = revokeUpstreamFlows(arrival = false)
 
-            private fun revokeUpstreamFlows() {
+            private fun revokeUpstreamFlows(arrival: Boolean) {
                 if (upstreamCallback !== this) return
                 synchronized(relayLock) {
                     val hadActiveLease = relayUsesLease && (policy?.activeTemporaryAuthorizationCount() ?: 0) > 0
                     policy?.revokeAllTemporaryAuthorizations()
                     outbound.retireWhere { true }
                     expireRelayIfNeeded()
-                    if (hadActiveLease) relayUpstreamLeaseRevoked = true
+                    if (hadActiveLease) {
+                        if (arrival) relayUpstreamArrivalLeaseRevoked = true
+                        else relayUpstreamLeaseRevoked = true
+                    }
                 }
             }
         }
@@ -355,6 +358,7 @@ class NetGuardProbeService : VpnService() {
         relaySent = false
         relayExpired = false
         relayUpstreamLeaseRevoked = false
+        relayUpstreamArrivalLeaseRevoked = false
         relayIdleFlowRetired = false
         relayEnabled = relayUsesLease
         relayLeaseStarted = relayUsesLease
@@ -501,6 +505,7 @@ class NetGuardProbeService : VpnService() {
             "NETGUARD-EXPIRED".encodeToByteArray(), "NETGUARD-EXPIRED-PEER".encodeToByteArray(),
             "NETGUARD-SCREEN-OFF".encodeToByteArray(), "NETGUARD-SCREEN-OFF-PEER".encodeToByteArray(),
             "NETGUARD-UPSTREAM-REVOKED".encodeToByteArray(), "NETGUARD-UPSTREAM-REVOKED-PEER".encodeToByteArray(),
+            "NETGUARD-UPSTREAM-ARRIVAL-REVOKED".encodeToByteArray(),
             "NETGUARD-POLICY-REJECTED".encodeToByteArray(),
             "NETGUARD-POLICY-RECOVERED-NO-LEASE".encodeToByteArray(),
         )
@@ -514,6 +519,7 @@ class NetGuardProbeService : VpnService() {
         @JvmField @Volatile var relayLeaseStarted = false
         @JvmField @Volatile var relayExpired = false
         @JvmField @Volatile var relayUpstreamLeaseRevoked = false
+        @JvmField @Volatile var relayUpstreamArrivalLeaseRevoked = false
         @JvmField @Volatile var relayFlowRevoked = false
         @JvmField @Volatile var relayIdleFlowRetired = false
     }

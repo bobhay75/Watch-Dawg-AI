@@ -178,12 +178,17 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
                 runShell(ui, "cmd wifi set-wifi-enabled disabled");
                 awaitRelayState("Wi-Fi must disappear and an active lease must be revoked before expiry",
                         () -> !hasWifi(connectivity) && NetGuardProbeService.relayUpstreamLeaseRevoked);
+                startLeases(activity, service, sender, peer);
+                assertFalse("The lease must be live before restoring Wi-Fi",
+                        NetGuardProbeService.relayUpstreamArrivalLeaseRevoked);
             } finally {
                 runShell(ui, "cmd wifi set-wifi-enabled enabled");
             }
-            awaitRelayState("Wi-Fi must be restored after the upstream-loss test", () -> hasWifi(connectivity));
+            awaitRelayState("Wi-Fi must return and upstream arrival must revoke the new lease before expiry",
+                    () -> hasWifi(connectivity) && NetGuardProbeService.relayUpstreamArrivalLeaseRevoked);
             assertRelayDenied(sender, "NETGUARD-UPSTREAM-REVOKED");
             assertRelayDenied(peer, "NETGUARD-UPSTREAM-REVOKED-PEER");
+            assertRelayDenied(peer, "NETGUARD-UPSTREAM-ARRIVAL-REVOKED");
 
             try (DatagramSocket retiring = new DatagramSocket()) {
                 vpn.bindSocket(retiring);

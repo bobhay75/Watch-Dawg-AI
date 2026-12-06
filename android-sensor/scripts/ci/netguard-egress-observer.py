@@ -27,6 +27,7 @@ probes = {
     b"NETGUARD-SCREEN-OFF-PEER": "screen-off-peer",
     b"NETGUARD-UPSTREAM-REVOKED": "upstream-revoked",
     b"NETGUARD-UPSTREAM-REVOKED-PEER": "upstream-revoked-peer",
+    b"NETGUARD-UPSTREAM-ARRIVAL-REVOKED": "upstream-arrival-revoked",
     b"NETGUARD-POLICY-REJECTED": "policy-rejected",
     b"NETGUARD-POLICY-RECOVERED-NO-LEASE": "policy-recovered-no-lease",
 }
