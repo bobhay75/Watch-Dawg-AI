@@ -8,6 +8,7 @@ import android.app.KeyguardManager
 import android.app.admin.DevicePolicyManager
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -26,6 +27,7 @@ import android.os.Process
 import android.os.SystemClock
 import android.provider.Settings
 import android.provider.Telephony
+import android.service.notification.NotificationListenerService
 import android.telecom.TelecomManager
 import android.telephony.SubscriptionManager
 import android.view.Window
@@ -502,14 +504,15 @@ class DeepSentinelActivity : Activity() {
 
     private fun showCommunicationPosture() {
         runDashboardTask({
-            readVisiblePermissionGrants(
+            val grants = readVisiblePermissionGrants(
                 linkedMapOf(
                     "Read SMS permission" to Manifest.permission.READ_SMS,
                     "Receive SMS permission" to Manifest.permission.RECEIVE_SMS,
                     "Send SMS permission" to Manifest.permission.SEND_SMS,
                 ),
             )
-        }) { grants ->
+            grants to readNotificationListenerDeclarations()
+        }) { (grants, listeners) ->
             val content = dashboardScreen("Communication posture")
             content.line("Monitoring only. Android reports default apps and permission grants for visible " +
                 "packages in this user. This review reads no calls or messages.")
@@ -539,12 +542,32 @@ class DeepSentinelActivity : Activity() {
             content.button("Review default apps in Android Settings") {
                 openSettings(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
             }
+            content.heading("Notification listener declarations")
+            content.line(listeners)
+            content.line("Review actual notification access grants in Android Settings.")
             content.button("Review notification access in Android Settings") {
                 openSettings(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
             }
             content.line("Carrier forwarding, linked devices and independent modem activity · Unsupported")
             content.button("Return to dashboard") { showDashboard() }
         }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun readNotificationListenerDeclarations(): String = observe {
+        val intent = Intent(NotificationListenerService.SERVICE_INTERFACE)
+        packageManager.queryIntentServices(intent, 0)
+            .mapNotNull { result ->
+                val service = result.serviceInfo ?: return@mapNotNull null
+                if (service.permission != Manifest.permission.BIND_NOTIFICATION_LISTENER_SERVICE) {
+                    return@mapNotNull null
+                }
+                ComponentName(service.packageName, service.name).flattenToShortString()
+            }
+            .distinct()
+            .sorted()
+            .joinToString("\n")
+            .ifEmpty { "Android reports no visible enabled apps declaring a notification listener service." }
     }
 
     private fun readSubscriptionPosture(): String {

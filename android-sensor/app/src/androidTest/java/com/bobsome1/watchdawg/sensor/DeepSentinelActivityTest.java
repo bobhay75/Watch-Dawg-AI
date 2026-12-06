@@ -132,6 +132,8 @@ public final class DeepSentinelActivityTest
             awaitDashboardText(activity, "Read SMS permission");
             assertTrue(dashboardHasTextContaining(activity, "Default phone app · "));
             assertTrue(dashboardHasTextContaining(activity, "System phone app · "));
+            awaitDashboardText(activity, "Notification listener declarations");
+            awaitDashboardText(activity, "Review actual notification access grants in Android Settings.");
             assertTrue(activity.getPackageManager().hasSystemFeature(PackageManager.FEATURE_TELEPHONY));
             awaitDashboardText(activity, "Disabled · Allow phone state access to review active SIM counts");
             assertFalse(dashboardHasTextContaining(activity, "visible active subscriptions"));
