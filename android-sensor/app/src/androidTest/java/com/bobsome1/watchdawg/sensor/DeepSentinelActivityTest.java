@@ -1203,11 +1203,8 @@ public final class DeepSentinelActivityTest
     private void verifyDeadboltAcrossProcessPhase(boolean stage) throws Exception {
         assertTrue("Use only the disposable Android emulator",
                 "ranchu".equals(Build.HARDWARE) || "goldfish".equals(Build.HARDWARE));
-        DeepSentinelActivity activity = getActivity();
-        KeyguardManager keyguard = activity.getSystemService(KeyguardManager.class);
+        KeyguardManager keyguard = getInstrumentation().getTargetContext().getSystemService(KeyguardManager.class);
         assertEquals("The recovery process must reuse the staged Android credential", !stage, keyguard.isDeviceSecure());
-        awaitDashboardText(activity, stage ? "Unlock with Android screen lock" : "Deadbolt is active");
-        assertEquals(0, remainingDashboardSeconds(activity));
         UiAutomation ui = getInstrumentation().getUiAutomation();
         AccessibilityServiceInfo info = ui.getServiceInfo();
         info.flags |= AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
@@ -1217,6 +1214,9 @@ public final class DeepSentinelActivityTest
         try {
             if (stage) runShell(ui, "locksettings set-pin " + FIXTURE_PIN);
             assertTrue(keyguard.isDeviceSecure());
+            DeepSentinelActivity activity = getActivity();
+            awaitDashboardText(activity, stage ? "Unlock with Android screen lock" : "Deadbolt is active");
+            assertEquals(0, remainingDashboardSeconds(activity));
             await("The dashboard must have focus before requesting the Android credential",
                     () -> dashboardHasFocus(activity));
             authenticateDashboard(activity, ui);
