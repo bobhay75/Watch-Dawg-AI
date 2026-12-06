@@ -18,6 +18,10 @@ android {
         versionName = "0.3.1-survival-preview"
 
         testInstrumentationRunner = "android.test.InstrumentationTestRunner"
+        if (providers.gradleProperty("deepSentinelExcludeCredentialFixture").isPresent) {
+            testInstrumentationRunnerArguments["notAnnotation"] =
+                "com.bobsome1.watchdawg.sensor.DeviceCredentialFixture"
+        }
     }
 
     buildTypes {

@@ -51,6 +51,7 @@ public final class DeepSentinelActivityTest
         });
     }
 
+    @DeviceCredentialFixture
     public void testDashboardLockRequiresFreshDeviceCredential() throws Exception {
         assertTrue("Use only the disposable Android emulator",
                 "ranchu".equals(Build.HARDWARE) || "goldfish".equals(Build.HARDWARE));

@@ -29,7 +29,9 @@ done
 [ -f "$fixture_dir/ready" ] || exit 1
 adb logcat -c
 
+credential_annotation=com.bobsome1.watchdawg.sensor.DeviceCredentialFixture
 timeout --kill-after=20s 8m gradle --no-daemon --stacktrace "-PnetGuardFixtureAar=$fixture_aar" \
+  -PdeepSentinelExcludeCredentialFixture \
   :netguard-fixture:installCompetitor :app:connectedDebugAndroidTest :netguard-fixture:connectedDebugAndroidTest
 result=$?
 if [ "$result" -eq 124 ] || [ "$result" -eq 137 ]; then
@@ -72,6 +74,21 @@ if [ "$result" -eq 0 ]; then
   echo "The host observed the authorized relay probe and no probe after revocation."
   echo "The host observed both leased relay flows on separate sockets and no probe after expiry."
   echo "Selective revocation left the other flow on its original socket."
+fi
+if [ "$result" -eq 0 ]; then
+  credential_result="$results_dir/credential-instrumentation.txt"
+  if timeout 60s adb install -r -t app/build/outputs/apk/debug/app-debug.apk &&
+     timeout 60s adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk; then
+    timeout --kill-after=10s 90s adb shell am instrument -w -e annotation "$credential_annotation" \
+      com.bobsome1.watchdawg.sensor.test/android.test.InstrumentationTestRunner | tee "$credential_result"
+    credential_status=${PIPESTATUS[0]}
+    if [ "$credential_status" -ne 0 ] || ! grep -Eq '^OK \(1 test\)[[:space:]]*$' "$credential_result"; then
+      echo "The required device credential fixture did not pass." >&2
+      result=1
+    fi
+  else
+    result=1
+  fi
 fi
 if [ "$result" -ne 0 ]; then
   adb logcat -d -v brief -s SentinelCredentialTest:I | tee "$results_dir/credential-test-progress.txt" || true
