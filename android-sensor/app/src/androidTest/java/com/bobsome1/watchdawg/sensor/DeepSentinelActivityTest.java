@@ -496,6 +496,7 @@ public final class DeepSentinelActivityTest
                 awaitDashboardText(activity, "Watch-Dawg recording visibility · Unsupported on this Android version");
             }
             assertTrue(dashboardHasTextContaining(activity, "Availability does not confirm screen sharing."));
+            verifyLiveDebuggingSetting(activity, ui);
             tapDashboardButton(activity, "Return to dashboard");
             Log.i(CREDENTIAL_TEST_TAG, "Checking lock on communications view");
             tapDashboardButton(activity, "Review communication posture");
@@ -600,6 +601,25 @@ public final class DeepSentinelActivityTest
             Log.i(CREDENTIAL_TEST_TAG, "Removing disposable emulator credential");
             runShell(ui, "locksettings clear --old " + FIXTURE_PIN);
             assertFalse("The fixture credential must be removed", keyguard.isDeviceSecure());
+        }
+    }
+
+    private void verifyLiveDebuggingSetting(DeepSentinelActivity activity, UiAutomation ui) throws Exception {
+        String setting = "development_settings_enabled";
+        String original = runShell(ui, "settings get global " + setting).trim();
+        assertTrue("Expected an Android debugging setting or an absent value",
+                original.equals("0") || original.equals("1") || original.equals("null"));
+        String first = original.equals("1") ? "1" : "0";
+        String replacement = first.equals("1") ? "0" : "1";
+        try {
+            runShell(ui, "settings put global " + setting + " " + first);
+            awaitDashboardText(activity, "Developer options · " + (first.equals("1") ? "Enabled" : "Disabled"));
+            runShell(ui, "settings put global " + setting + " " + replacement);
+            awaitDashboardText(activity, "Developer options · " + (replacement.equals("1") ? "Enabled" : "Disabled"));
+            awaitDashboardText(activity, "Android reported a change to Developer options.");
+        } finally {
+            if (original.equals("null")) runShell(ui, "settings delete global " + setting);
+            else runShell(ui, "settings put global " + setting + " " + original);
         }
     }
 

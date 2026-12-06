@@ -15,6 +15,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.PackageInfo
+import android.database.ContentObserver
 import android.location.LocationManager
 import android.hardware.display.DisplayManager
 import android.net.ConnectivityManager
@@ -79,6 +80,8 @@ class DeepSentinelActivity : Activity() {
     private var dashboardTaskInProgress = false
     private var defaultNetworkCallback: ConnectivityManager.NetworkCallback? = null
     private var screenRecordingCallback: Consumer<Int>? = null
+    private var debuggingObserver: ContentObserver? = null
+    private var previousDebugging: GhostWatchDebugging? = null
     private var credentialRequest: CredentialRequest? = null
     private val activeVpnProbe = AtomicReference<NetGuardVpnStartRequest.ProbeLease?>()
     private var probeCountdownLabel: TextView? = null
@@ -136,6 +139,8 @@ class DeepSentinelActivity : Activity() {
         stopDefaultNetworkObservation()
         stopSubscriptionObservation()
         stopScreenRecordingObservation()
+        stopDebuggingObservation()
+        previousDebugging = null
         previousSubscriptions = null
         previousCommunicationRoles = null
         unregisterReceiver(screenOff)
@@ -250,6 +255,7 @@ class DeepSentinelActivity : Activity() {
         stopDefaultNetworkObservation()
         stopSubscriptionObservation()
         stopScreenRecordingObservation()
+        stopDebuggingObservation()
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(24), dp(20), dp(24))
@@ -1196,8 +1202,16 @@ class DeepSentinelActivity : Activity() {
             openSettings(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
         }
         content.heading("Debugging settings")
-        content.line("Developer options · " + readGlobalToggle(Settings.Global.DEVELOPMENT_SETTINGS_ENABLED))
-        content.line("ADB debugging setting · " + readGlobalToggle(Settings.Global.ADB_ENABLED))
+        val developerOptions = content.line("")
+        val adb = content.line("")
+        val changed = content.line("").apply { visibility = View.GONE }
+        if (!observeDebuggingSettings(developerOptions, adb, changed)) {
+            content.line("Unverified · Android could not subscribe to live debugging settings")
+        }
+        content.line("Active debugging sessions · Unsupported")
+        content.button("Review Developer options in Android Settings") {
+            openSettings(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+        }
         content.button("Return to dashboard") { showDashboard() }
     }
 
@@ -1393,12 +1407,49 @@ class DeepSentinelActivity : Activity() {
         else "Monitoring only · Android reports no administrator restriction"
     }
 
-    private fun readGlobalToggle(setting: String) = observe {
-        when (Settings.Global.getString(contentResolver, setting)) {
-            "1" -> "Enabled"
-            "0" -> "Disabled"
-            else -> "Unverified · Not reported"
+    private fun observeDebuggingSettings(developerOptions: TextView, adb: TextView, changed: TextView): Boolean {
+        fun readSetting(name: String): GhostWatchDebugging.State = try {
+            GhostWatchDebugging.parse(Settings.Global.getString(contentResolver, name))
+        } catch (_: SecurityException) {
+            GhostWatchDebugging.State.ERROR
         }
+
+        fun refresh() {
+            val current = GhostWatchDebugging(
+                readSetting(Settings.Global.DEVELOPMENT_SETTINGS_ENABLED),
+                readSetting(Settings.Global.ADB_ENABLED),
+            )
+            developerOptions.text = "Developer options · ${current.developerOptions.label}"
+            adb.text = "ADB debugging setting · ${current.adb.label}"
+            val changes = current.changedSettings(previousDebugging)
+            previousDebugging = current
+            if (changes.isNotEmpty()) {
+                changed.text = "Android reported a change to ${changes.joinToString(" and ")}."
+                changed.visibility = View.VISIBLE
+            }
+        }
+
+        val observer = object : ContentObserver(handler) {
+            override fun onChange(selfChange: Boolean) {
+                if (debuggingObserver !== this || !developerOptions.isAttachedToWindow || !isUnlocked()) return
+                refresh()
+            }
+        }
+        debuggingObserver = observer
+        val registered = runCatching {
+            for (setting in listOf(Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, Settings.Global.ADB_ENABLED)) {
+                contentResolver.registerContentObserver(Settings.Global.getUriFor(setting), false, observer)
+            }
+        }.isSuccess
+        if (!registered) stopDebuggingObservation()
+        refresh()
+        return registered
+    }
+
+    private fun stopDebuggingObservation() {
+        val observer = debuggingObserver ?: return
+        debuggingObserver = null
+        runCatching { contentResolver.unregisterContentObserver(observer) }
     }
 
     private fun enabledAccessibilityServices() = getSystemService(AccessibilityManager::class.java)

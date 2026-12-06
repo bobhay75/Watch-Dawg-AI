@@ -31,6 +31,11 @@ active recording while the authenticated screen-protection review is open.
 The app receives a visibility state and never reads recorded screen contents.
 This indication is excluded from the evidence journal and exports.
 
+The remote-access review can observe changes to Android's Developer options
+and ADB configuration while the review is visible and unlocked. It does not
+read debugging traffic or identify connected clients. The configuration
+observations stay in memory and are excluded from evidence storage and exports.
+
 ## Local records and retention
 
 BlackBox adds an entry when you choose **Record current posture**. The entry includes its sequence, device timestamp, policy version, whether a device credential is configured, and counts of enabled accessibility services and active device administrators. The journal is encrypted with an Android Keystore-backed key and lives in the app's no-backup storage.
