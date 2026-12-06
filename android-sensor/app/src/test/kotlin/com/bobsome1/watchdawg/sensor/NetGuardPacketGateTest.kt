@@ -10,9 +10,10 @@ class NetGuardPacketGateTest {
     fun idleFlowIsRetiredWhenAndroidReportsADifferentSigner() {
         val app = NetGuardAppIdentity(10123, "org.example.probe", "a".repeat(64))
         var installedIdentity = app
+        var owner = app.uid
         val identity = object : NetGuardIdentitySource {
             override val sdkInt = 35
-            override fun ownerUid(tuple: NetGuardSocketTuple) = error("No packet under inspection")
+            override fun ownerUid(tuple: NetGuardSocketTuple) = owner
             override fun identityForUid(uid: Int) = installedIdentity
             override fun hasAmbiguousUid(uid: Int) = false
         }
@@ -22,6 +23,11 @@ class NetGuardPacketGateTest {
         val policy = NetGuardPolicy({ 1L })
         val gate = NetGuardPacketGate(identity, policy, { true }, { true }, { true })
         assertTrue(policy.authorizeTemporarily(app, remote, 5000, true, true, true, true, local))
+        assertTrue(gate.mayKeepTemporaryFlow(flow))
+
+        owner = app.uid + 1
+        assertFalse(gate.mayKeepTemporaryFlow(flow))
+        owner = app.uid
         assertTrue(gate.mayKeepTemporaryFlow(flow))
 
         installedIdentity = app.copy(signerSha256 = "b".repeat(64))

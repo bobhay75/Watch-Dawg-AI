@@ -53,7 +53,7 @@ internal class NetGuardPacketGate(
             policy.revokeAppTemporaryAuthorizations(app)
             return false
         }
-        return mayKeepFlows() &&
+        return NetGuardFlowAttribution.stillOwns(flow, identity) && mayKeepFlows() &&
             policy.hasTemporaryFlowAuthorization(app, flow.tuple.remote, flow.tuple.local)
     }
 

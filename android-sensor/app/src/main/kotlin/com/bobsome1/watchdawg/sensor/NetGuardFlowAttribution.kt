@@ -63,17 +63,24 @@ internal object NetGuardFlowAttribution {
 
     private fun IpPacketParser.Metadata.toSocketTuple(): NetGuardSocketTuple? {
         if (fragmented || ipVersion !in setOf(4, 6) || protocolNumber !in setOf(TCP, UDP)) return null
-        val localPort = sourcePort?.takeIf { it in 1..65535 } ?: return null
-        val remotePort = destinationPort?.takeIf { it in 1..65535 } ?: return null
-        val localAddress = NetGuardIpLiteral.parse(sourceAddress, ipVersion) ?: return null
-        val remoteAddress = NetGuardIpLiteral.parse(destinationAddress, ipVersion) ?: return null
-        return NetGuardSocketTuple(
-            // The IP protocol numbers are 6 (TCP) and 17 (UDP); use these on the packet
-            // values directly instead of Android's unit-test stub constants.
-            protocol = protocolNumber,
-            local = InetSocketAddress(localAddress, localPort),
-            remote = InetSocketAddress(remoteAddress, remotePort),
+        return socketTuple(
+            NetGuardLocalEndpoint(sourceAddress, sourcePort ?: return null),
+            NetGuardDestination(ipVersion, destinationAddress, protocolNumber, destinationPort ?: return null),
         )
+    }
+
+    fun stillOwns(flow: NetGuardFlowKey, source: NetGuardIdentitySource): Boolean {
+        if (source.sdkInt < 29) return false
+        val tuple = socketTuple(flow.tuple.local, flow.tuple.remote) ?: return false
+        return runCatching { source.ownerUid(tuple) == flow.app.uid }.getOrDefault(false)
+    }
+
+    private fun socketTuple(local: NetGuardLocalEndpoint, remote: NetGuardDestination): NetGuardSocketTuple? {
+        if (local.port !in 1..65535 || remote.port !in 1..65535 || remote.protocolNumber !in setOf(TCP, UDP)) return null
+        val localAddress = NetGuardIpLiteral.parse(local.address, remote.ipVersion) ?: return null
+        val remoteAddress = NetGuardIpLiteral.parse(remote.address, remote.ipVersion) ?: return null
+        return NetGuardSocketTuple(remote.protocolNumber, InetSocketAddress(localAddress, local.port),
+            InetSocketAddress(remoteAddress, remote.port))
     }
 
     private const val TCP = 6
