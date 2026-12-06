@@ -16,6 +16,37 @@ class NetGuardUdpTransportTest {
     private val destination = NetGuardDestination(4, "127.0.0.1", 17, 5300)
 
     @Test
+    fun upstreamBindingFailureClosesProtectedSocketBeforeConnect() {
+        var protected: DatagramSocket? = null
+        val opened = NetGuardUdpTransport.open(destination, 200, { true }, protect = {
+            protected = it
+            true
+        }, bindUpstream = {
+            assertTrue(it === protected)
+            assertFalse(it.isBound)
+            assertFalse(it.isConnected)
+            false
+        })
+        assertNull(opened)
+        assertTrue(checkNotNull(protected).isClosed)
+    }
+
+    @Test
+    fun rechecksAuthorizationAfterUpstreamBinding() {
+        var authorized = true
+        lateinit var bound: DatagramSocket
+        val opened = NetGuardUdpTransport.open(destination, 200, { authorized }, protect = { true },
+            bindUpstream = {
+                bound = it
+                authorized = false
+                true
+            })
+        assertNull(opened)
+        assertFalse(bound.isBound)
+        assertTrue(bound.isClosed)
+    }
+
+    @Test
     fun protectsBeforeBindingAndConnectsToTheExactNumericPeer() {
         lateinit var raw: DatagramSocket
         val socket = checkNotNull(NetGuardUdpTransport.open(destination, 200, { true }) {

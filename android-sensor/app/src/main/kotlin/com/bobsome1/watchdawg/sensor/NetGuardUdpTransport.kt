@@ -20,6 +20,14 @@ internal object NetGuardUdpTransport {
         timeoutMillis: Int,
         isAuthorized: () -> Boolean,
         protect: (DatagramSocket) -> Boolean,
+    ): ProtectedSocket? = open(destination, timeoutMillis, isAuthorized, protect, bindUpstream = { true })
+
+    fun open(
+        destination: NetGuardDestination,
+        timeoutMillis: Int,
+        isAuthorized: () -> Boolean,
+        protect: (DatagramSocket) -> Boolean,
+        bindUpstream: (DatagramSocket) -> Boolean,
     ): ProtectedSocket? {
         if (timeoutMillis <= 0) return null
         val peer = peerAddress(destination) ?: return null
@@ -27,6 +35,10 @@ internal object NetGuardUdpTransport {
         val socket = DatagramSocket(null)
         try {
             if (!protect(socket) || socket.isClosed || socket.isBound || socket.isConnected || !isAuthorized()) {
+                socket.close()
+                return null
+            }
+            if (!bindUpstream(socket) || socket.isClosed || socket.isBound || socket.isConnected || !isAuthorized()) {
                 socket.close()
                 return null
             }
