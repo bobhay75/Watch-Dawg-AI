@@ -8,11 +8,13 @@ Run the available tests with:
 node --test deep-sentinel/*.test.mjs
 ```
 
+See the [security architecture and current trust boundaries](../docs/DEEP-SENTINEL-SECURITY-ARCHITECTURE.md) and the [execution ledger](../docs/DEEP-SENTINEL-EXECUTION.md) for verified progress and remaining release gates.
+
 `policy.mjs` is a deterministic deny-by-default policy example. Its caller-supplied inputs are synthetic and must not be treated as authenticated Android state. `correlate.mjs` accepts only explicitly verified, allow-listed metadata observations and emits `inferred_risk` findings. It neither proves compromise nor attributes activity to a person. These two reference modules are not integrated with Android event sources.
 
 Consumer installation cannot silently grant one app authority to revoke another app's camera, microphone, location, or permission grants. Consumer mode must say `monitoring only`, `unsupported`, or `unverified` unless an Android API actually enforces and independently verifies the capability. Managed restrictions require Android Enterprise device-owner provisioning. Hardened mode requires a separately validated AOSP build and is out of scope for ordinary Play or APK installation.
 
-Next implementation gate: integrate a narrowly scoped native Android VPN prototype with explicit owner consent, safe teardown, IPv4/IPv6 and DNS tests, application attribution where supported, and no payload retention. Do not present a prototype as a complete outbound firewall. Preserve emergency calling, accessibility, owner recovery, and existing app functionality. Do not install a TLS interception CA.
+An isolated API 35 test app now exercises Android VPN consent, IPv4/IPv6 UDP owner attribution, explicit teardown, and a separate checksum-pinned native tunnel fixture for synthetic UDP, DNS, and TCP. These fixtures do not enable filtering in the Consumer app or prove product-boundary leakage, revocation, process-death, or network-transition handling. The next gate is to validate those failure paths and integrate policy with a forwarding path before changing NetGuard from `unsupported`. Preserve emergency calling, accessibility, owner recovery, and existing app functionality. Do not install a TLS interception CA.
 
 Managed mode must verify each `DevicePolicyManager` restriction separately. Camera, microphone, telephony and screen-capture coverage are not interchangeable. Hardened-mode evaluation must keep modem, carrier, NFC, USB, Bluetooth and tethering as separate boundaries. No comprehensive-visibility claim is permitted.
 

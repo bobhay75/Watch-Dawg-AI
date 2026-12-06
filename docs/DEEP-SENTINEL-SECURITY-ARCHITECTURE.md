@@ -1,0 +1,51 @@
+# Watch-Dawg Deep Sentinel Security Architecture
+
+**Status:** Consumer preview; implementation and release validation are in progress. This document describes the code at the current `deep-sentinel-v1` branch and does not certify it as a production security product.
+
+## Security boundary
+
+Deep Sentinel is currently a local Android posture dashboard with explicit capability reporting and owner-triggered evidence. It does not control other apps' runtime permissions, block their network connections, detect carrier-side interception, or provide emergency lockdown. The test VPN and native tunnel components are isolated test applications and are not part of the Watch-Dawg Sensor app's active network path.
+
+| Tier | Current state | Enforcement boundary |
+| --- | --- | --- |
+| Consumer | Preview | Reads Android-reported settings on demand; secure-window protection applies only to Deep Sentinel's own screen. |
+| Managed | Unsupported | Device-owner provisioning and each DevicePolicyManager restriction require separate implementation and device validation. |
+| Hardened | Unsupported | No AOSP image, system service, SELinux policy, or kernel integration is implemented or validated. |
+
+Every capability is labeled Enforced, Monitoring only, Disabled, Unsupported, Unverified, or Error based on the available evidence. A status shown for one boundary does not imply coverage of another boundary.
+
+## Consumer components
+
+1. **DeepSentinelActivity** requests Android screen-credential confirmation before showing posture. It requests `FLAG_SECURE` for its own window, locks on screen-off, backgrounding, explicit lock, and a 60-second timeout, and reads posture on demand.
+2. **GateKeeper** keeps in-memory dashboard and export leases using Android monotonic elapsed time. Locking or leaving the activity revokes the dashboard session. These leases gate the app's own screens and do not authorize or revoke Android system permissions.
+3. **Posture readers** query Android APIs for the current Android user's permission grants, accessibility services, device administrators, debugging toggles, package UID and signer identity, and default communication apps. Availability and meaning vary by Android API and installed package visibility.
+4. **BlackBox evidence** stores owner-triggered posture observations in the app's no-backup data directory. AES-GCM uses a non-exportable Android Keystore key; the bounded journal contains sequence, device wall-clock timestamp, policy version, credential-presence state, and accessibility/device-admin counts. A SHA-256 predecessor chain is checked on read. Signed export uses a separate installation-generated Android Keystore signing key, not the APK signing certificate, and writes only to the owner-selected file provider.
+5. **Capability matrix** reports the implementation boundary and its limits from runtime state. It does not assert continuous monitoring where the app only reads settings on demand.
+
+The evidence schema excludes credentials, verification codes, messages, sensor recordings, photographs, screen contents, and arbitrary free text. Recording is not continuous and requires an owner action.
+
+## Network research and test fixtures
+
+The Consumer app contains a bounded IPv4/IPv6 packet metadata parser, an in-process default-deny policy core, and an Android flow-owner resolver. These pieces are unit-tested but are not connected to an active product VPN. The policy core depends on trusted context supplied by a future integration; its booleans and data classes are not, by themselves, proof of owner authentication, app foreground status, or VPN readiness.
+
+The separate `netguard-fixture` application obtains ordinary Android VPN consent and routes only its own synthetic test traffic to reserved host addresses. It verifies that the active VPN service can query Android's TCP/UDP owner UID for a live tuple and then closes the TUN interface on explicit stop or system revocation. Another isolated fixture passes synthetic IPv4/IPv6 UDP, DNS, and TCP packets through a checksum-pinned HEV tunnel library and loopback SOCKS peer. These tests do not send fixture payloads to public hosts, install a CA, exercise Android resolver policy, or demonstrate production filtering, leakage prevention, process-death handling, or network-transition recovery.
+
+## Trust assumptions and known limits
+
+- The Android OS, PackageManager, Keystore, device-credential flow, and VPN consent dialog are trusted to report their documented state. A compromised OS or kernel is outside the Consumer app's trust boundary.
+- `ConnectivityManager.getConnectionOwnerUid` provides an Android-reported owner for supported TCP/UDP tuples on API 29 and later when called by the active VPN app. It does not identify a human attacker or reveal carrier/modem activity.
+- Android permission grants and usage records do not provide a supported system-wide feed of live camera/microphone use for arbitrary apps. A permission inventory is not proof that a sensor is active or unused.
+- `FLAG_SECURE` protects only the app's own window through Android-supported capture paths; it does not detect every casting, external-camera, or modified-OS capture method.
+- The evidence chain detects inconsistent records within a retained journal. Since retention may discard older entries, the first retained record may reference an unavailable predecessor. Device wall-clock timestamps can change. A valid older encrypted file restored as a whole cannot be distinguished without an external checkpoint.
+- The export signing key identifies an installation key, not the real-world owner or APK publisher. Verification requires an independently trusted copy of the matching public key.
+- A local VPN can observe only traffic routed through its interface and only the metadata supported by the enforcement path. Bluetooth, USB, NFC, tethering, cellular/modem signaling and carrier-side routing remain separate boundaries.
+
+## Future enforcement requirements
+
+Before the Consumer NetGuard capability can leave Unsupported, the product must integrate the active VPN service with OS-derived app attribution, exact identity/rule checks, temporary monotonic authorization, default-deny forwarding, existing-flow termination, and safe error handling. Tests must cover TCP, UDP, DNS, IPv4, IPv6, fragmentation, process death, service revocation, VPN conflict/failure, reboot, network transitions, leakage, emergency communication and recovery on supported emulators and an authorized Pixel 7 Pro. Do not retain packet payloads or install a TLS interception certificate.
+
+Managed restrictions must be implemented and verified one API at a time under Android Enterprise device-owner enrollment. Hardened mode requires a reproducible AOSP-compatible build and separate validation of SELinux, kernel, modem, hardware sensor isolation and update/recovery boundaries. Neither tier may be advertised as available until those checks pass.
+
+## Reporting and release
+
+Report vulnerabilities through the repository's [security policy](https://github.com/bobhay75/Watch-Dawg-AI/security/policy). The current preview page is noindex and no production site or release artifact is published by this implementation. Release requires a reviewed threat model, privacy disclosures, signed APK/AAB, SBOM, checksums, versioned source, tested rollback, physical-device acceptance and verified staged deployment. Current gate status is maintained in [the execution ledger](DEEP-SENTINEL-EXECUTION.md).
