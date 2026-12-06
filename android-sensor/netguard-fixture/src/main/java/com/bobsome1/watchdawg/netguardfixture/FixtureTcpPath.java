@@ -135,8 +135,9 @@ final class FixtureTcpPath {
             request.readFully(destination);
             if (!InetAddress.getByName(targetHost()).equals(InetAddress.getByAddress(destination))
                     || request.readUnsignedShort() != PORT) return;
-            if (!service.protect(upstream)) throw new IOException("Could not protect fixture TCP socket");
             InetAddress loopback = InetAddress.getByName(ipv6 ? "::1" : "127.0.0.1");
+            upstream.bind(new InetSocketAddress(loopback, 0));
+            if (!service.protect(upstream)) throw new IOException("Could not protect fixture TCP socket");
             upstream.connect(new InetSocketAddress(loopback, observerPort), 3000);
             upstream.setSoTimeout(5000);
             control.getOutputStream().write(new byte[] {5, 0, 0, (byte) (ipv6 ? 4 : 1)});
