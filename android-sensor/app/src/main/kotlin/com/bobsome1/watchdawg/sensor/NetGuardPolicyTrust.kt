@@ -49,6 +49,19 @@ internal class NetGuardPolicyTrust(context: Context) {
 
     fun enroll(enrollment: Enrollment) = synchronized(lock) {
         check(read() == null) { "A NetGuard policy signer is already enrolled" }
+        write(enrollment)
+    }
+
+    fun replaceBeforeImport(expected: Enrollment, replacement: Enrollment) = synchronized(lock) {
+        val current = checkNotNull(read())
+        check(current.fingerprint == expected.fingerprint && current.minimumRevision == expected.minimumRevision) {
+            "The enrolled signer changed before confirmation"
+        }
+        check(openPolicyStore(current).verifiedRevision() == null) { "A policy has already been staged" }
+        write(replacement)
+    }
+
+    private fun write(enrollment: Enrollment) {
         val checked = decode(enrollment.key.encoded, enrollment.minimumRevision)
         val raw = file.startWrite()
         try {

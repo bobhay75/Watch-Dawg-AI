@@ -118,8 +118,9 @@ confirmed values in app-private storage outside backups. App-private storage
 replacement can still roll back local files. The same screen can import exact
 signed JSON and its Base64 signature against the enrolled signer and revision
 floor. Reopening the signer screen verifies the saved snapshot and shows its
-revision or an integrity error. Signer rotation and production VPN enforcement
-remain pending.
+revision or an integrity error. Before staging the first policy, an authenticated
+owner can confirm a replacement key and revision floor. Replacing the signer
+after staging a policy and production VPN enforcement remain pending.
 
 ### TCP tunnel dependency review
 

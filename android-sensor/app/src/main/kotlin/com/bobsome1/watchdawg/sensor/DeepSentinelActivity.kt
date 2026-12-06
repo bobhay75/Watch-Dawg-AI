@@ -397,7 +397,7 @@ class DeepSentinelActivity : Activity() {
         content.button("Return to dashboard") { showDashboard() }
     }
 
-    private fun showNetGuardPolicyTrust() {
+    private fun showNetGuardPolicyTrust(replacing: Boolean = false) {
         val trust = NetGuardPolicyTrust(applicationContext)
         runDashboardTask({
             val enrolled = trust.read()
@@ -405,7 +405,7 @@ class DeepSentinelActivity : Activity() {
         }) { (enrolled, staged) ->
             val content = dashboardScreen("NetGuard policy signer")
             content.line("Save the public key used to verify signed network rules. Outbound filtering is unavailable in this build.")
-            if (enrolled != null) {
+            if (enrolled != null && !replacing) {
                 content.line("Signer SHA-256\n${enrolled.fingerprint}")
                 content.line("Minimum policy revision ${enrolled.minimumRevision}")
                 content.line(staged?.fold(
@@ -413,7 +413,14 @@ class DeepSentinelActivity : Activity() {
                     onFailure = { "Error · Staged policy could not be verified" }
                 ) ?: "No signed policy staged")
                 content.button("Import signed NetGuard rules") { showNetGuardPolicyImport(trust, enrolled) }
+                if (staged?.isSuccess == true && staged.getOrNull() == null) {
+                    content.button("Replace signer before importing rules") { showNetGuardPolicyTrust(replacing = true) }
+                }
             } else {
+                if (enrolled != null) {
+                    content.line("Current signer SHA-256\n${enrolled.fingerprint}")
+                    content.line("Signer replacement is available before the first successful policy import.")
+                }
                 val key = EditText(this).apply {
                     hint = "P-256 public key in Base64 DER format"
                     setSingleLine()
@@ -425,7 +432,7 @@ class DeepSentinelActivity : Activity() {
                 }
                 content.addView(key)
                 content.addView(revision)
-                content.button("Review signer enrollment") {
+                content.button(if (enrolled == null) "Review signer enrollment" else "Review signer replacement") {
                     val minimum = revision.text.toString().toLongOrNull()
                     val candidate = minimum?.let {
                         runCatching { NetGuardPolicyTrust.parse(key.text.toString().trim(), it) }.getOrNull()
@@ -434,11 +441,14 @@ class DeepSentinelActivity : Activity() {
                         showMessage("Enter a P-256 public key and a positive policy revision.")
                     } else {
                         showProtectedDialog(AlertDialog.Builder(this)
-                            .setTitle("Enroll NetGuard policy signer")
+                            .setTitle(if (enrolled == null) "Enroll NetGuard policy signer" else "Replace NetGuard policy signer")
                             .setMessage("Compare this fingerprint with the key owner’s record before enrolling.\n\n" +
                                 "SHA-256\n${candidate.fingerprint}\n\nMinimum policy revision ${candidate.minimumRevision}")
-                            .setPositiveButton("Enroll signer") { _, _ ->
-                                runDashboardTask({ trust.enroll(candidate) }) { showNetGuardPolicyTrust() }
+                            .setPositiveButton(if (enrolled == null) "Enroll signer" else "Replace signer") { _, _ ->
+                                runDashboardTask({
+                                    if (enrolled == null) trust.enroll(candidate)
+                                    else trust.replaceBeforeImport(enrolled, candidate)
+                                }) { showNetGuardPolicyTrust() }
                             }
                             .setNegativeButton("Cancel", null)
                             .create())
