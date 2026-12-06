@@ -14,6 +14,8 @@ probes = {
     b"NETGUARD-REVOKED": "revoked",
     b"NETGUARD-LEASE": "leased",
     b"NETGUARD-LEASE-PEER": "leased-peer",
+    b"NETGUARD-SURVIVOR": "survivor",
+    b"NETGUARD-FLOW-REVOKED": "flow-revoked",
     b"NETGUARD-EXPIRED": "expired",
     b"NETGUARD-EXPIRED-PEER": "expired-peer",
 }
@@ -24,7 +26,7 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as listener:
         packet, peer = listener.recvfrom(64)
         phase = probes.get(packet)
         if phase is not None:
-            if phase in {"leased", "leased-peer"}:
+            if phase in {"leased", "leased-peer", "survivor"}:
                 (result_dir / phase).write_text(str(peer[1]), encoding="ascii")
             else:
                 (result_dir / phase).touch()
@@ -36,3 +38,5 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as listener:
                 listener.sendto(b"NETGUARD-LEASE-RETURN", peer)
             elif phase == "leased-peer":
                 listener.sendto(b"NETGUARD-PEER-RETURN", peer)
+            elif phase == "survivor":
+                listener.sendto(b"NETGUARD-SURVIVOR-RETURN", peer)

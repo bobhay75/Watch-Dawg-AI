@@ -72,6 +72,9 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
             vpn.bindSocket(sender);
             sender.connect(target, NetGuardProbeService.RELAY_PORT);
             sender.setSoTimeout(450);
+            vpn.bindSocket(peer);
+            peer.connect(target, NetGuardProbeService.RELAY_PORT);
+            peer.setSoTimeout(450);
             assertReply(sender, "NETGUARD-FORWARDED", "NETGUARD-RETURN");
 
             getInstrumentation().runOnMainSync(() -> activity.startService(
@@ -80,15 +83,20 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
             assertRelayDenied(sender, "NETGUARD-REVOKED");
 
             getInstrumentation().runOnMainSync(() -> activity.startService(
-                    new Intent(service).setAction(NetGuardProbeService.START_RELAY_LEASE)));
+                    new Intent(service).setAction(NetGuardProbeService.START_RELAY_LEASE)
+                            .putExtra(NetGuardProbeService.LOCAL_PORT, sender.getLocalPort())
+                            .putExtra(NetGuardProbeService.PEER_PORT, peer.getLocalPort())));
             awaitRelayState("The foreground fixture must acquire a temporary lease",
                     () -> NetGuardProbeService.relayLeaseStarted);
             assertReply(sender, "NETGUARD-LEASE", "NETGUARD-LEASE-RETURN");
-            vpn.bindSocket(peer);
-            peer.connect(target, NetGuardProbeService.RELAY_PORT);
-            peer.setSoTimeout(450);
             assertReply(peer, "NETGUARD-LEASE-PEER", "NETGUARD-PEER-RETURN");
-            assertReply(sender, "NETGUARD-LEASE", "NETGUARD-LEASE-RETURN");
+            getInstrumentation().runOnMainSync(() -> activity.startService(
+                    new Intent(service).setAction(NetGuardProbeService.REVOKE_FIXTURE_FLOW)
+                            .putExtra(NetGuardProbeService.LOCAL_PORT, peer.getLocalPort())));
+            awaitRelayState("The service must close only the revoked flow",
+                    () -> NetGuardProbeService.relayFlowRevoked);
+            assertRelayDenied(peer, "NETGUARD-FLOW-REVOKED");
+            assertReply(sender, "NETGUARD-SURVIVOR", "NETGUARD-SURVIVOR-RETURN");
 
             // Send no packets until the service independently observes expiry and closes the socket.
             awaitRelayState("The service must close the expired relay while idle",

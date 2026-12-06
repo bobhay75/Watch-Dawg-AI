@@ -52,6 +52,14 @@ if [ "$result" -eq 0 ] && { [ ! -s "$fixture_dir/leased-peer" ] || cmp -s "$fixt
   echo "The host did not observe both leased relay flows on separate sockets" >&2
   result=1
 fi
+if [ -f "$fixture_dir/flow-revoked" ]; then
+  echo "The host received a packet on the selectively revoked flow" >&2
+  result=1
+fi
+if [ "$result" -eq 0 ] && ! cmp -s "$fixture_dir/leased" "$fixture_dir/survivor"; then
+  echo "The remaining flow did not stay on its original protected socket" >&2
+  result=1
+fi
 if [ "$result" -eq 0 ] && { [ ! -f "$fixture_dir/before" ] || [ ! -f "$fixture_dir/after" ]; }; then
   echo "The host did not observe both direct-path controls" >&2
   result=1
@@ -60,6 +68,7 @@ if [ "$result" -eq 0 ]; then
   echo "The host observed direct controls before and after the VPN and no protected probe."
   echo "The host observed the authorized relay probe and no probe after revocation."
   echo "The host observed both leased relay flows on separate sockets and no probe after expiry."
+  echo "Selective revocation left the other flow on its original socket."
 fi
 if [ "$result" -ne 0 ]; then
   adb logcat -b crash -d -v threadtime | tee "$results_dir/instrumentation-crash-log.txt" || true

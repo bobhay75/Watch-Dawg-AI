@@ -89,6 +89,34 @@ class NetGuardPolicyTest {
     }
 
     @Test
+    fun scopedLeasesMatchExactLocalTuplesAndRevokeIndependently() {
+        val first = NetGuardLocalEndpoint("192.0.2.4", 50_000)
+        val second = first.copy(port = 50_001)
+        assertTrue(policy.authorizeTemporarily(app, destination, 1000, true, true, true, true, first))
+        assertTrue(policy.authorizeTemporarily(app, destination, 2000, true, true, true, true, second))
+        assertFalse(policy.authorizeTemporarily(app, destination, 1000, true, true, true, true))
+        assertEquals(NetGuardDecisionReason.DEFAULT_DENY,
+            policy.decide(metadata().copy(sourceAddress = "192.0.2.5"), app, true, true, true).reason)
+        assertTrue(policy.revokeTemporaryFlow(app, destination, first))
+        assertFalse(policy.hasTemporaryFlowAuthorization(app, destination, first))
+        assertEquals(NetGuardDecisionReason.DEFAULT_DENY,
+            policy.decide(metadata(), app, true, true, true).reason)
+        assertEquals(NetGuardDecisionReason.ALLOWED_BY_TEMPORARY_LEASE,
+            policy.decide(metadata().copy(sourcePort = second.port), app, true, true, true).reason)
+        now += 2000
+        assertFalse(policy.hasTemporaryFlowAuthorization(app, destination, second))
+    }
+
+    @Test
+    fun scopedGrantRejectsAnOverlappingDestinationWideAuthorization() {
+        val local = NetGuardLocalEndpoint("192.0.2.4", 50_000)
+        assertTrue(policy.authorizeTemporarily(app, destination, 1000, true, true, true, true))
+        assertFalse(policy.authorizeTemporarily(app, destination, 1000, true, true, true, true, local))
+        policy.replaceRules(listOf(NetGuardRule(app, destination)))
+        assertFalse(policy.authorizeTemporarily(app, destination, 1000, true, true, true, true, local))
+    }
+
+    @Test
     fun malformedOrNonInitialFragmentNeverPasses() {
         assertEquals(NetGuardDecisionReason.MALFORMED_PACKET,
             policy.decide(null, app, true, true, true).reason)

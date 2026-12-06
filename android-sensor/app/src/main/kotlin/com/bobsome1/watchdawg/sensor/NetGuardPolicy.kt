@@ -17,6 +17,8 @@ internal data class NetGuardDestination(
     val port: Int,
 )
 
+internal data class NetGuardLocalEndpoint(val address: String, val port: Int)
+
 internal data class NetGuardRule(
     val app: NetGuardAppIdentity,
     val destination: NetGuardDestination,
@@ -51,6 +53,7 @@ internal class NetGuardPolicy(
     private data class TemporaryLease(
         val app: NetGuardAppIdentity,
         val destination: NetGuardDestination,
+        val localEndpoint: NetGuardLocalEndpoint?,
         val expiresAt: Long,
     )
 
@@ -82,6 +85,7 @@ internal class NetGuardPolicy(
         deviceUnlocked: Boolean,
         appForeground: Boolean,
         vpnReady: Boolean,
+        localEndpoint: NetGuardLocalEndpoint? = null,
     ): Boolean {
         purgeExpired()
         if (!ownerAuthenticated || !deviceUnlocked || !appForeground || !vpnReady ||
@@ -89,10 +93,15 @@ internal class NetGuardPolicy(
             durationMillis !in 1..maximumLeaseMillis
         ) return false
         val normalizedDestination = destination.normalizedOrNull() ?: return false
+        val local = localEndpoint?.let { it.normalizedOrNull(destination.ipVersion) ?: return false }
+        if (local != null && rules.any { it.app == app && it.destination == normalizedDestination }) return false
         val now = elapsedRealtime()
         if (now < 0 || now > Long.MAX_VALUE - durationMillis) return false
-        leases.removeAll { it.app == app && it.destination == normalizedDestination }
-        leases += TemporaryLease(app, normalizedDestination, now + durationMillis)
+        val sameDestination = leases.filter { it.app == app && it.destination == normalizedDestination }
+        // A broad lease would continue to authorize a flow after its narrower lease is removed.
+        if (sameDestination.any { (it.localEndpoint == null) != (local == null) }) return false
+        leases.removeAll { it.app == app && it.destination == normalizedDestination && it.localEndpoint == local }
+        leases += TemporaryLease(app, normalizedDestination, local, now + durationMillis)
         return true
     }
 
@@ -125,7 +134,11 @@ internal class NetGuardPolicy(
         if (metadata.fragmented) {
             return deny(NetGuardDecisionReason.MALFORMED_PACKET)
         }
-        val lease = leases.firstOrNull { it.app == app && it.destination == destination }
+        val local = metadata.sourcePort?.let { NetGuardLocalEndpoint(metadata.sourceAddress, it) }
+            ?.normalizedOrNull(metadata.ipVersion)
+        val lease = leases.firstOrNull {
+            it.app == app && it.destination == destination && (it.localEndpoint == null || it.localEndpoint == local)
+        }
         if (lease != null) {
             if (!foreground) {
                 leases.remove(lease)
@@ -152,6 +165,24 @@ internal class NetGuardPolicy(
         return leases.size
     }
 
+    @Synchronized
+    fun revokeTemporaryFlow(app: NetGuardAppIdentity, destination: NetGuardDestination,
+        localEndpoint: NetGuardLocalEndpoint): Boolean {
+        purgeExpired()
+        val normalizedDestination = destination.normalizedOrNull() ?: return false
+        val local = localEndpoint.normalizedOrNull(destination.ipVersion) ?: return false
+        return leases.removeAll { it.app == app && it.destination == normalizedDestination && it.localEndpoint == local }
+    }
+
+    @Synchronized
+    fun hasTemporaryFlowAuthorization(app: NetGuardAppIdentity, destination: NetGuardDestination,
+        localEndpoint: NetGuardLocalEndpoint): Boolean {
+        purgeExpired()
+        val normalizedDestination = destination.normalizedOrNull() ?: return false
+        val local = localEndpoint.normalizedOrNull(destination.ipVersion) ?: return false
+        return leases.any { it.app == app && it.destination == normalizedDestination && it.localEndpoint == local }
+    }
+
     private fun purgeExpired() {
         val now = elapsedRealtime()
         leases.removeAll { now < 0 || now >= it.expiresAt }
@@ -168,6 +199,12 @@ internal class NetGuardPolicy(
         if ((protocolNumber != TCP && protocolNumber != UDP) || port !in 1..65535) return null
         val normalizedAddress = NetGuardIpLiteral.parse(address, ipVersion)?.hostAddress ?: return null
         return copy(address = normalizedAddress)
+    }
+
+    private fun NetGuardLocalEndpoint.normalizedOrNull(ipVersion: Int): NetGuardLocalEndpoint? {
+        if (port !in 1..65535) return null
+        val normalized = NetGuardIpLiteral.parse(address, ipVersion)?.hostAddress ?: return null
+        return copy(address = normalized)
     }
 
     companion object {
