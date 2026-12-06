@@ -143,17 +143,15 @@ class NetGuardProbeService : VpnService() {
             fixturePolicyStore = restoredStore
             restoredPolicyRevision = policy.acceptedSignedRevision()
             fixturePolicyReady = true
-            val descriptor = checkNotNull(Builder()
+            val scope = checkNotNull(policy.tunnelScope(identity))
+            val builder = Builder()
                 .setSession("NetGuard authorization test")
                 .setMtu(RELAY_MTU)
                 .addAddress("198.18.0.1", 32)
                 .addAddress("fd00::1", 128)
-                .addAllowedApplication(packageName)
-                .addRoute(IPV4, 32)
-                .addRoute(IPV6, 128)
-                .addRoute(RELAY_HOST, 32)
-                .addRoute(RELAY_IPV6, 128)
-                .establish())
+            scope.packages.forEach(builder::addAllowedApplication)
+            scope.routes.forEach { builder.addRoute(it.address, it.prefixLength) }
+            val descriptor = checkNotNull(builder.establish())
             tunnel = descriptor
             synchronized(relayLock) {
                 relayEnabled = true

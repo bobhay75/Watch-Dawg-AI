@@ -5,6 +5,7 @@ import java.security.Signature
 import java.security.spec.ECGenParameterSpec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -17,6 +18,13 @@ class NetGuardPolicyTest {
         val keys = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }
             .generateKeyPair()
         val signedPolicy = NetGuardPolicy({ now }, trustedPolicyKey = keys.public)
+        var installed = app
+        val identity = object : NetGuardIdentitySource {
+            override val sdkInt = 35
+            override fun ownerUid(tuple: NetGuardSocketTuple) = app.uid
+            override fun identityForUid(uid: Int) = installed
+            override fun hasAmbiguousUid(uid: Int) = false
+        }
         val rule = NetGuardRule(app, destination)
         val rules = listOf(rule)
         fun sign(revision: Long, snapshot: List<NetGuardRule>): ByteArray =
@@ -31,13 +39,20 @@ class NetGuardPolicyTest {
         assertFalse(signedPolicy.installSignedRules(1, rules, byteArrayOf(1)))
         assertFalse(signedPolicy.installSignedRules(1, listOf(rule.copy(allowInBackground = true)), sign(1, rules)))
         assertFalse(signedPolicy.decide(metadata(), app, true, true, true).allowed)
+        assertNull(signedPolicy.tunnelScope(identity))
         assertTrue(signedPolicy.installSignedRules(1, rules, sign(1, rules)))
         assertTrue(signedPolicy.decide(metadata(), app, true, true, true).allowed)
+        assertEquals(NetGuardTunnelScope(setOf(app.packageName), setOf(NetGuardTunnelRoute(destination.address, 32))),
+            signedPolicy.tunnelScope(identity))
+        installed = app.copy(signerSha256 = "b".repeat(64))
+        assertNull(signedPolicy.tunnelScope(identity))
+        installed = app
 
         val malformed = listOf(rule.copy(destination = destination.copy(port = 0)))
         assertFalse(signedPolicy.installSignedRules(2, malformed, sign(2, malformed)))
         assertTrue(signedPolicy.decide(metadata(), app, true, true, true).allowed)
         assertTrue(signedPolicy.installSignedRules(2, emptyList(), sign(2, emptyList())))
+        assertNull(signedPolicy.tunnelScope(identity))
         assertFalse(signedPolicy.installSignedRules(1, rules, sign(1, rules)))
         assertFalse(signedPolicy.decide(metadata(), app, true, true, true).allowed)
 

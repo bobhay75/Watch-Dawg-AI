@@ -23,6 +23,13 @@ internal data class NetGuardDestination(
 
 internal data class NetGuardLocalEndpoint(val address: String, val port: Int)
 
+internal data class NetGuardTunnelRoute(val address: String, val prefixLength: Int)
+
+internal data class NetGuardTunnelScope(
+    val packages: Set<String>,
+    val routes: Set<NetGuardTunnelRoute>,
+)
+
 internal data class NetGuardRule(
     val app: NetGuardAppIdentity,
     val destination: NetGuardDestination,
@@ -80,6 +87,21 @@ internal class NetGuardPolicy(
 
     @Synchronized
     fun acceptedSignedRevision(): Long = signedRevision
+
+    /** Scopes a tunnel to verified installed applications and numeric destinations from standing rules. */
+    @Synchronized
+    fun tunnelScope(identity: NetGuardIdentitySource): NetGuardTunnelScope? {
+        if (signedRevision == 0L || rules.isEmpty() || identity.sdkInt < 29) return null
+        val apps = rules.map { it.app }.toSet()
+        val verified = runCatching {
+            apps.all { !identity.hasAmbiguousUid(it.uid) && identity.identityForUid(it.uid) == it }
+        }.getOrDefault(false)
+        if (!verified) return null
+        return NetGuardTunnelScope(apps.map { it.packageName }.toSet(), rules.map {
+            val destination = it.destination
+            NetGuardTunnelRoute(destination.address, if (destination.ipVersion == 4) 32 else 128)
+        }.toSet())
+    }
 
     init {
         require(maximumLeaseMillis in 1..MAXIMUM_ALLOWED_LEASE_MILLIS)
