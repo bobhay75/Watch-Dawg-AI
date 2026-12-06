@@ -70,7 +70,8 @@ jobs:
         run: |
           set -euo pipefail
           aapt=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name aapt | sort -V | tail -n 1)
-          manifest=$("$aapt" dump xmltree +            android-sensor/app/build/outputs/apk/release/app-release-unsigned.apk AndroidManifest.xml)
+          release_apk=android-sensor/app/build/outputs/apk/release/app-release-unsigned.apk
+          manifest=$("$aapt" dump xmltree "$release_apk" AndroidManifest.xml)
           if grep -Fq 'NetGuardProbeService' <<< "$manifest"; then
             echo '::error::The emulator-only NetGuard probe is present in the release variant.'
             exit 1
