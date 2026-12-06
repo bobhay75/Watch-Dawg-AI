@@ -45,6 +45,11 @@ the current Android screen-lock credential. If Android will not accept the
 credential, use the device owner's documented Android account or device
 recovery procedure. Deep Sentinel cannot reset the device credential.
 
+To review an unexpected VPN or a changed default phone or messaging app, use
+the relevant Android Settings link from the dashboard or communication
+posture screen. Opening Settings locks the dashboard. Android manages VPN
+and default-app changes, including any restrictions from a device owner.
+
 If evidence verification fails, preserve any previously exported copies and
 report the affected app version and error. If the app is still able to verify
 and export the journal, save the signed export before reinstalling. Clearing

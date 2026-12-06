@@ -222,6 +222,9 @@ class DeepSentinelActivity : Activity() {
             "Monitoring only · ${adminCount()} reported"
         })
         observeDefaultNetwork(content)
+        content.button("Review VPN in Android Settings") {
+            openSettings(Settings.ACTION_VPN_SETTINGS)
+        }
         content.line("Watch-Dawg outbound traffic since boot · " + observe {
             val sent = TrafficStats.getUidTxBytes(Process.myUid())
             if (sent < 0) "Unsupported · Android did not report a counter"
@@ -499,6 +502,9 @@ class DeepSentinelActivity : Activity() {
                 content.heading(label)
                 content.line(result)
             }
+            content.button("Review default apps in Android Settings") {
+                openSettings(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
+            }
             content.button("Review notification access in Android Settings") {
                 openSettings(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
             }
@@ -677,6 +683,7 @@ class DeepSentinelActivity : Activity() {
     private fun openSettings(action: String) {
         try {
             startActivity(Intent(action))
+            lockDashboard()
         } catch (_: ActivityNotFoundException) {
             showMessage("Android settings unavailable")
         } catch (_: SecurityException) {
