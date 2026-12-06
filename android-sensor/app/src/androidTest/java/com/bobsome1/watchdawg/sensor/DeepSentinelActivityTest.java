@@ -272,8 +272,15 @@ public final class DeepSentinelActivityTest
             assertTrue(dashboardHasText(activity, "Unlock with Android screen lock"));
             assertFalse(dashboardHasText(activity, "Android security posture"));
             authenticateDashboard(activity, ui);
+            List<DeepSentinelEvidence.Record> previous = DeepSentinelEvidence.INSTANCE.history(activity);
+            tapDashboardButton(activity, "Record current posture");
+            await("BlackBox must save the owner-requested record", () ->
+                    !DeepSentinelEvidence.INSTANCE.history(activity).equals(previous));
+            List<DeepSentinelEvidence.Record> committed = DeepSentinelEvidence.INSTANCE.history(activity);
             tapDashboardButton(activity, "Engage Deadbolt");
             assertTrue(dashboardHasText(activity, "Deadbolt is active"));
+            assertFalse(dashboardHasText(activity, "Review evidence"));
+            assertFalse(dashboardHasText(activity, "Export signed evidence"));
             getInstrumentation().runOnMainSync(() -> activity.onActivityResult(
                     DeepSentinelActivity.CONFIRM_CREDENTIAL, Activity.RESULT_OK, null));
             assertTrue(dashboardHasText(activity, "Deadbolt is active"));
@@ -284,6 +291,8 @@ public final class DeepSentinelActivityTest
             assertEquals(0, remainingDashboardSeconds(recreated));
             authenticateDashboard(recreated, ui);
             assertFalse(dashboardHasText(recreated, "Deadbolt is active"));
+            assertEquals("Deadbolt recovery must preserve verified evidence", committed,
+                    DeepSentinelEvidence.INSTANCE.history(recreated));
             DeepSentinelActivity afterRecovery = recreateDashboard(recreated);
             awaitDashboardText(afterRecovery, "Unlock with Android screen lock");
             assertFalse(dashboardHasText(afterRecovery, "Deadbolt is active"));
