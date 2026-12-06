@@ -181,6 +181,35 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
             assertRelayDenied(sender, "NETGUARD-SCREEN-OFF");
             assertRelayDenied(peer, "NETGUARD-SCREEN-OFF-PEER");
 
+            try (DatagramSocket retiring = new DatagramSocket()) {
+                vpn.bindSocket(retiring);
+                retiring.connect(target, NetGuardProbeService.RELAY_PORT);
+                retiring.setSoTimeout(450);
+                startLeases(activity, service, retiring, peer);
+                assertReply(retiring, "NETGUARD-LEASE", "NETGUARD-LEASE-RETURN");
+                assertReply(peer, "NETGUARD-LEASE-PEER", "NETGUARD-PEER-RETURN");
+                assertFalse("Both client sockets must still own their flows", NetGuardProbeService.relayIdleFlowRetired);
+                retiring.close();
+                awaitRelayState("Closing the client must retire its idle flow while leases remain active",
+                        () -> NetGuardProbeService.relayIdleFlowRetired && NetGuardProbeService.relayLeaseStarted);
+                assertReply(peer, "NETGUARD-LEASE-PEER", "NETGUARD-PEER-RETURN");
+            }
+
+            startLeases(activity, service, sender, peer);
+            assertReply(peer, "NETGUARD-LEASE-PEER", "NETGUARD-PEER-RETURN");
+            getInstrumentation().runOnMainSync(() -> activity.startService(
+                    new Intent(service).setAction(NetGuardProbeService.REVOKE_WITH_BAD_SIGNATURE)));
+            awaitRelayState("The corrupt replacement signature must be rejected",
+                    () -> NetGuardProbeService.relayPolicyUpdateRejected);
+            assertFalse("Rejected policy must clear the active lease state", NetGuardProbeService.relayLeaseStarted);
+            assertRelayDenied(peer, "NETGUARD-POLICY-REJECTED".getBytes(StandardCharsets.US_ASCII), "VPN_NOT_READY");
+            getInstrumentation().runOnMainSync(() -> activity.startService(
+                    new Intent(service).setAction(NetGuardProbeService.REVOKE_RELAY)));
+            awaitRelayState("The relay must accept a valid replacement policy", () -> NetGuardProbeService.relayRevoked);
+            assertRelayDenied(peer, "NETGUARD-POLICY-RECOVERED-NO-LEASE");
+            startLeases(activity, service, sender, peer);
+            assertReply(peer, "NETGUARD-LEASE-PEER", "NETGUARD-PEER-RETURN");
+
             ConnectivityManager connectivity = activity.getSystemService(ConnectivityManager.class);
             awaitRelayState("Wi-Fi must be present before the upstream-loss test", () -> hasWifi(connectivity));
             startLeases(activity, service, sender, peer);
@@ -200,32 +229,6 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
             assertRelayDenied(sender, "NETGUARD-UPSTREAM-REVOKED");
             assertRelayDenied(peer, "NETGUARD-UPSTREAM-REVOKED-PEER");
             assertRelayDenied(peer, "NETGUARD-UPSTREAM-ARRIVAL-REVOKED");
-
-            try (DatagramSocket retiring = new DatagramSocket()) {
-                vpn.bindSocket(retiring);
-                retiring.connect(target, NetGuardProbeService.RELAY_PORT);
-                retiring.setSoTimeout(450);
-                startLeases(activity, service, retiring, peer);
-                assertReply(retiring, "NETGUARD-LEASE", "NETGUARD-LEASE-RETURN");
-                assertReply(peer, "NETGUARD-LEASE-PEER", "NETGUARD-PEER-RETURN");
-                assertFalse("Both client sockets must still own their flows", NetGuardProbeService.relayIdleFlowRetired);
-                retiring.close();
-                awaitRelayState("Closing the client must retire its idle flow while leases remain active",
-                        () -> NetGuardProbeService.relayIdleFlowRetired && NetGuardProbeService.relayLeaseStarted);
-                assertReply(peer, "NETGUARD-LEASE-PEER", "NETGUARD-PEER-RETURN");
-            }
-            getInstrumentation().runOnMainSync(() -> activity.startService(
-                    new Intent(service).setAction(NetGuardProbeService.REVOKE_WITH_BAD_SIGNATURE)));
-            awaitRelayState("The corrupt replacement signature must be rejected",
-                    () -> NetGuardProbeService.relayPolicyUpdateRejected);
-            assertFalse("Rejected policy must clear the active lease state", NetGuardProbeService.relayLeaseStarted);
-            assertRelayDenied(peer, "NETGUARD-POLICY-REJECTED".getBytes(StandardCharsets.US_ASCII), "VPN_NOT_READY");
-            getInstrumentation().runOnMainSync(() -> activity.startService(
-                    new Intent(service).setAction(NetGuardProbeService.REVOKE_RELAY)));
-            awaitRelayState("The relay must accept a valid replacement policy", () -> NetGuardProbeService.relayRevoked);
-            assertRelayDenied(peer, "NETGUARD-POLICY-RECOVERED-NO-LEASE");
-            startLeases(activity, service, sender, peer);
-            assertReply(peer, "NETGUARD-LEASE-PEER", "NETGUARD-PEER-RETURN");
         }
     }
 
