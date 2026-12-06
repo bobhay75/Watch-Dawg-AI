@@ -144,6 +144,10 @@ if [ "$result" -eq 0 ]; then
       break
     fi
   done
+  if [ "$result" -ne 0 ]; then
+    # The two restart phases share this disposable emulator PIN.
+    timeout 30s adb shell locksettings clear --old 1937 >/dev/null 2>&1 || true
+  fi
 fi
 if [ "$result" -eq 0 ]; then
   managed_result="$results_dir/managed-instrumentation.txt"

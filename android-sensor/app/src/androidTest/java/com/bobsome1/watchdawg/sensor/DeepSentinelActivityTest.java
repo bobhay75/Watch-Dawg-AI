@@ -16,6 +16,8 @@ import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
 import android.os.Process;
 import android.os.SystemClock;
+import android.system.Os;
+import android.system.OsConstants;
 import android.provider.Settings;
 import android.telecom.TelecomManager;
 import android.telephony.TelephonyManager;
@@ -37,6 +39,7 @@ import android.widget.EditText;
 
 import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileDescriptor;
 import java.io.FileOutputStream;
 import java.io.InputStreamReader;
 import java.io.RandomAccessFile;
@@ -46,6 +49,7 @@ import java.security.KeyPairGenerator;
 import java.security.Signature;
 import java.security.spec.ECGenParameterSpec;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.function.BooleanSupplier;
 
@@ -57,6 +61,39 @@ public final class DeepSentinelActivityTest
 
     public DeepSentinelActivityTest() {
         super(DeepSentinelActivity.class);
+    }
+
+    public void testTunReaderRejectsOversizedFramesAndClearsItsBuffer() throws Exception {
+        FileDescriptor reader = new FileDescriptor();
+        FileDescriptor sender = new FileDescriptor();
+        Os.socketpair(OsConstants.AF_UNIX, OsConstants.SOCK_DGRAM, 0, reader, sender);
+        try {
+            byte[] oversized = new byte[1282];
+            Arrays.fill(oversized, (byte) 1);
+            byte[] valid = {2, 3, 4};
+            assertEquals(oversized.length, Os.write(sender, oversized, 0, oversized.length));
+            AndroidNetGuardTun.INSTANCE.writeFrame(sender, valid, 1280);
+            byte[][] retainedForTest = new byte[1][];
+            long deadline = SystemClock.elapsedRealtime() + 2000;
+            AndroidNetGuardTun.INSTANCE.readFrames(reader, 1280,
+                    () -> retainedForTest[0] == null && SystemClock.elapsedRealtime() < deadline,
+                    () -> kotlin.Unit.INSTANCE,
+                    (frame, length) -> {
+                        assertEquals(valid.length, length.intValue());
+                        assertTrue(Arrays.equals(valid, Arrays.copyOf(frame, length)));
+                        for (int index = length; index < frame.length; index++) assertEquals(0, frame[index]);
+                        retainedForTest[0] = frame;
+                        return kotlin.Unit.INSTANCE;
+                    });
+            assertNotNull(retainedForTest[0]);
+            for (byte value : retainedForTest[0]) assertEquals(0, value);
+        } finally {
+            try {
+                Os.close(sender);
+            } finally {
+                Os.close(reader);
+            }
+        }
     }
 
     public void testOwnerAppBaselinePersistsTheInstalledSigningIdentity() {
@@ -362,7 +399,7 @@ public final class DeepSentinelActivityTest
                 "ranchu".equals(Build.HARDWARE) || "goldfish".equals(Build.HARDWARE));
         DeepSentinelActivity activity = getActivity();
         KeyguardManager keyguard = activity.getSystemService(KeyguardManager.class);
-        assertFalse(keyguard.isDeviceSecure());
+        assertEquals("The recovery process must reuse the staged Android credential", !stage, keyguard.isDeviceSecure());
         awaitDashboardText(activity, stage ? "Unlock with Android screen lock" : "Deadbolt is active");
         assertEquals(0, remainingDashboardSeconds(activity));
         UiAutomation ui = getInstrumentation().getUiAutomation();
@@ -370,19 +407,25 @@ public final class DeepSentinelActivityTest
         info.flags |= AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
                 | AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
         ui.setServiceInfo(info);
+        boolean staged = false;
         try {
-            runShell(ui, "locksettings set-pin " + FIXTURE_PIN);
+            if (stage) runShell(ui, "locksettings set-pin " + FIXTURE_PIN);
             assertTrue(keyguard.isDeviceSecure());
+            await("The dashboard must have focus before requesting the Android credential",
+                    () -> dashboardHasFocus(activity));
             authenticateDashboard(activity, ui);
             if (stage) {
                 tapDashboardButton(activity, "Engage Deadbolt");
                 awaitDashboardText(activity, "Deadbolt is active");
+                staged = true;
             } else {
                 assertFalse(dashboardHasText(activity, "Deadbolt is active"));
             }
         } finally {
-            runShell(ui, "locksettings clear --old " + FIXTURE_PIN);
-            assertFalse(keyguard.isDeviceSecure());
+            if (!staged) {
+                runShell(ui, "locksettings clear --old " + FIXTURE_PIN);
+                assertFalse(keyguard.isDeviceSecure());
+            }
         }
     }
 

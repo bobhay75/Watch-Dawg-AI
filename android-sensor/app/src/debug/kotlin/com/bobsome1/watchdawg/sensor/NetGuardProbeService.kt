@@ -21,9 +21,6 @@ import android.os.ParcelFileDescriptor
 import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
-import android.system.Os
-import android.system.OsConstants
-import android.system.StructPollfd
 import android.util.AtomicFile
 import java.io.File
 import java.io.IOException
@@ -206,15 +203,9 @@ class NetGuardProbeService : VpnService() {
     }
 
     private fun readPackets(descriptor: ParcelFileDescriptor, gate: NetGuardPacketGate, policy: NetGuardPolicy) {
-        val frame = ByteArray(RELAY_MTU)
-        val poll = StructPollfd().apply {
-            fd = descriptor.fileDescriptor
-            events = OsConstants.POLLIN.toShort()
-        }
         var lastIdleCheck = SystemClock.elapsedRealtime()
         try {
-            while (tunnel === descriptor) {
-                val available = Os.poll(arrayOf(poll), 250)
+            AndroidNetGuardTun.readFrames(descriptor.fileDescriptor, RELAY_MTU, { tunnel === descriptor }, maintain = {
                 val now = SystemClock.elapsedRealtime()
                 synchronized(relayLock) {
                     if (!gate.mayKeepFlows()) {
@@ -232,29 +223,20 @@ class NetGuardProbeService : VpnService() {
                     outbound.reapIdle()
                     expireRelayIfNeeded()
                 }
-                if (available == 0) continue
-                if (tunnel !== descriptor) return
-                if (poll.revents.toInt() and OsConstants.POLLIN == 0) break
-                val length = Os.read(poll.fd, frame, 0, frame.size)
-                if (length <= 0) continue
-                try {
-                    val assessment = gate.inspect(frame, length)
-                    lastDecision = assessment.decision.reason.name
-                    val flow = assessment.flow
-                    val offset = assessment.udpPayloadOffset
-                    if (flow != null && offset != null) {
-                        relayProbe(descriptor, gate, frame, length, flow, offset)
-                    } else if (flow == null && assessment.tuple != null) {
-                        synchronized(relayLock) { outbound.retireWhere { it.tuple == assessment.tuple } }
-                    }
-                } finally {
-                    frame.fill(0, 0, length)
+            }) { frame, length ->
+                val assessment = gate.inspect(frame, length)
+                lastDecision = assessment.decision.reason.name
+                val flow = assessment.flow
+                val offset = assessment.udpPayloadOffset
+                if (flow != null && offset != null) {
+                    relayProbe(descriptor, gate, frame, length, flow, offset)
+                } else if (flow == null && assessment.tuple != null) {
+                    synchronized(relayLock) { outbound.retireWhere { it.tuple == assessment.tuple } }
                 }
             }
         } catch (_: Exception) {
             // Descriptor closure and I/O failures end the debug probe.
         } finally {
-            frame.fill(0)
             if (tunnel === descriptor) stopSelf()
         }
     }
@@ -342,7 +324,7 @@ class NetGuardProbeService : VpnService() {
                 ) return
                 val response = NetGuardUdpPacket.reply(flow.tuple, reply, RELAY_MTU) ?: return
                 try {
-                    check(Os.write(descriptor.fileDescriptor, response, 0, response.size) == response.size)
+                    AndroidNetGuardTun.writeFrame(descriptor.fileDescriptor, response, RELAY_MTU)
                 } finally {
                     response.fill(0)
                 }
