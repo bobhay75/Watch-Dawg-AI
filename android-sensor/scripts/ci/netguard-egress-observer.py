@@ -139,8 +139,12 @@ with (
         if len(packet) == 32 and packet.startswith(b"WATCHDAWG-LEASE:"):
             observed = result_dir / "owner-vpn-leased-probe"
             if observed.exists():
-                # Hold the second test reply so the owner can exercise explicit revocation.
-                (result_dir / "owner-vpn-lease-cancellation").touch()
+                cancellation = result_dir / "owner-vpn-lease-cancellation"
+                # Leave both the cancellation and the subsequent expiry trial pending.
+                if cancellation.exists():
+                    (result_dir / "owner-vpn-lease-expiry").touch()
+                else:
+                    cancellation.touch()
             else:
                 observed.touch()
                 listener.sendto(packet, peer)
