@@ -203,7 +203,7 @@ class DeepSentinelActivity : Activity() {
                     return@button
                 }
                 runDashboardTask(
-                    { DeepSentinelEvidence.append(applicationContext, posture, retentionLimit()) },
+                    { DeepSentinelEvidence.append(applicationContext, posture) },
                     { showMessage("Recorded posture event ${it.sequence}") },
                 )
             }
@@ -214,7 +214,7 @@ class DeepSentinelActivity : Activity() {
                 { showHistory(it) },
             )
         }
-        content.button("Evidence retention · ${retentionLimit()} records") { chooseRetention() }
+        content.button("Evidence retention") { chooseRetention() }
         content.button("Export signed evidence") {
             runDashboardTask({ DeepSentinelEvidence.signedExport(applicationContext) }) { openExportPicker(it) }
         }
@@ -375,10 +375,6 @@ class DeepSentinelActivity : Activity() {
         adminCount(),
     )
 
-    private fun evidencePreferences() = getSharedPreferences("deep-sentinel-evidence", MODE_PRIVATE)
-
-    private fun retentionLimit() = evidencePreferences().getInt("retention", 32)
-
     private fun chooseRetention() {
         if (!isUnlocked()) return
         AlertDialog.Builder(this)
@@ -391,7 +387,6 @@ class DeepSentinelActivity : Activity() {
                     .setPositiveButton("Apply") { _, _ ->
                         runDashboardTask({
                             DeepSentinelEvidence.retain(applicationContext, limit)
-                            check(evidencePreferences().edit().putInt("retention", limit).commit())
                         }) { dismissEvidenceDialog(); showDashboard() }
                     }
                     .setNegativeButton("Cancel", null)

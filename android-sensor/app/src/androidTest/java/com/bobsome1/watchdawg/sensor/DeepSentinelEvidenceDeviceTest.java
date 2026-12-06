@@ -10,7 +10,10 @@ import org.json.JSONObject;
 import java.io.File;
 import java.nio.file.Files;
 import java.security.GeneralSecurityException;
+import java.security.KeyStore;
 import java.security.Signature;
+import java.util.Arrays;
+import javax.crypto.Cipher;
 
 @SuppressWarnings("deprecation")
 public final class DeepSentinelEvidenceDeviceTest extends InstrumentationTestCase {
@@ -27,9 +30,11 @@ public final class DeepSentinelEvidenceDeviceTest extends InstrumentationTestCas
         DeepSentinelEvidence evidence = DeepSentinelEvidence.INSTANCE;
         try {
             DeepSentinelEvidence.Posture posture = new DeepSentinelEvidence.Posture(true, 2, 1);
-            evidence.append(storage, posture, 2);
-            evidence.append(storage, posture, 2);
-            evidence.append(storage, posture, 2);
+            evidence.retain(storage, 2);
+            assertTrue(evidence.history(storage).isEmpty());
+            evidence.append(storage, posture);
+            evidence.append(storage, posture);
+            evidence.append(storage, posture);
             assertEquals(2L, evidence.history(storage).get(0).getSequence());
 
             JSONObject envelope = new JSONObject(new String(
@@ -39,11 +44,34 @@ public final class DeepSentinelEvidenceDeviceTest extends InstrumentationTestCas
             signature.update(Base64.decode(envelope.getString("signed_payload"), Base64.NO_WRAP));
             assertTrue(signature.verify(Base64.decode(envelope.getString("signature"), Base64.NO_WRAP)));
 
+            // Recreate the prior encrypted array format with the already-installed journal key.
+            JSONObject exported = new JSONObject(new String(Base64.decode(envelope.getString("signed_payload"),
+                    Base64.NO_WRAP), java.nio.charset.StandardCharsets.UTF_8));
+            KeyStore keys = KeyStore.getInstance("AndroidKeyStore");
+            keys.load(null);
+            Cipher legacyCipher = Cipher.getInstance("AES/GCM/NoPadding");
+            legacyCipher.init(Cipher.ENCRYPT_MODE, keys.getKey("watchdawg.deep-sentinel.evidence.v1", null));
+            legacyCipher.updateAAD(exported.getString("format").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            byte[] ciphertext = legacyCipher.doFinal(exported.getJSONArray("records").toString()
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            byte[] iv = legacyCipher.getIV();
+            byte[] legacyJournal = Arrays.copyOf(iv, iv.length + ciphertext.length);
+            System.arraycopy(ciphertext, 0, legacyJournal, iv.length, ciphertext.length);
+            Files.write(journal.toPath(), legacyJournal);
+            assertEquals(2L, evidence.history(storage).get(0).getSequence());
+            assertEquals(2, evidence.history(storage).size());
+
+            evidence.retain(storage, 1);
+            assertEquals(1, evidence.history(storage).size());
+            evidence.append(storage, posture);
+            assertEquals(1, evidence.history(storage).size());
+            assertEquals(4L, evidence.history(storage).get(0).getSequence());
+
             byte[] altered = Files.readAllBytes(journal.toPath());
             altered[altered.length - 1] ^= 1;
             Files.write(journal.toPath(), altered);
             try {
-                evidence.append(storage, posture, 2);
+                evidence.append(storage, posture);
                 fail("Modified ciphertext was accepted");
             } catch (Exception expected) {
                 assertTrue(expected instanceof GeneralSecurityException);

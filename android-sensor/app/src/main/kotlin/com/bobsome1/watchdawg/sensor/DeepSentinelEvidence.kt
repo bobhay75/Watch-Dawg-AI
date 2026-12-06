@@ -6,6 +6,7 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
+import org.json.JSONTokener
 import java.io.File
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -16,6 +17,7 @@ import javax.crypto.spec.GCMParameterSpec
 /** Owner-triggered, local evidence. This schema cannot carry free text or content. */
 internal object DeepSentinelEvidence {
     const val MAX_RECORDS = 128
+    private const val DEFAULT_RETENTION = 32
     private const val MAX_BYTES = 64 * 1024
     private const val KEY_ALIAS = "watchdawg.deep-sentinel.evidence.v1"
     private const val FILE_NAME = "deep-sentinel-evidence-v1"
@@ -49,11 +51,12 @@ internal object DeepSentinelEvidence {
         fun hash() = DeviceIdentity.sha256Hex(CanonicalJson.encode(fields()).toByteArray())
     }
 
+    private data class Journal(val records: List<Record>, val retention: Int)
+
     @Synchronized
-    fun append(context: Context, posture: Posture, retention: Int): Record {
-        require(retention in 1..MAX_RECORDS)
-        val file = file(context)
-        val records = read(file)
+    fun append(context: Context, posture: Posture): Record {
+        val journal = read(context)
+        val records = journal.records
         val last = records.lastOrNull()
         val recordedAt = System.currentTimeMillis()
         check(recordedAt > 0) { "Device clock unavailable" }
@@ -64,24 +67,24 @@ internal object DeepSentinelEvidence {
             posture,
             last?.hash() ?: "0".repeat(64),
         )
-        write(file, (records + record).takeLast(retention))
+        write(file(context), journal.copy(records = (records + record).takeLast(journal.retention)))
         return record
     }
 
     @Synchronized
-    fun history(context: Context): List<Record> = read(file(context))
+    fun history(context: Context): List<Record> = read(context).records
 
     @Synchronized
     fun retain(context: Context, retention: Int) {
         require(retention in 1..MAX_RECORDS)
-        val file = file(context)
-        val records = read(file)
-        if (records.size > retention) write(file, records.takeLast(retention))
+        val journal = read(context)
+        val retained = Journal(journal.records.takeLast(retention), retention)
+        if (journal != retained) write(file(context), retained)
     }
 
     @Synchronized
     fun signedExport(context: Context): ByteArray? {
-        val records = read(file(context))
+        val records = read(context).records
         if (records.isEmpty()) return null
         val payload = CanonicalJson.encode(
             mapOf("format" to format, "records" to records.map { it.fields() + ("hash" to it.hash()) })
@@ -99,19 +102,37 @@ internal object DeepSentinelEvidence {
 
     private fun file(context: Context) = File(context.noBackupFilesDir, FILE_NAME)
 
-    private fun read(file: File): List<Record> {
-        val encrypted = DurableFile.read(file, MAX_BYTES) ?: return emptyList()
+    private fun legacyRetention(context: Context): Int =
+        context.getSharedPreferences("deep-sentinel-evidence", Context.MODE_PRIVATE)
+            .getInt("retention", DEFAULT_RETENTION).takeIf { it in 1..MAX_RECORDS } ?: DEFAULT_RETENTION
+
+    private fun read(context: Context): Journal {
+        val encrypted = DurableFile.read(file(context), MAX_BYTES)
+            ?: return Journal(emptyList(), legacyRetention(context))
         require(encrypted.size > IV_BYTES + 16)
         val parameters = GCMParameterSpec(128, encrypted.copyOfRange(0, IV_BYTES))
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key(create = false), parameters)
         cipher.updateAAD(format.toByteArray())
         val payload = cipher.doFinal(encrypted, IV_BYTES, encrypted.size - IV_BYTES)
-        val json = JSONArray(payload.toString(Charsets.UTF_8))
-        require(json.length() in 1..MAX_RECORDS)
+        val decoded = JSONTokener(payload.toString(Charsets.UTF_8)).nextValue()
+        val (json, retention) = when (decoded) {
+            is JSONArray -> {
+                require(decoded.length() in 1..MAX_RECORDS)
+                decoded to legacyRetention(context)
+            }
+            is JSONObject -> {
+                val limit = decoded.getInt("retention")
+                require(limit in 1..MAX_RECORDS)
+                val records = decoded.getJSONArray("records")
+                require(records.length() <= limit)
+                records to limit
+            }
+            else -> error("Invalid evidence journal")
+        }
         val records = (0 until json.length()).map { decode(json.getJSONObject(it)) }
         verifyChain(records)
-        return records
+        return Journal(records, retention)
     }
 
     private fun decode(json: JSONObject): Record {
@@ -145,8 +166,13 @@ internal object DeepSentinelEvidence {
         }
     }
 
-    private fun write(file: File, records: List<Record>) {
-        val payload = CanonicalJson.encode(records.map { it.fields() + ("hash" to it.hash()) }).toByteArray()
+    private fun write(file: File, journal: Journal) {
+        val payload = CanonicalJson.encode(
+            mapOf(
+                "retention" to journal.retention,
+                "records" to journal.records.map { it.fields() + ("hash" to it.hash()) },
+            ),
+        ).toByteArray()
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key(create = true))
         cipher.updateAAD(format.toByteArray())
