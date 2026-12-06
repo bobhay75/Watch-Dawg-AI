@@ -4,7 +4,7 @@
 **Working branch:** `deep-sentinel-v1`  
 **Starting PR:** [#38](https://github.com/bobhay75/Watch-Dawg-AI/pull/38)  
 **Target product device:** Google Pixel 7 Pro  
-**Last updated:** 2026-12-06 (UTC)
+**Last updated:** 2026-12-05 (America/Chicago)
 
 ## Verified starting state
 
@@ -98,9 +98,15 @@ The new correlation tests and CI workflow passed GitHub Actions reference tests 
 - Added local review of visible Android camera, microphone, approximate and precise location, and background location permission grants. These views report permission state and do not establish live sensor use.
 - Built unsigned release APK and App Bundle variants and checked ZIP integrity. The existing LiteRT-LM dependency contains Kotlin 2.4 metadata. Pinned Google's R8 9.1.29, which removed the Kotlin metadata warnings. R8 emitted two compatibility advisories about fallback from asynchronous class parsing. The unsigned build completed.
 - Generated a CycloneDX 1.6 inventory of the ten resolved release components and locked the release runtime classpath. Trivy reported zero vulnerabilities for the Java packages it analyzed. It warned about third-party SBOM coverage and hash algorithms it does not consume. The tracked-tree secret scan reported zero findings, and npm audit reported zero findings. These checks do not establish coverage of all native dependencies or the full supply chain.
-- Latest local preview APK SHA-256 is `f48523bac5f72a9a9dc5d8c12418ed8dd6dedfda109dfa108d305149d7e04447`. Build, test and SBOM artifacts in the task workspace are development evidence.
+- The pre-integration preview APK SHA-256 was `f48523bac5f72a9a9dc5d8c12418ed8dd6dedfda109dfa108d305149d7e04447`. Build, test and SBOM artifacts in the task workspace are development evidence.
 - Added hosted gates for unsigned release packaging, dependency inventory creation, high and critical SBOM findings, and tracked-source secret findings. These checks are engineering evidence. A release still requires signed production artifacts and physical acceptance.
 - The `main` branch remained at `3448fec397958dea3058976d739b0d337c779611`. GitHub reported no classic protection or ruleset applying to `main`. The draft and explicit release gates remain in use.
+
+## Capability-status integration
+
+- Integrated the concurrent `e378380` heading and status work with the release-variant and permission review changes. Consumer sensor and location entries show monitoring for on-demand permission inventory and separately disclose the status of scheduled scans. MirrorLock's status is scoped to the app window flag. Physical capture behavior still requires device testing.
+- BlackBox's visible status comes from a verified journal read on the dashboard worker thread. An unread or corrupt journal cannot show an active monitoring status.
+- Added three capability-state regression tests. All 85 Android JVM tests passed on the combined tree. The merged development APK signature verified and its SHA-256 is `dc00fbfe3d152a60798253bb943438ffd0b613a9439bcc30b159011fe16a71ae`. Hosted checks gate upload of the debug-signed preview APK.
 
 ## Next action
 

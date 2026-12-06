@@ -66,7 +66,9 @@ class DeepSentinelActivity : Activity() {
         }
         if (requestCode == CONFIRM_CREDENTIAL && resultCode == RESULT_OK) {
             expiresAt = SystemClock.elapsedRealtime() + SESSION_MILLIS
+            handler.removeCallbacks(expireSession)
             handler.postDelayed(expireSession, SESSION_MILLIS)
+            showDashboard()
         }
     }
 
@@ -123,7 +125,6 @@ class DeepSentinelActivity : Activity() {
         content.heading("Deep Sentinel")
         content.line("Consumer preview. The observations below come from this Android user. " +
             "The dashboard reads settings when opened or refreshed. BlackBox records only on request.")
-        content.line("Managed enforcement and Hardened AOSP integration · Unsupported")
         content.heading("Android security posture")
         content.line("Device credential · " + observe {
             getSystemService(KeyguardManager::class.java).let {
@@ -174,18 +175,32 @@ class DeepSentinelActivity : Activity() {
         }
 
         content.heading("Module coverage")
-        content.line("GateKeeper · Unsupported\nTemporary permission authorization is unavailable.")
-        content.line("EyeLock · Monitoring only\nReview Android-reported camera grants.")
-        content.line("MicLock · Monitoring only\nReview Android-reported microphone grants.")
-        content.line("MirrorLock · Unverified\nThis screen requests Android secure-window protection. " +
-            "System-wide capture detection is unsupported.")
-        content.line("GhostWatch · Monitoring only\nReview accessibility, administrator and debugging posture.")
-        content.line("SignalGuard · Monitoring only\nReview default phone and messaging apps. " +
-            "SIM and call-forwarding monitoring are unavailable.")
-        content.line("NetGuard · Disabled\nThis build has no local VPN firewall.")
-        content.line("GeoLock · Monitoring only\nReview Android-reported location grants.")
-        content.line("BlackBox · Unverified\nOwner-triggered posture evidence. Device validation is pending.")
-        content.line("Deadbolt · Disabled\nEmergency lockdown is unavailable.")
+        val coverage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        content.addView(coverage)
+        val periodicCollection = CollectionScheduler.isEnabled(this)
+        val usageAccess = SnapshotCollector.hasUsageAccess(this)
+        val secureWindow = (window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE) != 0
+        fun renderCoverage(blackBoxState: CapabilityState) {
+            coverage.removeAllViews()
+            val modules = DeepSentinelCapabilities.consumer(
+                periodicCollectionEnabled = periodicCollection,
+                usageAccessGranted = usageAccess,
+                secureWindowVerified = secureWindow,
+                blackBoxState = blackBoxState,
+            )
+            (modules + DeepSentinelCapabilities.managed() + DeepSentinelCapabilities.hardened())
+                .forEach { coverage.line("${it.name} · ${it.state.label}\n${it.detail}") }
+        }
+        renderCoverage(CapabilityState.UNVERIFIED)
+        dashboardExecutor.execute {
+            val state = runCatching {
+                if (DeepSentinelEvidence.history(applicationContext).isEmpty()) CapabilityState.DISABLED
+                else CapabilityState.MONITORING_ONLY
+            }.getOrDefault(CapabilityState.ERROR)
+            runOnUiThread {
+                if (!isDestroyed && isUnlocked() && coverage.isAttachedToWindow) renderCoverage(state)
+            }
+        }
     }
 
     private fun showSensorPermissions() {
@@ -334,15 +349,16 @@ class DeepSentinelActivity : Activity() {
                 "Credential \$credential · ${posture.accessibilityServices} accessibility services · " +
                 "${posture.deviceAdmins} administrators"
         }
-        evidenceDialog = AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle("Recent verified evidence")
             .setMessage(lines.ifEmpty { "No posture records yet." })
             .setPositiveButton("Close", null)
             .create()
-            .apply {
-                window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                show()
-            }
+        dialog.setOnShowListener {
+            dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        dialog.show()
+        evidenceDialog = dialog
     }
 
     private fun <T> runDashboardTask(task: () -> T, finish: (T) -> Unit) {
