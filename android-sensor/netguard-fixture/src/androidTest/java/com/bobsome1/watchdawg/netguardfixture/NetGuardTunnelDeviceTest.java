@@ -268,7 +268,9 @@ public final class NetGuardTunnelDeviceTest extends InstrumentationTestCase {
                     || expected.getShort(transport + 2) != candidate.getShort(transport)) {
                 continue;
             }
-            assertEquals(transport + 8 + expectedReply.length, size);
+            assertEquals("Unexpected fixture reply packet "
+                    + Arrays.toString(Arrays.copyOf(received, size)),
+                    transport + 8 + expectedReply.length, size);
             assertArrayEquals(expectedReply, Arrays.copyOfRange(received, transport + 8, size));
             return;
         }
