@@ -15,8 +15,10 @@ import android.os.Process;
 import android.os.SystemClock;
 import android.test.ActivityInstrumentationTestCase2;
 import android.util.Log;
+import android.view.InputDevice;
 import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -48,6 +50,33 @@ public final class DeepSentinelActivityTest
             View root = activity.getWindow().getDecorView();
             assertTrue(hasText(root, "Unlock with Android screen lock"));
             assertFalse(hasText(root, "Android security posture"));
+        });
+    }
+
+    public void testUnlockControlRejectsOnlyObscuredTouchInItsViewFilter() {
+        DeepSentinelActivity activity = getActivity();
+        getInstrumentation().runOnMainSync(() -> {
+            View button = findText(activity.getWindow().getDecorView(), "Unlock with Android screen lock");
+            assertNotNull(button);
+            assertTrue(button.getFilterTouchesWhenObscured());
+            MotionEvent.PointerProperties finger = new MotionEvent.PointerProperties();
+            finger.id = 0;
+            finger.toolType = MotionEvent.TOOL_TYPE_FINGER;
+            MotionEvent.PointerCoords coordinates = new MotionEvent.PointerCoords();
+            coordinates.x = 1;
+            coordinates.y = 1;
+            long now = SystemClock.uptimeMillis();
+            for (int flags : new int[] {0, MotionEvent.FLAG_WINDOW_IS_OBSCURED}) {
+                MotionEvent touch = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, 1,
+                        new MotionEvent.PointerProperties[] {finger},
+                        new MotionEvent.PointerCoords[] {coordinates},
+                        0, 0, 1, 1, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, flags);
+                try {
+                    assertEquals(flags == 0, button.onFilterTouchEventForSecurity(touch));
+                } finally {
+                    touch.recycle();
+                }
+            }
         });
     }
 
