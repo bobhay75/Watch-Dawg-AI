@@ -84,6 +84,9 @@ class NetGuardOwnerVpnService : VpnService() {
             NetGuardVpnStartRequest.resetTraffic()
             tunnel = descriptor
             observeUpstream(descriptor, upstream)
+            NetGuardVpnStartRequest.probeTarget = policy.previewProbeDestination(packageName)?.let {
+                NetGuardVpnStartRequest.ProbeTarget(it)
+            }
             report(Status.OPEN)
             val gate = NetGuardPacketGate(identity, policy,
                 isVpnReady = {
@@ -264,6 +267,7 @@ class NetGuardOwnerVpnService : VpnService() {
         exchange?.socket?.close()
         exchange = null
         NetGuardVpnStartRequest.resetTraffic()
+        NetGuardVpnStartRequest.probeTarget = null
         if (NetGuardVpnStartRequest.status.tunnelOpened) report(Status.CLOSED)
         runCatching { descriptor?.close() }
     }

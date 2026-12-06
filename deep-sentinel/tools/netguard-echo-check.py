@@ -1,0 +1,45 @@
+"""Echo one synthetic Watch-Dawg VPN probe at a named local test address."""
+
+import argparse
+import ipaddress
+import json
+import socket
+import time
+
+
+PREFIX = b"WATCHDAWG-UDP-1:"
+PROBE_SIZE = len(PREFIX) + 16
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("address", type=ipaddress.ip_address, help="local unicast address on the authorized test host")
+    parser.add_argument("port", type=int, help="UDP port permitted by the signed policy")
+    parser.add_argument("--timeout", type=int, default=120, help="seconds to wait for the test")
+    args = parser.parse_args()
+    address = args.address
+    if address.is_unspecified or address.is_multicast or str(address) == "255.255.255.255":
+        parser.error("Provide an explicit unicast bind address")
+    if not 1 <= args.port <= 65535 or not 1 <= args.timeout <= 600:
+        parser.error("Provide a valid UDP port and a timeout of 1 to 600 seconds")
+
+    family = socket.AF_INET6 if address.version == 6 else socket.AF_INET
+    deadline = time.monotonic() + args.timeout
+    with socket.socket(family, socket.SOCK_DGRAM) as listener:
+        listener.bind((str(address), args.port))
+        while time.monotonic() < deadline:
+            listener.settimeout(max(0.001, deadline - time.monotonic()))
+            try:
+                probe, sender = listener.recvfrom(PROBE_SIZE + 1)
+            except TimeoutError:
+                break
+            if len(probe) == PROBE_SIZE and probe.startswith(PREFIX):
+                listener.sendto(probe, sender)
+                print(json.dumps({"observed": True, "responded": True, "synthetic_payload_bytes": PROBE_SIZE}))
+                return
+    print(json.dumps({"observed": False, "responded": False}))
+    raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()

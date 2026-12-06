@@ -101,6 +101,10 @@ with (
             36: "owner-vpn-upstream-lost",
             37: "owner-vpn-upstream-restored",
         }.get(len(packet))
+        if len(packet) == 32 and packet.startswith(b"WATCHDAWG-UDP-1:"):
+            (result_dir / "owner-vpn-dashboard-probe").touch()
+            listener.sendto(packet, peer)
+            continue
         if binary_phase and packet[0] == 0:
             (result_dir / binary_phase).touch()
             listener.sendto(packet, peer)

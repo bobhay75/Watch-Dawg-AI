@@ -660,6 +660,9 @@ public final class DeepSentinelActivityTest
                 authenticateDashboard(activity, ui);
                 tapDashboardButton(activity, "Review network activity");
                 awaitDashboardText(activity, "NetGuard VPN preview activity");
+                tapDashboardButton(activity, "Send VPN test datagram");
+                clickDialogButton(ui, "Send test datagram");
+                awaitDashboardText(activity, "VPN test reply matched.");
                 NetGuardVpnStartRequest.Traffic traffic = NetGuardVpnStartRequest.INSTANCE.getTraffic();
                 assertTrue("The session must count only actual sends", traffic.getForwardedDatagrams() >= 3);
                 assertTrue("The session must count authorized payload bytes", traffic.getForwardedPayloadBytes() >= 99);

@@ -45,6 +45,10 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.SocketTimeoutException
+import java.security.SecureRandom
 import java.time.Instant
 import java.util.concurrent.Executors
 
@@ -66,6 +70,7 @@ class DeepSentinelActivity : Activity() {
     private var dashboardTaskInProgress = false
     private var defaultNetworkCallback: ConnectivityManager.NetworkCallback? = null
     private var credentialRequest: CredentialRequest? = null
+    private var vpnProbeResult: Pair<NetGuardVpnStartRequest.ProbeTarget, String>? = null
     private var pendingVpnReview: NetGuardPolicyTrust.VpnPlan? = null
     private var pendingVpnDeadline = 0L
     private var pendingExport: PendingExport? = null
@@ -410,6 +415,11 @@ class DeepSentinelActivity : Activity() {
                 traffic.returnedDatagrams, traffic.policyDeniedFrames
             ))
             content.line("Current preview session · Watch-Dawg routes only")
+            val target = NetGuardVpnStartRequest.probeTarget
+            if (target != null && NetGuardVpnStartRequest.status == NetGuardVpnStartRequest.Status.OPEN) {
+                content.button("Send VPN test datagram") { confirmVpnProbe(target) }
+                vpnProbeResult?.takeIf { it.first === target }?.let { content.line(it.second) }
+            }
         }
         content.heading("Network coverage")
         content.line("Production outbound filtering and other apps' traffic · Unsupported")
@@ -417,6 +427,64 @@ class DeepSentinelActivity : Activity() {
         content.line("Cellular signaling and modem traffic · Unsupported")
         content.button("Review NetGuard policy signer") { showNetGuardPolicyTrust() }
         content.button("Return to dashboard") { showDashboard() }
+    }
+
+    private fun confirmVpnProbe(target: NetGuardVpnStartRequest.ProbeTarget) {
+        val peer = target.destination
+        showProtectedDialog(AlertDialog.Builder(this)
+            .setTitle("Send one VPN test datagram?")
+            .setMessage("Send synthetic bytes to the signed destination ${peer.address}, UDP port ${peer.port}. " +
+                "Start your test echo listener first.")
+            .setPositiveButton("Send test datagram") { _, _ ->
+                runDashboardTask({ sendVpnProbe(target) }) { result ->
+                    vpnProbeResult = target to result
+                    showNetworkActivity()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .create())
+    }
+
+    private fun sendVpnProbe(target: NetGuardVpnStartRequest.ProbeTarget): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return "Android VPN identity is unavailable."
+        val connectivity = getSystemService(ConnectivityManager::class.java)
+        val network = connectivity.activeNetwork ?: return "The preview network is unavailable."
+        fun ready(): Boolean = NetGuardVpnStartRequest.probeTarget === target &&
+            NetGuardVpnStartRequest.status == NetGuardVpnStartRequest.Status.OPEN &&
+            authorizedDashboardLease() != null &&
+            connectivity.getNetworkCapabilities(network)?.let { capabilities ->
+                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                    capabilities.ownerUid == Process.myUid()
+            } == true
+        if (!ready()) return "The preview changed. Reopen network activity."
+        val peer = target.destination
+        val address = NetGuardIpLiteral.parse(peer.address, peer.ipVersion) ?: return "The test destination is invalid."
+        val nonce = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        val request = "WATCHDAWG-UDP-1:".encodeToByteArray() + nonce
+        nonce.fill(0)
+        val response = ByteArray(request.size + 1)
+        return try {
+            DatagramSocket().use { client ->
+                network.bindSocket(client)
+                client.connect(address, peer.port)
+                client.soTimeout = 1200
+                if (!ready()) return "The preview changed before the test datagram was sent."
+                client.send(DatagramPacket(request, request.size))
+                val reply = DatagramPacket(response, response.size)
+                client.receive(reply)
+                when {
+                    !ready() -> "The preview changed during the test."
+                    reply.length == request.size && request.indices.all { request[it] == response[it] } ->
+                        "VPN test reply matched."
+                    else -> "The test listener returned a different reply."
+                }
+            }
+        } catch (_: SocketTimeoutException) {
+            "No VPN test reply was received."
+        } finally {
+            request.fill(0)
+            response.fill(0)
+        }
     }
 
     private fun vpnPreviewIntent(): Intent =

@@ -28,6 +28,9 @@ internal object NetGuardVpnStartRequest {
         val policyDeniedFrames: Long = 0,
     )
 
+    class ProbeTarget(val destination: NetGuardDestination)
+
+    @Volatile var probeTarget: ProbeTarget? = null
     @Volatile var status = Status.CLOSED
     @Volatile var traffic = Traffic()
         private set

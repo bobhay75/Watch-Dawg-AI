@@ -376,3 +376,11 @@ python3 deep-sentinel/tools/sign-netguard-policy.py policy-input.json \
 ```
 
 On the app's NetGuard signer screen, enroll `signer_public_key` and set the minimum revision. Compare the displayed signer SHA-256 with `signer_sha256`. Import the exact text of `policy_json` and the Base64 `signature`. Compare the review digest against `policy_sha256` before confirming. For example, `jq -j .policy_json signed-policy.json` emits the exact signed bytes. Increase the revision on later imports. The preview requires Android VPN consent and only activates for the Watch-Dawg app. TCP, automatic upstream switching, Android always-on, and VPN lockdown remain outside the preview.
+
+For a physical-device UDP smoke test, use one non-DNS UDP destination in the signed policy. On an authorized host reachable from the Pixel's Wi-Fi network, bind the listener to that host's exact local IP and the signed UDP port.
+
+```sh
+python3 deep-sentinel/tools/netguard-echo-check.py 192.0.2.10 51883
+```
+
+Replace the example IP with the authorized test host's address. Start the preview, unlock the dashboard, open **Review network activity**, and use **Send VPN test datagram**. Confirm that the displayed destination matches the listener. Save the host's observation JSON and record whether the app displays **VPN test reply matched.** The listener echoes one synthetic datagram and records only its size and whether it was observed. Record the tested APK and Android build with the Pixel preflight script. This smoke test covers one authorized UDP exchange. The physical acceptance matrix also covers denied traffic, shutdown, reboot, network transitions, and recovery.
