@@ -110,8 +110,7 @@ jobs:
           target: google_apis
           arch: x86_64
           working-directory: android-sensor
-          script: >-
-            gradle --no-daemon --stacktrace :app:connectedDebugAndroidTest || { result=$?; mkdir -p app/build/outputs/androidTest-results/connected && adb logcat -b crash -d -v threadtime | tee app/build/outputs/androidTest-results/connected/instrumentation-crash-log.txt; exit "$result"; }
+          script: bash scripts/ci/run-deep-sentinel-instrumentation.sh
       - name: Upload Android instrumentation results
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
