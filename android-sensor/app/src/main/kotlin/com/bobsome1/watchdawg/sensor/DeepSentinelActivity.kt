@@ -472,10 +472,14 @@ class DeepSentinelActivity : Activity() {
         val received = "%,d UDP replies returned · %,d frames denied by policy".format(
             traffic.returnedDatagrams, traffic.policyDeniedFrames
         )
-        return if (traffic.busyDrops > 0) {
-            "$sent\n$received\n%,d UDP datagrams dropped while the preview was busy".format(traffic.busyDrops)
-        } else {
-            "$sent\n$received"
+        return buildString {
+            append(sent).append('\n').append(received)
+            if (traffic.busyDrops > 0) {
+                append("\n%,d UDP datagrams dropped while the preview was busy".format(traffic.busyDrops))
+            }
+            if (traffic.upstreamDrops > 0) {
+                append("\n%,d UDP datagrams dropped because the upstream changed or was unavailable".format(traffic.upstreamDrops))
+            }
         }
     }
 

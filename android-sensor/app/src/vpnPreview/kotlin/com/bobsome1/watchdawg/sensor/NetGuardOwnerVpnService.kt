@@ -298,14 +298,22 @@ class NetGuardOwnerVpnService : VpnService() {
     private fun queueExchange(descriptor: ParcelFileDescriptor, upstream: Network, gate: NetGuardPacketGate,
         frame: ByteArray, length: Int, flow: NetGuardFlowKey, payloadOffset: Int) {
         synchronized(lock) {
-            if (tunnel !== descriptor || !upstreamAvailable(upstream)) return
+            if (tunnel !== descriptor) return
+            if (!upstreamAvailable(upstream)) {
+                NetGuardVpnStartRequest.recordUpstreamDrop()
+                return
+            }
             if (pendingFlows.size >= MAX_PARALLEL_EXCHANGES || flow in pendingFlows) {
                 NetGuardVpnStartRequest.recordBusyDrop()
                 return
             }
             val destination = flow.tuple.remote
             val peer = NetGuardIpLiteral.parse(destination.address, destination.ipVersion) ?: return
-            val route = NetGuardUpstreamRoute.capture(connectivity.getLinkProperties(upstream), peer) ?: return
+            val route = NetGuardUpstreamRoute.capture(connectivity.getLinkProperties(upstream), peer)
+            if (route == null) {
+                NetGuardVpnStartRequest.recordUpstreamDrop()
+                return
+            }
             pendingFlows.add(flow)
             val workFrame = frame.copyOf(length)
             try {
@@ -330,11 +338,17 @@ class NetGuardOwnerVpnService : VpnService() {
     private fun exchange(descriptor: ParcelFileDescriptor, upstream: Network, gate: NetGuardPacketGate,
         frame: ByteArray, length: Int, flow: NetGuardFlowKey, payloadOffset: Int, route: NetGuardUpstreamRoute) {
         val remote = flow.tuple.remote
+        fun routeAvailable(): Boolean = upstreamAvailable(upstream) &&
+            NetGuardUpstreamRoute.capture(connectivity.getLinkProperties(upstream), route.peer) == route
         val authorized = {
-            tunnel === descriptor && gate.inspect(frame, length).flow == flow && upstreamAvailable(upstream) &&
-                NetGuardUpstreamRoute.capture(connectivity.getLinkProperties(upstream), route.peer) == route
+            tunnel === descriptor && gate.inspect(frame, length).flow == flow && routeAvailable()
         }
         val current = synchronized(lock) {
+            if (tunnel !== descriptor) return
+            if (!routeAvailable()) {
+                NetGuardVpnStartRequest.recordUpstreamDrop()
+                return
+            }
             try {
                 NetGuardUdpTransport.open(remote, UPSTREAM_TIMEOUT_MILLIS, authorized, ::protect) {
                     upstream.bindSocket(it)

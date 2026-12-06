@@ -29,6 +29,7 @@ internal object NetGuardVpnStartRequest {
         val returnedDatagrams: Long = 0,
         val policyDeniedFrames: Long = 0,
         val busyDrops: Long = 0,
+        val upstreamDrops: Long = 0,
     )
 
     class ProbeLease(val expiresAtMillis: Long, private val revoke: () -> Unit) : AutoCloseable {
@@ -74,6 +75,11 @@ internal object NetGuardVpnStartRequest {
     @Synchronized
     fun recordPolicyDenial() {
         traffic = traffic.copy(policyDeniedFrames = traffic.policyDeniedFrames + 1)
+    }
+
+    @Synchronized
+    fun recordUpstreamDrop() {
+        traffic = traffic.copy(upstreamDrops = traffic.upstreamDrops + 1)
     }
 
     @Synchronized
