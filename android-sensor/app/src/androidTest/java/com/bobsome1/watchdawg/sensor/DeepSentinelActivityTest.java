@@ -27,6 +27,7 @@ import android.widget.TextView;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.function.BooleanSupplier;
 
 @SuppressWarnings("deprecation")
@@ -80,6 +81,13 @@ public final class DeepSentinelActivityTest
             assertTrue("Android must configure the fixture credential", keyguard.isDeviceSecure());
             authenticateDashboard(activity, ui);
             awaitDashboardText(activity, "This snapshot covers the Watch-Dawg Android UID. Refresh to read it again.");
+            int initialSeconds = remainingDashboardSeconds(activity);
+            assertTrue("The dashboard must show a countdown within the granted minute",
+                    initialSeconds > 0 && initialSeconds <= 60);
+            await("The authenticated countdown must advance", () -> {
+                int current = remainingDashboardSeconds(activity);
+                return current > 0 && current < initialSeconds;
+            });
             tapDashboardButton(activity, "Review remote-access posture");
             awaitDashboardText(activity, "Android screen protection settings");
             tapDashboardButton(activity, "Return to dashboard");
@@ -88,6 +96,7 @@ public final class DeepSentinelActivityTest
             awaitDashboardText(activity, "Read SMS permission");
             tapDashboardButton(activity, "Lock dashboard");
             assertFalse(dashboardHasText(activity, "Communication posture"));
+            assertEquals(0, remainingDashboardSeconds(activity));
             assertTrue(dashboardHasText(activity, "Unlock with Android screen lock"));
             authenticateDashboard(activity, ui);
             tapDashboardButton(activity, "Lock dashboard");
@@ -233,6 +242,25 @@ public final class DeepSentinelActivityTest
         boolean[] focused = new boolean[1];
         getInstrumentation().runOnMainSync(() -> focused[0] = activity.hasWindowFocus());
         return focused[0];
+    }
+
+    private int remainingDashboardSeconds(DeepSentinelActivity activity) {
+        String prefix = "Dashboard locks in ";
+        int[] seconds = {0};
+        getInstrumentation().runOnMainSync(() -> {
+            ArrayList<View> matches = new ArrayList<>();
+            activity.getWindow().getDecorView().findViewsWithText(matches, prefix, View.FIND_VIEWS_WITH_TEXT);
+            for (View match : matches) {
+                if (match instanceof TextView) {
+                    String value = ((TextView) match).getText().toString();
+                    if (value.startsWith(prefix) && value.endsWith("s")) {
+                        seconds[0] = Integer.parseInt(value.substring(prefix.length(), value.length() - 1));
+                        return;
+                    }
+                }
+            }
+        });
+        return seconds[0];
     }
 
     private void awaitDashboardText(DeepSentinelActivity activity, String text) {
