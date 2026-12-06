@@ -93,7 +93,14 @@ with (
     (result_dir / "ready").touch()
     while True:
         packet, peer = listener.recvfrom(65)
-        binary_phase = {32: "binary-udp", 33: "owner-vpn-udp", 34: "owner-vpn-deadbolt"}.get(len(packet))
+        binary_phase = {
+            32: "binary-udp",
+            33: "owner-vpn-udp",
+            34: "owner-vpn-deadbolt",
+            35: "owner-vpn-recovered",
+            36: "owner-vpn-upstream-lost",
+            37: "owner-vpn-upstream-restored",
+        }.get(len(packet))
         if binary_phase and packet[0] == 0:
             (result_dir / binary_phase).touch()
             listener.sendto(packet, peer)

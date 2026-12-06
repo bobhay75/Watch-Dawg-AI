@@ -14,6 +14,7 @@ import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.VpnService;
 import android.os.Build;
 import android.os.Bundle;
@@ -50,6 +51,7 @@ import java.io.RandomAccessFile;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
+import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
@@ -628,6 +630,10 @@ public final class DeepSentinelActivityTest
             assertEquals(AndroidVpnPosture.NON_VPN, AndroidVpnPosture.read(connectivity));
             authenticateDashboard(activity, ui);
             openVpnPolicyScreen(activity);
+            Network pinnedWifi = connectivity.getActiveNetwork();
+            assertNotNull("The emulator must have an upstream before preview startup", pinnedWifi);
+            assertTrue("The preview fixture begins with Wi-Fi as the Android default",
+                    isPhysicalWifi(connectivity, pinnedWifi));
             tapDashboardButton(activity, "Review limited VPN preview");
             clickDialogButton(ui, "Request VPN access");
             AndroidVpnConsent.click(ui, "android:id/button1");
@@ -674,10 +680,11 @@ public final class DeepSentinelActivityTest
                 }
                 authenticateDashboard(activity, ui);
                 openVpnPolicyScreen(activity);
+                verifyOwnerVpnWifiLoss(connectivity, ui, pinnedWifi, client, request);
                 tapDashboardButton(activity, "Stop VPN preview");
                 await("The stop control must remove the preview tunnel",
                         () -> {
-                            android.net.NetworkCapabilities capabilities = connectivity.getNetworkCapabilities(vpn);
+                            NetworkCapabilities capabilities = connectivity.getNetworkCapabilities(vpn);
                             return capabilities == null && NetGuardVpnStartRequest.INSTANCE.getStatus()
                                     == NetGuardVpnStartRequest.Status.CLOSED;
                         });
@@ -688,6 +695,60 @@ public final class DeepSentinelActivityTest
                         ownerVpnService(activity).setAction(NetGuardVpnStartRequest.STOP)));
             }
             runShell(ui, "cmd appops set --user 0 " + activity.getPackageName() + " ACTIVATE_VPN default");
+        }
+    }
+
+    private void verifyOwnerVpnWifiLoss(ConnectivityManager connectivity, UiAutomation ui,
+            Network pinnedWifi, DatagramSocket client, byte[] request) throws Exception {
+        byte[] recovered = Arrays.copyOf(request, 35);
+        client.setSoTimeout(3000);
+        client.send(new DatagramPacket(recovered, recovered.length));
+        DatagramPacket reply = new DatagramPacket(new byte[64], 64);
+        client.receive(reply);
+        assertTrue("Fresh credential recovery must restore the approved exchange before Wi-Fi loss",
+                Arrays.equals(recovered, Arrays.copyOf(reply.getData(), reply.getLength())));
+        long outbound = NetGuardVpnStartRequest.INSTANCE.getTraffic().getForwardedDatagrams();
+        try {
+            runShell(ui, "svc wifi disable");
+            await("Android must remove the pinned Wi-Fi network",
+                    () -> connectivity.getNetworkCapabilities(pinnedWifi) == null);
+            await("The owner preview must keep the tunnel open and report the lost upstream",
+                    () -> NetGuardVpnStartRequest.INSTANCE.getStatus()
+                            == NetGuardVpnStartRequest.Status.UPSTREAM_UNAVAILABLE);
+            assertNoOwnerUdpReply(client, Arrays.copyOf(request, 36));
+        } finally {
+            runShell(ui, "svc wifi enable");
+        }
+        long deadline = SystemClock.elapsedRealtime() + 20_000;
+        boolean wifiRestored;
+        do {
+            wifiRestored = Arrays.stream(connectivity.getAllNetworks())
+                    .anyMatch(network -> isPhysicalWifi(connectivity, network) && !pinnedWifi.equals(network));
+            if (!wifiRestored) SystemClock.sleep(150);
+        } while (!wifiRestored && SystemClock.elapsedRealtime() < deadline);
+        assertTrue("The emulator must restore Wi-Fi as a new Android network", wifiRestored);
+        assertNoOwnerUdpReply(client, Arrays.copyOf(request, 37));
+        assertEquals("Neither Wi-Fi loss nor replacement may forward a candidate packet",
+                outbound, NetGuardVpnStartRequest.INSTANCE.getTraffic().getForwardedDatagrams());
+        assertEquals(NetGuardVpnStartRequest.Status.UPSTREAM_UNAVAILABLE,
+                NetGuardVpnStartRequest.INSTANCE.getStatus());
+    }
+
+    private static boolean isPhysicalWifi(ConnectivityManager connectivity, Network network) {
+        NetworkCapabilities capabilities = connectivity.getNetworkCapabilities(network);
+        return capabilities != null && capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+    }
+
+    private static void assertNoOwnerUdpReply(DatagramSocket client, byte[] payload) throws Exception {
+        client.setSoTimeout(600);
+        try {
+            client.send(new DatagramPacket(payload, payload.length));
+            client.receive(new DatagramPacket(new byte[64], 64));
+            fail("A lost pinned upstream must prevent fallback and VPN reply");
+        } catch (SocketTimeoutException | SocketException expected) {
+            // The independent host checks for leakage even if the bound client route is unavailable.
         }
     }
 

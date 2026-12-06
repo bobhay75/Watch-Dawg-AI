@@ -201,18 +201,21 @@ if [ "$result" -eq 0 ]; then
   if timeout 60s adb install -r -t netguard-fixture/build/outputs/apk/debug/netguard-fixture-debug.apk &&
      timeout 60s adb install -r -t app/build/outputs/apk/debug/app-debug.apk &&
      timeout 60s adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk; then
-    timeout --kill-after=10s 135s adb shell am instrument -w -e class "$dashboard_test#testDashboardLockRequiresFreshDeviceCredential" \
+    timeout --kill-after=10s 155s adb shell am instrument -w -e class "$dashboard_test#testDashboardLockRequiresFreshDeviceCredential" \
       com.bobsome1.watchdawg.sensor.test/android.test.InstrumentationTestRunner | tee "$credential_result"
     credential_status=${PIPESTATUS[0]}
     if [ "$credential_status" -ne 0 ] || ! grep -Eq '^OK \(1 test\)[[:space:]]*$' "$credential_result"; then
       echo "The required device credential fixture did not pass." >&2
       result=1
     fi
-    if [ ! -f "$fixture_dir/owner-vpn-udp" ] || [ -f "$fixture_dir/owner-vpn-deadbolt" ]; then
-      echo "The host did not observe the expected owner VPN and Deadbolt behavior." >&2
+    if [ ! -f "$fixture_dir/owner-vpn-udp" ] || [ ! -f "$fixture_dir/owner-vpn-recovered" ] ||
+       [ -f "$fixture_dir/owner-vpn-deadbolt" ] || [ -f "$fixture_dir/owner-vpn-upstream-lost" ] ||
+       [ -f "$fixture_dir/owner-vpn-upstream-restored" ]; then
+      echo "The host did not observe the expected owner VPN, Deadbolt, and upstream behavior." >&2
       result=1
     else
-      printf 'Owner VPN UDP observed. Deadbolt UDP absent.\n' > "$results_dir/netguard-owner-host.txt"
+      printf 'Owner VPN UDP observed before Deadbolt and after recovery. No UDP after Deadbolt, Wi-Fi loss, or Wi-Fi replacement.\n' \
+        > "$results_dir/netguard-owner-host.txt"
     fi
     if [ ! -f "$fixture_dir/owner-dns-approved" ] || [ ! -f "$fixture_dir/owner-dns-mismatched" ] ||
        [ -f "$fixture_dir/owner-dns-denied" ]; then
@@ -244,7 +247,7 @@ if [ "$result" -eq 0 ]; then
       result=1
       break
     fi
-    timeout --kill-after=10s 135s adb shell am instrument -w -e class "$dashboard_test#$phase" \
+    timeout --kill-after=10s 155s adb shell am instrument -w -e class "$dashboard_test#$phase" \
       com.bobsome1.watchdawg.sensor.test/android.test.InstrumentationTestRunner | tee "$deadbolt_result"
     deadbolt_status=${PIPESTATUS[0]}
     if [ "$deadbolt_status" -ne 0 ] || ! grep -Eq '^OK \(1 test\)[[:space:]]*$' "$deadbolt_result"; then
