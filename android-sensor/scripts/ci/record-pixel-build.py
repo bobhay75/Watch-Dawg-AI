@@ -59,11 +59,22 @@ def main():
         if sha256(base_apk) != expected_hash:
             raise SystemExit("The installed APK does not match the supplied artifact")
 
+    def property_value(name):
+        return adb(args.serial, "shell", "getprop", name) or None
+
+    # Some Android builds do not ship getconf. Preserve that as unavailable evidence.
+    page_size = adb(args.serial, "shell", "getconf PAGE_SIZE 2>/dev/null || true")
+
     print(json.dumps({
         "schema": "watchdawg.pixel-build-preflight.v1",
         "scope": "device_and_installed_artifact",
         "model": model,
         "device": device,
+        "manufacturer": property_value("ro.product.manufacturer"),
+        "abi": property_value("ro.product.cpu.abi"),
+        "verified_boot_state": property_value("ro.boot.verifiedbootstate"),
+        "page_size_bytes": int(page_size) if re.fullmatch(r"[1-9][0-9]{0,6}", page_size) else None,
+        "edition": args.edition,
         "android_release": adb(args.serial, "shell", "getprop", "ro.build.version.release"),
         "android_sdk": adb(args.serial, "shell", "getprop", "ro.build.version.sdk"),
         "android_build_id": adb(args.serial, "shell", "getprop", "ro.build.id"),
