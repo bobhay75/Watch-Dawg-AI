@@ -83,6 +83,17 @@ The separately built `managedPreview` variant has its own application ID and a t
 
 To recover, unlock the dashboard, open **Review Managed preview policies**, and clear the applicable restrictions. Android policy settings can persist across an app restart. Managed preview controls are for authorized test devices pending Managed acceptance. The Consumer release archives exclude the preview administrator.
 
+### Signed NetGuard rule snapshots
+
+The Kotlin policy engine can verify `SHA256withECDSA` signatures over UTF-8
+Watch-Dawg canonical JSON under the `watch-dawg.netguard.rules.v1` format.
+The snapshot covers its revision and the full ordered rule list. Trusted
+configuration must supply the verification key independently of the snapshot.
+The engine rejects malformed rules, signature failures, and revisions at or
+below the last accepted value. Successful updates revoke outstanding leases.
+Revision tracking is in memory. Durable rollback protection, key provisioning,
+and connection to the production VPN service remain pending.
+
 ### TCP tunnel dependency review
 
 The isolated fixture uses HEV Socks5 Tunnel 2.20.0 at upstream commit

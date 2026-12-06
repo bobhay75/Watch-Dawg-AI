@@ -1,5 +1,8 @@
 package com.bobsome1.watchdawg.sensor
 
+import java.security.KeyPairGenerator
+import java.security.Signature
+import java.security.spec.ECGenParameterSpec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -8,6 +11,36 @@ import org.junit.Test
 class NetGuardPolicyTest {
     private var now = 10_000L
     private val policy = NetGuardPolicy({ now })
+
+    @Test
+    fun signedRulesRequireTrustedSignatureAndIncreasingRevision() {
+        val keys = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }
+            .generateKeyPair()
+        val signedPolicy = NetGuardPolicy({ now }, trustedPolicyKey = keys.public)
+        val rule = NetGuardRule(app, destination)
+        val rules = listOf(rule)
+        fun sign(revision: Long, snapshot: List<NetGuardRule>): ByteArray =
+            Signature.getInstance(DeviceIdentity.ALGORITHM).run {
+                initSign(keys.private)
+                update(NetGuardPolicy.signedPayload(revision, snapshot))
+                sign()
+            }
+
+        assertFalse(signedPolicy.authorizeTemporarily(app, destination, 1000, true, true, true, true))
+        assertTrue(runCatching { signedPolicy.replaceRules(rules) }.isFailure)
+        assertFalse(signedPolicy.installSignedRules(1, rules, byteArrayOf(1)))
+        assertFalse(signedPolicy.installSignedRules(1, listOf(rule.copy(allowInBackground = true)), sign(1, rules)))
+        assertFalse(signedPolicy.decide(metadata(), app, true, true, true).allowed)
+        assertTrue(signedPolicy.installSignedRules(1, rules, sign(1, rules)))
+        assertTrue(signedPolicy.decide(metadata(), app, true, true, true).allowed)
+
+        val malformed = listOf(rule.copy(destination = destination.copy(port = 0)))
+        assertFalse(signedPolicy.installSignedRules(2, malformed, sign(2, malformed)))
+        assertTrue(signedPolicy.decide(metadata(), app, true, true, true).allowed)
+        assertTrue(signedPolicy.installSignedRules(2, emptyList(), sign(2, emptyList())))
+        assertFalse(signedPolicy.installSignedRules(1, rules, sign(1, rules)))
+        assertFalse(signedPolicy.decide(metadata(), app, true, true, true).allowed)
+    }
 
     @Test
     fun destinationRuleRequiresACompleteSameFamilyLocalEndpoint() {

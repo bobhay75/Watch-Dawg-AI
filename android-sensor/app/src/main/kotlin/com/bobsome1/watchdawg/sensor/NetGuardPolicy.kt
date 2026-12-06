@@ -1,5 +1,8 @@
 package com.bobsome1.watchdawg.sensor
 
+import java.security.PublicKey
+import java.security.Signature
+
 /** Identity fields must come from PackageManager, never from an app's packet or UI claim. */
 internal data class NetGuardAppIdentity(
     val uid: Int,
@@ -45,11 +48,12 @@ internal data class NetGuardDecision(
 /**
  * Deterministic, default-deny policy core. The caller must supply package identity and packet
  * metadata obtained from trusted Android APIs. This class itself does not observe or enforce
- * network traffic, persist signed rules, or prove that a VPN route is active.
+ * network traffic, persist policies, or prove that a VPN route is active.
  */
 internal class NetGuardPolicy(
     private val elapsedRealtime: () -> Long,
     private val maximumLeaseMillis: Long = DEFAULT_MAXIMUM_LEASE_MILLIS,
+    private val trustedPolicyKey: PublicKey? = null,
 ) {
     private data class TemporaryLease(
         val app: NetGuardAppIdentity,
@@ -61,6 +65,7 @@ internal class NetGuardPolicy(
     private val rules = mutableSetOf<NetGuardRule>()
     private val leases = mutableListOf<TemporaryLease>()
     private var lastLeaseClock = 0L
+    private var signedRevision = 0L
 
     init {
         require(maximumLeaseMillis in 1..MAXIMUM_ALLOWED_LEASE_MILLIS)
@@ -68,15 +73,45 @@ internal class NetGuardPolicy(
 
     @Synchronized
     fun replaceRules(newRules: Collection<NetGuardRule>) {
-        rules.clear()
-        val normalized = newRules.mapNotNull { rule ->
-            val destination = rule.destination.normalizedOrNull()
-            if (rule.app.isWellFormed() && destination != null) rule.copy(destination = destination) else null
-        }
+        check(trustedPolicyKey == null) { "This policy requires signed rules" }
+        installRules(newRules.mapNotNull(::normalizeRule))
+    }
+
+    /** The verification key is supplied by trusted configuration. Revisions are tracked in memory. */
+    @Synchronized
+    fun installSignedRules(revision: Long, newRules: List<NetGuardRule>, signature: ByteArray): Boolean {
+        val key = trustedPolicyKey ?: return false
+        if (revision <= signedRevision || newRules.size > 512 || signature.size !in 1..144) return false
+        val supplied = newRules.toList()
+        if (supplied.size > 512 || supplied.any {
+            !SIGNED_PACKAGE.matches(it.app.packageName) || it.destination.address.length > 45
+        }) return false
+        val normalized = supplied.map { normalizeRule(it) ?: return false }
+        val verified = runCatching {
+            Signature.getInstance(DeviceIdentity.ALGORITHM).run {
+                initVerify(key)
+                update(signedPayload(revision, supplied))
+                verify(signature)
+            }
+        }.getOrDefault(false)
+        if (!verified) return false
+        installRules(normalized)
+        signedRevision = revision
+        return true
+    }
+
+    private fun normalizeRule(rule: NetGuardRule): NetGuardRule? {
+        val destination = rule.destination.normalizedOrNull() ?: return null
+        return rule.takeIf { it.app.isWellFormed() }?.copy(destination = destination)
+    }
+
+    private fun installRules(normalized: List<NetGuardRule>) {
         // Conflicting entries must require foreground regardless of their input order.
-        rules.addAll(normalized.groupBy { it.app to it.destination }.values.map { matching ->
+        val replacement = normalized.groupBy { it.app to it.destination }.values.map { matching ->
             matching.first().copy(allowInBackground = matching.all { it.allowInBackground })
-        })
+        }
+        rules.clear()
+        rules.addAll(replacement)
         // A trust-policy change invalidates any temporary exception bound to the old rules.
         leases.clear()
     }
@@ -94,6 +129,7 @@ internal class NetGuardPolicy(
         localEndpoint: NetGuardLocalEndpoint? = null,
     ): Boolean {
         val now = purgeExpired() ?: return false
+        if (trustedPolicyKey != null && signedRevision == 0L) return false
         if (!ownerAuthenticated || !deviceUnlocked || !appForeground || !vpnReady ||
             !app.isWellFormed() ||
             durationMillis !in 1..maximumLeaseMillis
@@ -247,5 +283,23 @@ internal class NetGuardPolicy(
         const val MAX_ACTIVE_TEMPORARY_AUTHORIZATIONS = 128
         private const val TCP = 6
         private const val UDP = 17
+        private val SIGNED_PACKAGE = Regex("[A-Za-z0-9_.]{1,255}")
+
+        fun signedPayload(revision: Long, rules: List<NetGuardRule>): ByteArray = CanonicalJson.encode(mapOf(
+            "format" to "watch-dawg.netguard.rules.v1",
+            "revision" to revision,
+            "rules" to rules.map { rule ->
+                mapOf(
+                    "uid" to rule.app.uid,
+                    "package" to rule.app.packageName,
+                    "signer_sha256" to rule.app.signerSha256,
+                    "ip_version" to rule.destination.ipVersion,
+                    "address" to rule.destination.address,
+                    "protocol" to rule.destination.protocolNumber,
+                    "port" to rule.destination.port,
+                    "allow_in_background" to rule.allowInBackground,
+                )
+            },
+        )).toByteArray(Charsets.UTF_8)
     }
 }
