@@ -49,3 +49,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "WatchDawgSensor"
 include(":app")
+
+if (providers.gradleProperty("netGuardFixtureAar").isPresent) {
+    include(":netguard-fixture")
+}

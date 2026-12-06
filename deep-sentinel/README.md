@@ -127,3 +127,18 @@ Android source UID. Any multi-app design needs attribution before forwarding.
 The first Android trial should use a dedicated test app, explicit VPN consent,
 protected outbound sockets, and the loopback fixture before testing external
 forwarding and DNS on an authorized device.
+
+For Android ABI validation, the hosted emulator runs a separate API 29+
+fixture app. Its instrumentation loads the checksum-verified AAR, feeds
+synthetic IPv4 and IPv6 UDP packets through a socket pair, and verifies the
+loopback SOCKS response and worker shutdown. The fixture requires no VPN
+consent because it creates no Android VPN or device routes. The tunnel
+library is scoped to the fixture test APK.
+
+To compile this optional fixture with an already verified release AAR, run
+from `android-sensor`:
+
+```sh
+gradle -PnetGuardFixtureAar=/absolute/path/to/hev-socks5-tunnel.aar \
+  :netguard-fixture:assembleDebug :netguard-fixture:assembleDebugAndroidTest
+```

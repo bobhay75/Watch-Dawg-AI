@@ -116,7 +116,9 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: deep-sentinel-instrumentation-results
-          path: android-sensor/app/build/outputs/androidTest-results/connected/
+          path: |
+            android-sensor/app/build/outputs/androidTest-results/connected/
+            android-sensor/netguard-fixture/build/outputs/androidTest-results/connected/
           if-no-files-found: ignore
       - name: Checksum the Consumer preview APK
         working-directory: android-sensor/app/build/outputs/apk/debug

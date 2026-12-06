@@ -172,6 +172,12 @@ The new correlation tests and CI workflow passed GitHub Actions reference tests 
 - Added unit cases for IPv4 TCP/UDP, first and non-initial fragments, IPv6 hop-by-hop and fragment headers, malformed lengths, and truncated input. These tests have not run yet; current GitHub CI will validate them.
 - This parser is not a forwarding engine or active firewall. NetGuard remains Unsupported until a complete VpnService path, OS owner attribution, policy enforcement, flow termination, leak/failure behavior and network tests pass.
 
+## Android tunnel instrumentation fixture
+
+- Added a separate API 29+ Android test application. The verified HEV AAR is a dependency of its instrumentation APK only. It is absent from both the Watch-Dawg Sensor APK and the fixture's target APK. This preserves Watch-Dawg Sensor's API 26 minimum.
+- The instrumentation test sends synthetic IPv4 and IPv6 UDP packets over a socket pair through the Android native engine and a loopback-only SOCKS fixture. It verifies the returned endpoints and payload and stops the worker. It creates no VPN or routes.
+- Local fixture debug assembly, instrumentation APK assembly, and lint passed. Archive inspection found all four HEV ABIs in the instrumentation APK. The hosted API 35 emulator run will validate native loading and the packet round trip.
+
 ## Next action
 
 Run the parser test suite and fix any defects. Then evaluate the pinned HEV candidate in a dedicated Android test application: consent, tunnel readiness, teardown on revoke, TCP/DNS, fail-closed behavior and IPv4/IPv6 leakage. Maintain NetGuard as Unsupported until end-to-end enforcement is verified. Integrate the pending Pixel 7 Pro results. Managed enforcement, signing, physical acceptance and production distribution remain open.

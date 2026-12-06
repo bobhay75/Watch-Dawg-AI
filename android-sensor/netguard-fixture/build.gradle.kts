@@ -1,0 +1,26 @@
+plugins {
+    id("com.android.application")
+}
+
+android {
+    namespace = "com.bobsome1.watchdawg.netguardfixture"
+    compileSdk = 35
+
+    defaultConfig {
+        applicationId = "com.bobsome1.watchdawg.netguardfixture"
+        minSdk = 29
+        targetSdk = 35
+        testInstrumentationRunner = "android.test.InstrumentationTestRunner"
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    androidTestImplementation(files(providers.gradleProperty("netGuardFixtureAar").get()))
+    androidTestCompileOnly(files(android.sdkDirectory.resolve("platforms/android-35/optional/android.test.base.jar")))
+    androidTestCompileOnly(files(android.sdkDirectory.resolve("platforms/android-35/optional/android.test.runner.jar")))
+}
