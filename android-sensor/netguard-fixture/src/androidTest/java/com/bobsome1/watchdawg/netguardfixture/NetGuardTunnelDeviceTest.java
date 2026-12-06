@@ -28,6 +28,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 @SuppressWarnings("deprecation")
 public final class NetGuardTunnelDeviceTest extends InstrumentationTestCase {
@@ -81,6 +82,21 @@ public final class NetGuardTunnelDeviceTest extends InstrumentationTestCase {
             });
         } finally {
             fixture.shutdownNow();
+        }
+    }
+
+    public void testTcpRevocationRejectsAnIncompleteReply() throws Exception {
+        InetAddress loopback = InetAddress.getLoopbackAddress();
+        try (ServerSocket listener = new ServerSocket(0, 1, loopback);
+                Socket sender = new Socket(loopback, listener.getLocalPort());
+                Socket receiver = listener.accept()) {
+            sender.getOutputStream().write(42);
+            byte[] message = new byte[2];
+            AtomicInteger checks = new AtomicInteger();
+            assertFalse(FixtureTcpPath.readWhileAuthorized(receiver, receiver.getInputStream(), message,
+                    () -> checks.getAndIncrement() == 0));
+            assertEquals(42, message[0]);
+            assertEquals(2, checks.get());
         }
     }
 
