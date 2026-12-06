@@ -393,7 +393,52 @@ class DeepSentinelActivity : Activity() {
         content.line("Outbound filtering and other apps' traffic · Unsupported")
         content.line("Bluetooth, USB, NFC, and tethered traffic · Unsupported")
         content.line("Cellular signaling and modem traffic · Unsupported")
+        content.button("Review NetGuard policy signer") { showNetGuardPolicyTrust() }
         content.button("Return to dashboard") { showDashboard() }
+    }
+
+    private fun showNetGuardPolicyTrust() {
+        val trust = NetGuardPolicyTrust(applicationContext)
+        runDashboardTask({ trust.read() }) { enrolled ->
+            val content = dashboardScreen("NetGuard policy signer")
+            content.line("Save the public key used to verify signed network rules. Outbound filtering is unavailable in this build.")
+            if (enrolled != null) {
+                content.line("Signer SHA-256\n${enrolled.fingerprint}")
+                content.line("Minimum policy revision ${enrolled.minimumRevision}")
+            } else {
+                val key = EditText(this).apply {
+                    hint = "P-256 public key in Base64 DER format"
+                    setSingleLine()
+                }
+                val revision = EditText(this).apply {
+                    hint = "Minimum policy revision"
+                    inputType = android.text.InputType.TYPE_CLASS_NUMBER
+                    setSingleLine()
+                }
+                content.addView(key)
+                content.addView(revision)
+                content.button("Review signer enrollment") {
+                    val minimum = revision.text.toString().toLongOrNull()
+                    val candidate = minimum?.let {
+                        runCatching { NetGuardPolicyTrust.parse(key.text.toString().trim(), it) }.getOrNull()
+                    }
+                    if (candidate == null) {
+                        showMessage("Enter a P-256 public key and a positive policy revision.")
+                    } else {
+                        showProtectedDialog(AlertDialog.Builder(this)
+                            .setTitle("Enroll NetGuard policy signer")
+                            .setMessage("Compare this fingerprint with the key owner’s record before enrolling.\n\n" +
+                                "SHA-256\n${candidate.fingerprint}\n\nMinimum policy revision ${candidate.minimumRevision}")
+                            .setPositiveButton("Enroll signer") { _, _ ->
+                                runDashboardTask({ trust.enroll(candidate) }) { showNetGuardPolicyTrust() }
+                            }
+                            .setNegativeButton("Cancel", null)
+                            .create())
+                    }
+                }
+            }
+            content.button("Return to network activity") { showNetworkActivity() }
+        }
     }
 
     private fun observeDefaultNetwork(content: LinearLayout) {

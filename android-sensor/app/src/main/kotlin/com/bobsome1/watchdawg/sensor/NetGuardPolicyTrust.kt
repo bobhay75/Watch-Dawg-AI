@@ -1,0 +1,90 @@
+package com.bobsome1.watchdawg.sensor
+
+import android.content.Context
+import android.util.AtomicFile
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.io.FileNotFoundException
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.security.AlgorithmParameters
+import java.security.KeyFactory
+import java.security.interfaces.ECPublicKey
+import java.security.spec.ECGenParameterSpec
+import java.security.spec.ECParameterSpec
+import java.security.spec.X509EncodedKeySpec
+import java.util.Base64
+
+/** Owner-approved verification material stored locally outside Android backups. */
+internal class NetGuardPolicyTrust(context: Context) {
+    data class Enrollment(val key: ECPublicKey, val minimumRevision: Long) {
+        val fingerprint get() = DeviceIdentity.sha256Hex(key.encoded)
+    }
+
+    private val base = File(context.noBackupFilesDir, "deep-sentinel-netguard-trust-v1")
+    private val file = AtomicFile(base)
+
+    fun read(): Enrollment? = synchronized(lock) {
+        try {
+            DataInputStream(file.openRead()).use { stream ->
+                check(stream.readInt() == FORMAT) { "Invalid NetGuard enrollment format" }
+                val revision = stream.readLong()
+                val size = stream.readInt()
+                check(size in 1..MAX_DER_BYTES)
+                val der = ByteArray(size).also(stream::readFully)
+                check(stream.read() == -1)
+                decode(der, revision)
+            }
+        } catch (missing: FileNotFoundException) {
+            val absent = listOf(base, File(base.path + ".bak"), File(base.path + ".new")).all {
+                Files.notExists(it.toPath(), LinkOption.NOFOLLOW_LINKS)
+            }
+            if (!absent) throw missing
+            null
+        }
+    }
+
+    fun enroll(enrollment: Enrollment) = synchronized(lock) {
+        check(read() == null) { "A NetGuard policy signer is already enrolled" }
+        val checked = decode(enrollment.key.encoded, enrollment.minimumRevision)
+        val raw = file.startWrite()
+        try {
+            val stream = DataOutputStream(raw)
+            stream.writeInt(FORMAT)
+            stream.writeLong(checked.minimumRevision)
+            stream.writeInt(checked.key.encoded.size)
+            stream.write(checked.key.encoded)
+            stream.flush()
+            raw.fd.sync()
+            file.finishWrite(raw)
+        } catch (failure: Exception) {
+            file.failWrite(raw)
+            throw failure
+        }
+        val stored = checkNotNull(read())
+        check(stored.minimumRevision == checked.minimumRevision && stored.fingerprint == checked.fingerprint)
+    }
+
+    companion object {
+        private val lock = Any()
+        private const val FORMAT = 0x57445431
+        private const val MAX_DER_BYTES = 128
+
+        fun parse(base64: String, minimumRevision: Long): Enrollment {
+            require(base64.length in 1..172)
+            return decode(Base64.getDecoder().decode(base64), minimumRevision)
+        }
+
+        private fun decode(der: ByteArray, revision: Long): Enrollment {
+            require(revision > 0 && der.size in 1..MAX_DER_BYTES)
+            val key = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(der)) as ECPublicKey
+            val p256 = AlgorithmParameters.getInstance("EC").apply { init(ECGenParameterSpec("secp256r1")) }
+                .getParameterSpec(ECParameterSpec::class.java)
+            val actual = key.params
+            require(key.encoded.contentEquals(der) && actual.curve == p256.curve &&
+                actual.generator == p256.generator && actual.order == p256.order && actual.cofactor == p256.cofactor)
+            return Enrollment(key, revision)
+        }
+    }
+}

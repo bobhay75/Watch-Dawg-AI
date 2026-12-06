@@ -111,10 +111,12 @@ The caller can supply a trusted minimum revision at startup, allowing the
 engine to reload that revision and reject older snapshots. Tracking after
 startup is in memory. The Android snapshot store commits and reads back the
 signed bytes before activating an update, and revalidates them on recovery.
-The snapshot file can be rolled back if an attacker can replace app-private
-storage. The verification key and durable revision floor must come from an
-independent trusted source. Provisioning and production VPN integration remain
-pending.
+The authenticated Network activity screen can enroll a P-256 public key and
+an independently supplied minimum revision. Compare the displayed SHA-256
+fingerprint with the key owner's record before confirming. Android keeps the
+confirmed values in app-private storage outside backups. App-private storage
+replacement can still roll back local files. Signer rotation, policy import
+using the enrolled signer, and production VPN integration remain pending.
 
 ### TCP tunnel dependency review
 
