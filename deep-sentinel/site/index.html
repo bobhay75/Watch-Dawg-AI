@@ -87,6 +87,7 @@
           <h3>Consumer · In development</h3>
           <p>Unlock the dashboard with your Android screen lock to review permission grants, accessibility services, device administrators, and default phone and messaging apps. Record encrypted posture evidence locally and export a signed copy when needed. Local review requires no cloud account.</p>
           <p>Deadbolt ends the dashboard session and revokes evidence export authorization. Recovery requires your Android screen lock. The dashboard also lets you save and compare the signing identity of an app you select.</p>
+          <p>While the unlocked sensor review is open, Android can report camera availability and the number of audio recording configurations visible to Watch-Dawg. The review shows counts without identifying client apps or opening either sensor.</p>
           <p>Network activity shows Android’s default network and outbound bytes for the Watch-Dawg Android UID.</p>
         </article>
         <article>
@@ -111,6 +112,7 @@
         <li>The Managed test dashboard preserved a microphone grant when the owner cancelled, revoked it when the owner confirmed, and cleared the policy without regranting permission. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47668525372">Managed dashboard run</a></li>
         <li>The Managed dashboard withheld microphone denial for a test app that declared a disabled Android Telecom service. The app kept its microphone grant. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47669312995">Telecom exclusion run</a></li>
         <li>An independent host observed the approved test probe and sent an echo after the lease expired. Android reported expiry and the tunnel returned no late datagram. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47694129874">NetGuard lease expiry run</a></li>
+        <li>In the isolated VPN test build, an unleased attempt increased the live denial count while the number of upstream sends stayed the same. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47699386820">Live denial counter run</a></li>
         <li>In the NetGuard debug fixture, the independent host received a synthetic IPv4 DNS query during its lease. The host received neither probe sent outside that lease. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47663081258">NetGuard DNS run</a></li>
         <li>In separate test fixtures, the emulator host received authorized IPv4 UDP traffic after policy replacement and observed the IPv4 TCP stream close after revocation. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47671248408">NetGuard transport run</a></li>
       </ul>
