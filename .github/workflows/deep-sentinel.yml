@@ -195,6 +195,21 @@ jobs:
             | sudo tee /etc/udev/rules.d/99-watchdawg-kvm.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      - name: Build isolated TCP fixture from pinned source
+        run: |
+          fixture_build=$(mktemp -d "$RUNNER_TEMP/netguard-native.XXXXXX")
+          git init -q "$fixture_build/source"
+          git -C "$fixture_build/source" remote add origin https://github.com/heiher/hev-socks5-tunnel.git
+          git -C "$fixture_build/source" fetch --depth=1 origin 75dbc1e9ace6c70d3d1b94df7c283efe1de7effc
+          git -C "$fixture_build/source" checkout --detach FETCH_HEAD
+          git -C "$fixture_build/source" submodule update --init --depth=1
+          curl -fsSL --retry 2 --max-time 180 https://dl.google.com/android/repository/android-ndk-r27d-linux.zip \
+            -o "$fixture_build/ndk.zip"
+          printf '%s  %s\n' 601246087a682d1944e1e16dd85bc6e49560fe8b6d61255be2829178c8ed15d9 "$fixture_build/ndk.zip" \
+            | sha256sum -c -
+          unzip -q "$fixture_build/ndk.zip" -d "$fixture_build"
+          bash android-sensor/scripts/ci/build-netguard-fixture-aar.sh "$fixture_build/source" \
+            "$fixture_build/android-ndk-r27d" "$RUNNER_TEMP/watch-dawg-fixture.aar"
       - name: Run API 35 dashboard instrumentation
         uses: ReactiveCircus/android-emulator-runner@b530d96654c385303d652368551fb075bc2f0b6b # v2.35.0
         with:
@@ -203,7 +218,7 @@ jobs:
           arch: x86_64
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated -camera-front none
           working-directory: android-sensor
-          script: bash scripts/ci/run-deep-sentinel-instrumentation.sh
+          script: bash scripts/ci/run-deep-sentinel-instrumentation.sh "$RUNNER_TEMP/watch-dawg-fixture.aar"
       - name: Run API 26 dashboard startup smoke tests
         uses: ReactiveCircus/android-emulator-runner@b530d96654c385303d652368551fb075bc2f0b6b # v2.35.0
         with:

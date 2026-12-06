@@ -20,11 +20,19 @@ cleanup() {
 }
 trap cleanup EXIT
 fixture_aar="$fixture_dir/hev-socks5-tunnel.aar"
-curl -fsSL --retry 2 --max-time 90 \
-  https://github.com/heiher/hev-socks5-tunnel/releases/download/2.20.0/hev-socks5-tunnel.aar \
-  -o "$fixture_aar" || exit 1
-printf '%s  %s\n' ae8a2e96b80b4eccccd037805a4bb4a278090c89dbcae8bc6fcb7634e9a255b9 "$fixture_aar" \
-  | sha256sum -c - || exit 1
+if [ "$#" -eq 1 ]; then
+  cp -- "$1" "$fixture_aar" || exit 1
+  sha256sum "$fixture_aar" > "$results_dir/netguard-source-fixture-sha256.txt" || exit 1
+elif [ "$#" -eq 0 ]; then
+  curl -fsSL --retry 2 --max-time 90 \
+    https://github.com/heiher/hev-socks5-tunnel/releases/download/2.20.0/hev-socks5-tunnel.aar \
+    -o "$fixture_aar" || exit 1
+  printf '%s  %s\n' ae8a2e96b80b4eccccd037805a4bb4a278090c89dbcae8bc6fcb7634e9a255b9 "$fixture_aar" \
+    | sha256sum -c - || exit 1
+else
+  echo "Usage: $0 [source-built fixture AAR]" >&2
+  exit 2
+fi
 if [ "$(cat /proc/sys/net/ipv4/ip_unprivileged_port_start)" -le 53 ]; then
   python3 scripts/ci/netguard-egress-observer.py "$fixture_dir" &
 else
