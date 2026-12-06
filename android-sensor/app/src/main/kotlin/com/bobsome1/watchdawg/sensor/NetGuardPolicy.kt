@@ -1,7 +1,5 @@
 package com.bobsome1.watchdawg.sensor
 
-import java.net.InetAddress
-
 /** Identity fields must come from PackageManager, never from an app's packet or UI claim. */
 internal data class NetGuardAppIdentity(
     val uid: Int,
@@ -66,7 +64,10 @@ internal class NetGuardPolicy(
     @Synchronized
     fun replaceRules(newRules: Collection<NetGuardRule>) {
         rules.clear()
-        rules.addAll(newRules.filter { it.app.isWellFormed() && it.destination.isWellFormed() })
+        rules.addAll(newRules.mapNotNull { rule ->
+            val destination = rule.destination.normalizedOrNull()
+            if (rule.app.isWellFormed() && destination != null) rule.copy(destination = destination) else null
+        })
         // A trust-policy change invalidates any temporary exception bound to the old rules.
         leases.clear()
     }
@@ -84,13 +85,14 @@ internal class NetGuardPolicy(
     ): Boolean {
         purgeExpired()
         if (!ownerAuthenticated || !deviceUnlocked || !appForeground || !vpnReady ||
-            !app.isWellFormed() || !destination.isWellFormed() ||
+            !app.isWellFormed() ||
             durationMillis !in 1..maximumLeaseMillis
         ) return false
+        val normalizedDestination = destination.normalizedOrNull() ?: return false
         val now = elapsedRealtime()
         if (now < 0 || now > Long.MAX_VALUE - durationMillis) return false
-        leases.removeAll { it.app == app && it.destination == destination }
-        leases += TemporaryLease(app, destination, now + durationMillis)
+        leases.removeAll { it.app == app && it.destination == normalizedDestination }
+        leases += TemporaryLease(app, normalizedDestination, now + durationMillis)
         return true
     }
 
@@ -109,9 +111,8 @@ internal class NetGuardPolicy(
             return deny(NetGuardDecisionReason.OWNER_LOCKED)
         }
         if (metadata == null) return deny(NetGuardDecisionReason.MALFORMED_PACKET)
-        val destination = metadata.toDestinationOrNull()
+        val destination = metadata.toDestinationOrNull()?.normalizedOrNull()
             ?: return deny(NetGuardDecisionReason.MALFORMED_PACKET)
-        if (!destination.isWellFormed()) return deny(NetGuardDecisionReason.MALFORMED_PACKET)
         if (app == null || !app.isWellFormed()) {
             return deny(NetGuardDecisionReason.UNATTRIBUTED_APPLICATION)
         }
@@ -160,12 +161,50 @@ internal class NetGuardPolicy(
         return NetGuardDestination(ipVersion, destinationAddress, protocolNumber, port)
     }
 
-    private fun NetGuardDestination.isWellFormed(): Boolean {
-        if (ipVersion !in setOf(4, 6) || protocolNumber !in setOf(TCP, UDP) || port !in 1..65535) return false
-        val literalPattern = if (ipVersion == 4) Regex("[0-9.]+") else Regex("[0-9a-fA-F:.]+")
-        if (!literalPattern.matches(address)) return false
-        return runCatching { InetAddress.getByName(address).address.size == (if (ipVersion == 4) 4 else 16) }
-            .getOrDefault(false)
+    private fun NetGuardDestination.normalizedOrNull(): NetGuardDestination? {
+        if ((protocolNumber != TCP && protocolNumber != UDP) || port !in 1..65535) return null
+        val normalizedAddress = when (ipVersion) {
+            4 -> address.takeIf { ipv4Octets(it) != null } ?: return null
+            6 -> normalizeIpv6(address) ?: return null
+            else -> return null
+        }
+        return copy(address = normalizedAddress)
+    }
+
+    private fun ipv4Octets(address: String): List<Int>? {
+        if (address.length !in 7..15 || !IPV4_LITERAL.matches(address)) return null
+        return address.split('.').map(String::toInt).takeIf { octets -> octets.all { it <= 255 } }
+    }
+
+    private fun normalizeIpv6(address: String): String? {
+        if (address.length !in 2..45 || ':' !in address) return null
+        val literal = if ('.' in address) {
+            val octets = ipv4Octets(address.substringAfterLast(':')) ?: return null
+            val high = ((octets[0] shl 8) or octets[1]).toString(16)
+            val low = ((octets[2] shl 8) or octets[3]).toString(16)
+            "${address.substringBeforeLast(':')}:$high:$low"
+        } else address
+        val halves = literal.split("::", limit = 3)
+        if (halves.size > 2) return null
+        val leading = parseIpv6Words(halves.first()) ?: return null
+        val words = if (halves.size == 1) {
+            if (leading.size != 8) return null
+            leading
+        } else {
+            val trailing = parseIpv6Words(halves.last()) ?: return null
+            val zeroWords = 8 - leading.size - trailing.size
+            if (zeroWords < 1) return null
+            leading + List(zeroWords) { 0 } + trailing
+        }
+        return words.joinToString(":") { it.toString(16) }
+    }
+
+    private fun parseIpv6Words(half: String): List<Int>? {
+        if (half.isEmpty()) return emptyList()
+        return half.split(':').map { word ->
+            if (!IPV6_WORD.matches(word)) return null
+            word.toInt(16)
+        }
     }
 
     companion object {
@@ -173,5 +212,7 @@ internal class NetGuardPolicy(
         const val MAXIMUM_ALLOWED_LEASE_MILLIS = 15 * 60_000L
         private const val TCP = 6
         private const val UDP = 17
+        private val IPV4_LITERAL = Regex("(?:0|[1-9][0-9]{0,2})(?:\\.(?:0|[1-9][0-9]{0,2})){3}")
+        private val IPV6_WORD = Regex("[0-9a-fA-F]{1,4}")
     }
 }

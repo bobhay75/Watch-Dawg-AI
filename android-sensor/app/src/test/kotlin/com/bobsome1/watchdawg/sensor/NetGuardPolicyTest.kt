@@ -87,6 +87,35 @@ class NetGuardPolicyTest {
             policy.decide(nonInitial, app, true, true, true).reason)
     }
 
+    @Test
+    fun normalizesIpv6RuleAndLeaseAddressesToThePacketAddress() {
+        val short = NetGuardDestination(6, "2001:DB8::2", 6, 443)
+        val packet = metadata().copy(ipVersion = 6, destinationAddress = "2001:db8:0:0:0:0:0:2")
+        policy.replaceRules(listOf(NetGuardRule(app, short)))
+        assertEquals(NetGuardDecisionReason.ALLOWED_BY_RULE, policy.decide(packet, app, true, true, true).reason)
+        policy.replaceRules(emptyList())
+        assertTrue(policy.authorizeTemporarily(app, short, 1000, true, true, true, true))
+        assertEquals(NetGuardDecisionReason.ALLOWED_BY_TEMPORARY_LEASE,
+            policy.decide(packet, app, true, true, true).reason)
+        policy.replaceRules(listOf(NetGuardRule(app, short.copy(address = "2001:db8::198.51.100.2"))))
+        assertEquals(NetGuardDecisionReason.ALLOWED_BY_RULE,
+            policy.decide(packet.copy(destinationAddress = "2001:db8:0:0:0:0:c633:6402"),
+                app, true, true, true).reason)
+    }
+
+    @Test
+    fun rejectsHostnamesAbbreviatedIpv4AndOutOfRangeOctets() {
+        listOf(destination.copy(address = "127.1"), destination.copy(address = "198.51.100.256"),
+            destination.copy(ipVersion = 6, address = "cafe"),
+            destination.copy(ipVersion = 6, address = "2001::db8::2"),
+            destination.copy(ipVersion = 6, address = "1:2:3:4:5:6:7::8")).forEach { invalid ->
+            assertFalse(policy.authorizeTemporarily(app, invalid, 1000, true, true, true, true))
+            assertEquals(NetGuardDecisionReason.MALFORMED_PACKET, policy.decide(
+                metadata().copy(ipVersion = invalid.ipVersion, destinationAddress = invalid.address),
+                app, true, true, true).reason)
+        }
+    }
+
     private fun metadata(port: Int = 443) = IpPacketParser.Metadata(
         ipVersion = 4,
         sourceAddress = "192.0.2.4",
