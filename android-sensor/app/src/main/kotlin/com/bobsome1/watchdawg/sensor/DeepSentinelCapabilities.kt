@@ -87,10 +87,19 @@ internal object DeepSentinelCapabilities {
         )
     }
 
-    fun managed(): SentinelCapability = SentinelCapability(
-        "Managed tier", CapabilityState.UNSUPPORTED,
-        "Device-owner enrollment and independently verified DevicePolicyManager restrictions are not implemented."
-    )
+    fun managed(preview: Boolean, enrolled: Boolean?): SentinelCapability {
+        val (state, detail) = when {
+            !preview -> CapabilityState.UNSUPPORTED to
+                "Device-owner policy controls are available only in the separate Managed test build."
+            enrolled == null -> CapabilityState.ERROR to
+                "Android device-owner enrollment could not be read."
+            !enrolled -> CapabilityState.DISABLED to
+                "Enroll this test installation as Android device owner to access policy controls."
+            else -> CapabilityState.UNVERIFIED to
+                "Android confirms device-owner enrollment. Review the camera and screen-capture policy readbacks. Physical-device validation is pending."
+        }
+        return SentinelCapability("Managed tier", state, detail)
+    }
 
     fun hardened(): SentinelCapability = SentinelCapability(
         "Hardened tier", CapabilityState.UNSUPPORTED,

@@ -178,7 +178,12 @@ class DeepSentinelActivity : Activity() {
             return
         }
         val content = dashboardScreen("Deep Sentinel")
-        content.line("Consumer preview. The observations below come from this Android user. " +
+        val managedPreview = packageName == "com.bobsome1.watchdawg.sensor.managed"
+        val managedEnrollment = if (managedPreview) {
+            runCatching { managedPolicies.isEnrolled() }.getOrNull()
+        } else null
+        val edition = if (managedPreview) "Managed test preview" else "Consumer preview"
+        content.line("$edition. The observations below come from this Android user. " +
             "The dashboard reads settings when opened or refreshed. BlackBox records only on request.")
         content.heading("Android security posture")
         content.line("Device credential · " + observe {
@@ -197,7 +202,7 @@ class DeepSentinelActivity : Activity() {
         content.button("Review remote-access posture") { showRemoteAccessPosture() }
         content.button("Review communication posture") { showCommunicationPosture() }
         content.button("Refresh security posture") { showDashboard() }
-        if (runCatching { managedPolicies.isEnrolled() }.getOrDefault(false)) {
+        if (managedEnrollment == true) {
             content.button("Review Managed preview policies") { showManagedPolicies() }
         }
         content.button("Open Android accessibility settings") {
@@ -246,7 +251,7 @@ class DeepSentinelActivity : Activity() {
                 secureWindowVerified = secureWindow,
                 blackBoxState = blackBoxState,
             )
-            (modules + DeepSentinelCapabilities.managed() + DeepSentinelCapabilities.hardened())
+            (modules + DeepSentinelCapabilities.managed(managedPreview, managedEnrollment) + DeepSentinelCapabilities.hardened())
                 .forEach { coverage.line("${it.name} · ${it.state.label}\n${it.detail}") }
         }
         renderCoverage(CapabilityState.UNVERIFIED)

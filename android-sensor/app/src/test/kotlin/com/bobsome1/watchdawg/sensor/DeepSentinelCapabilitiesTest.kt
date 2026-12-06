@@ -54,7 +54,14 @@ class DeepSentinelCapabilitiesTest {
         assertEquals(CapabilityState.MONITORING_ONLY, modules.getValue("MicLock").state)
         assertEquals(CapabilityState.MONITORING_ONLY, modules.getValue("GeoLock").state)
         assertEquals(CapabilityState.DISABLED, modules.getValue("BlackBox").state)
-        assertEquals(CapabilityState.UNSUPPORTED, DeepSentinelCapabilities.managed().state)
+        assertEquals(CapabilityState.UNSUPPORTED, DeepSentinelCapabilities.managed(false, null).state)
         assertEquals(CapabilityState.UNSUPPORTED, DeepSentinelCapabilities.hardened().state)
+    }
+
+    @Test
+    fun managedPreviewReportsEnrollmentWithoutClaimingPhysicalValidation() {
+        assertEquals(CapabilityState.DISABLED, DeepSentinelCapabilities.managed(true, false).state)
+        assertEquals(CapabilityState.ERROR, DeepSentinelCapabilities.managed(true, null).state)
+        assertEquals(CapabilityState.UNVERIFIED, DeepSentinelCapabilities.managed(true, true).state)
     }
 }
