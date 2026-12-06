@@ -1,0 +1,30 @@
+"""Verify release archives exclude the emulator-only NetGuard VPN fixtures."""
+
+import argparse
+import re
+from pathlib import PurePosixPath
+from zipfile import ZipFile
+
+
+def check(artifact):
+    with ZipFile(artifact) as archive:
+        dex_files = [
+            name for name in archive.namelist()
+            if re.fullmatch(r"classes[0-9]*\.dex", PurePosixPath(name).name)
+        ]
+        if not dex_files:
+            raise SystemExit(f"{artifact}: no DEX files found")
+        for name in dex_files:
+            dex = archive.read(name)
+            if b"NetGuardProbeService" in dex or b"com/bobsome1/watchdawg/netguardfixture/" in dex:
+                raise SystemExit(f"{artifact}: debug NetGuard code found in {name}")
+        if any(PurePosixPath(name).name == "libhev-socks5-tunnel.so" for name in archive.namelist()):
+            raise SystemExit(f"{artifact}: fixture tunnel library found")
+    print(f"{artifact}: debug VPN fixtures excluded")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("artifacts", nargs="+")
+    for artifact in parser.parse_args().artifacts:
+        check(artifact)

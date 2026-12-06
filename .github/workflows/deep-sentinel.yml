@@ -65,7 +65,7 @@ jobs:
             fi
           done
           exit 1
-      - name: Verify release APK excludes the debug VPN probe
+      - name: Verify release archives exclude the debug VPN fixtures
         shell: bash
         run: |
           set -euo pipefail
@@ -76,6 +76,8 @@ jobs:
             echo '::error::The emulator-only NetGuard probe is present in the release variant.'
             exit 1
           fi
+          python3 android-sensor/scripts/ci/check-release-vpn-exclusion.py "$release_apk" \
+            android-sensor/app/build/outputs/bundle/release/app-release.aab
       - name: Scan release dependencies and tracked source
         shell: bash
         run: |
