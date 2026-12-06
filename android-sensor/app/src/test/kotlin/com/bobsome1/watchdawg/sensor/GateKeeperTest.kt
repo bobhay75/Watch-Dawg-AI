@@ -25,6 +25,23 @@ class GateKeeperTest {
     }
 
     @Test
+    fun clockRegressionInvalidatesBothScopesUntilFreshAuthentication() {
+        gate.credentialConfirmed()
+        val export = checkNotNull(gate.authorizeExport())
+        now += 100
+        assertNotNull(gate.dashboardLease())
+
+        now--
+        assertNull(gate.dashboardLease())
+        gate.credentialConfirmed()
+        now++
+        assertNull(gate.dashboardLease())
+        assertFalse(gate.consumeExport(export))
+        gate.credentialConfirmed()
+        assertNotNull(gate.dashboardLease())
+    }
+
+    @Test
     fun pickerCanUseOnlyOneExactExportWithoutKeepingDashboardOpen() {
         gate.credentialConfirmed()
         val dashboard = checkNotNull(gate.dashboardLease())

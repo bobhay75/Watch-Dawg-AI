@@ -15,11 +15,12 @@ internal class GateKeeper(
 
     private var dashboard: Lease? = null
     private var export: Lease? = null
+    private var lastClock = 0L
 
     @Synchronized
     fun credentialConfirmed() {
         revokeAll()
-        val now = elapsedRealtime()
+        val now = readClock() ?: return
         if (!isDeviceLocked() && now in 0..(Long.MAX_VALUE - SESSION_MILLIS)) {
             dashboard = Lease(now, now + SESSION_MILLIS)
         }
@@ -61,7 +62,22 @@ internal class GateKeeper(
             revokeAll()
             return false
         }
-        return elapsedRealtime() in lease.issuedAt until lease.expiresAt
+        val now = readClock() ?: return false
+        if (now >= lease.expiresAt) {
+            revokeAll()
+            return false
+        }
+        return true
+    }
+
+    private fun readClock(): Long? {
+        val now = elapsedRealtime()
+        if (now < lastClock) {
+            revokeAll()
+            return null
+        }
+        lastClock = now
+        return now
     }
 
     companion object {
