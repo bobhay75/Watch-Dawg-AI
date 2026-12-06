@@ -95,6 +95,10 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
             assertProtectedTcpRoundTrip(activity, connectivity, ui, true);
         } finally {
             getInstrumentation().runOnMainSync(activity::stopVpn);
+            // On an assertion failure, let the worker relinquish its native tunnel before
+            // the other instrumentation cases can initialize theirs.
+            awaitVpn(connectivity, false);
+            awaitTcpStopped();
         }
     }
 
@@ -153,12 +157,7 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
                 assertEquals("Revocation must keep the scoped VPN route active", vpn, connectivity.getActiveNetwork());
                 click(activity, "Stop fixture VPN");
                 assertTrue("The TCP fixture did not stop", awaitVpn(connectivity, false));
-                long deadline = SystemClock.elapsedRealtime() + 5000;
-                while (!FixtureVpnService.tcpStopped && SystemClock.elapsedRealtime() < deadline) {
-                    SystemClock.sleep(100);
-                }
-                assertTrue("The native worker must finish before another fixture can use it",
-                        FixtureVpnService.tcpStopped);
+                assertTrue("The native worker must finish before another fixture can use it", awaitTcpStopped());
             }
         }
     }
@@ -473,6 +472,14 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
         Network active = manager.getActiveNetwork();
         NetworkCapabilities capabilities = active == null ? null : manager.getNetworkCapabilities(active);
         return capabilities != null && capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN);
+    }
+
+    private static boolean awaitTcpStopped() {
+        long deadline = SystemClock.elapsedRealtime() + 5000;
+        while (!FixtureVpnService.tcpStopped && SystemClock.elapsedRealtime() < deadline) {
+            SystemClock.sleep(100);
+        }
+        return FixtureVpnService.tcpStopped;
     }
 
     private static boolean awaitVpn(ConnectivityManager manager, boolean active) {
