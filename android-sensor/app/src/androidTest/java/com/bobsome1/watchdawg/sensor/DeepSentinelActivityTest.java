@@ -862,10 +862,15 @@ public final class DeepSentinelActivityTest
         tapDashboardButton(activity, "Revoke VPN test authorization");
         awaitDashboardText(activity, "VPN test authorization ended.");
         assertFalse(dashboardHasTextContaining(activity, "VPN test authorization ends in "));
+        long repliesBeforeExpiry = NetGuardVpnStartRequest.INSTANCE.getTraffic().getReturnedDatagrams();
         tapDashboardButton(activity, "Authorize one VPN test datagram");
         clickDialogButton(ui, "Send test datagram");
         awaitDashboardText(activity, "VPN test authorization expired.");
         assertFalse(dashboardHasTextContaining(activity, "VPN test authorization ends in "));
+        // The host sends its echo after four seconds. Keep the tunnel open to observe any return.
+        SystemClock.sleep(1800);
+        assertEquals("The late echo must not enter the tunnel",
+                repliesBeforeExpiry, NetGuardVpnStartRequest.INSTANCE.getTraffic().getReturnedDatagrams());
         tapDashboardButton(activity, "Review NetGuard policy signer");
         awaitDashboardText(activity, "Verified staged policy revision 44");
         tapDashboardButton(activity, "Stop VPN preview");

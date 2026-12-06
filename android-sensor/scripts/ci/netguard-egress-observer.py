@@ -74,6 +74,12 @@ def reply_parallel(listener, exchanges):
         listener.sendto(payload, address)
 
 
+def reply_after_owner_lease(listener, payload, peer):
+    sleep(4)
+    listener.sendto(payload, peer)
+    (result_dir / "owner-vpn-lease-late-reply").touch()
+
+
 def observe_tcp(listener):
     while True:
         connection, _ = listener.accept()
@@ -140,11 +146,12 @@ with (
             observed = result_dir / "owner-vpn-leased-probe"
             if observed.exists():
                 cancellation = result_dir / "owner-vpn-lease-cancellation"
-                # Leave both the cancellation and the subsequent expiry trial pending.
-                if cancellation.exists():
-                    (result_dir / "owner-vpn-lease-expiry").touch()
-                else:
+                expiry = result_dir / "owner-vpn-lease-expiry"
+                if not cancellation.exists():
                     cancellation.touch()
+                elif not expiry.exists():
+                    expiry.touch()
+                    Thread(target=reply_after_owner_lease, args=(listener, packet, peer), daemon=True).start()
             else:
                 observed.touch()
                 listener.sendto(packet, peer)
