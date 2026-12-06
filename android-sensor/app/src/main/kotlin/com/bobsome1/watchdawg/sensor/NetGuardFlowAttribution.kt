@@ -5,7 +5,6 @@ import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.os.Build
 import android.os.Process
-import java.net.InetAddress
 import java.net.InetSocketAddress
 
 internal enum class NetGuardAttributionState {
@@ -66,8 +65,8 @@ internal object NetGuardFlowAttribution {
         if (fragmented || ipVersion !in setOf(4, 6) || protocolNumber !in setOf(TCP, UDP)) return null
         val localPort = sourcePort?.takeIf { it in 1..65535 } ?: return null
         val remotePort = destinationPort?.takeIf { it in 1..65535 } ?: return null
-        val localAddress = parseNumericAddress(sourceAddress, ipVersion) ?: return null
-        val remoteAddress = parseNumericAddress(destinationAddress, ipVersion) ?: return null
+        val localAddress = NetGuardIpLiteral.parse(sourceAddress, ipVersion) ?: return null
+        val remoteAddress = NetGuardIpLiteral.parse(destinationAddress, ipVersion) ?: return null
         return NetGuardSocketTuple(
             // The IP protocol numbers are 6 (TCP) and 17 (UDP); use these on the packet
             // values directly instead of Android's unit-test stub constants.
@@ -75,14 +74,6 @@ internal object NetGuardFlowAttribution {
             local = InetSocketAddress(localAddress, localPort),
             remote = InetSocketAddress(remoteAddress, remotePort),
         )
-    }
-
-    private fun parseNumericAddress(text: String, ipVersion: Int): InetAddress? {
-        val pattern = if (ipVersion == 4) Regex("[0-9.]+") else Regex("[0-9a-fA-F:.]+")
-        if (!pattern.matches(text)) return null
-        return runCatching {
-            InetAddress.getByName(text).takeIf { it.address.size == (if (ipVersion == 4) 4 else 16) }
-        }.getOrNull()
     }
 
     private const val TCP = 6

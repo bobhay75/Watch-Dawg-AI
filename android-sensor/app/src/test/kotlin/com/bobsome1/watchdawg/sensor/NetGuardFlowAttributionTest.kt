@@ -65,6 +65,19 @@ class NetGuardFlowAttributionTest {
     }
 
     @Test
+    fun numericLookalikesNeverReachTheOwnerLookup() {
+        listOf(
+            metadata().copy(sourceAddress = "127.1"),
+            metadata().copy(ipVersion = 6, sourceAddress = "cafe", destinationAddress = "2001:db8::7"),
+        ).forEach { invalid ->
+            val source = FakeSource()
+            assertEquals(NetGuardAttributionState.UNSUPPORTED_PACKET,
+                NetGuardFlowAttribution.resolve(invalid, source).state)
+            assertNull(source.tuple)
+        }
+    }
+
+    @Test
     fun refusesUnknownOrAmbiguousPackageOwnership() {
         assertEquals(
             NetGuardAttributionState.OWNER_NOT_FOUND,
