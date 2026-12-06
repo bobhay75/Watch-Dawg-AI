@@ -1,6 +1,9 @@
+import org.cyclonedx.model.Component
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    id("org.cyclonedx.bom") version "3.6.1"
 }
 
 android {
@@ -49,4 +52,19 @@ dependencies {
     androidTestCompileOnly(files(android.sdkDirectory.resolve("platforms/android-35/optional/android.test.base.jar")))
     androidTestCompileOnly(files(android.sdkDirectory.resolve("platforms/android-35/optional/android.test.runner.jar")))
     testImplementation("junit:junit:4.13.2")
+}
+
+
+tasks.cyclonedxDirectBom {
+    includeConfigs = listOf("releaseRuntimeClasspath")
+    failOnUnresolvedDependencies = true
+    projectType = Component.Type.APPLICATION
+    componentName = checkNotNull(android.defaultConfig.applicationId)
+    componentVersion = checkNotNull(android.defaultConfig.versionName)
+    jsonOutput.set(layout.buildDirectory.file("reports/deep-sentinel/release-sbom.json"))
+    xmlOutput.unsetConvention()
+}
+
+configurations.matching { it.name == "releaseRuntimeClasspath" }.configureEach {
+    resolutionStrategy.activateDependencyLocking()
 }
