@@ -986,23 +986,29 @@ public final class DeepSentinelActivityTest
             assertTrue(Arrays.equals(new byte[] {(byte) 192, 0, 2, 1},
                     Arrays.copyOfRange(returned, returned.length - 4, returned.length)));
 
-            dns.setSoTimeout(600);
-            byte[] denied = query.clone();
-            System.arraycopy("blocked".getBytes(StandardCharsets.US_ASCII), 0, denied, 13, 7);
-            assertNoOwnerDnsReply(dns, denied, "DNS name outside the signed policy");
-            byte[] mismatch = query.clone();
-            mismatch[1] = 0x49;
-            assertNoOwnerDnsReply(dns, mismatch, "DNS response with a different transaction ID");
         }
+
+        byte[] denied = query.clone();
+        System.arraycopy("blocked".getBytes(StandardCharsets.US_ASCII), 0, denied, 13, 7);
+        assertNoOwnerDnsReply(vpn, denied, "DNS name outside the signed policy");
+        byte[] mismatch = query.clone();
+        mismatch[1] = 0x49;
+        assertNoOwnerDnsReply(vpn, mismatch, "DNS response with a different transaction ID");
     }
 
-    private static void assertNoOwnerDnsReply(DatagramSocket dns, byte[] query, String reason) throws Exception {
-        dns.send(new DatagramPacket(query, query.length));
-        try {
-            dns.receive(new DatagramPacket(new byte[512], 512));
-            fail("The preview must discard: " + reason);
-        } catch (SocketTimeoutException expected) {
-            // The host separately records which DNS questions crossed the VPN boundary.
+    private static void assertNoOwnerDnsReply(Network vpn, byte[] query, String reason) throws Exception {
+        // Give each check its own flow so another query's worker teardown cannot satisfy it.
+        try (DatagramSocket dns = new DatagramSocket()) {
+            vpn.bindSocket(dns);
+            dns.connect(InetAddress.getByName("10.0.2.2"), 53);
+            dns.setSoTimeout(600);
+            dns.send(new DatagramPacket(query, query.length));
+            try {
+                dns.receive(new DatagramPacket(new byte[512], 512));
+                fail("The preview must discard: " + reason);
+            } catch (SocketTimeoutException expected) {
+                // The host independently records which questions crossed the VPN boundary.
+            }
         }
     }
 
