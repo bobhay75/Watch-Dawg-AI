@@ -119,7 +119,12 @@ The new correlation tests and CI workflow passed GitHub Actions reference tests 
 
 - Routed dashboard and signed evidence export through in-memory, monotonic GateKeeper leases in the non-exported Android activity. The platform credential confirmation opens a dashboard lease for up to 60 seconds. Screen-off, explicit lock, and activity destruction revoke both authorizations. Ordinary backgrounding revokes the dashboard lease. The Android document picker can use a separate one-shot export lease with the original deadline.
 - This path protects Watch-Dawg actions inside its own app. Cross-app identity, system permission enforcement, and VPN authorization remain open.
-- Local Android validation passed 91 JVM tests, lint, debug assembly and instrumentation APK assembly. Six new tests cover default denial, expiry, picker isolation, one-shot use, revocation and instance replacement. Hosted emulator and physical Pixel acceptance are still required.
+- Local Android validation passed 91 JVM tests, lint, debug assembly and instrumentation APK assembly. Six new tests cover default denial, expiry, picker isolation, one-shot use, revocation and instance replacement. Hosted emulator and physical Pixel acceptance are still required. The debug-signed GateKeeper APK SHA-256 is `f258c8d41e6b38a2bfb1af881dec139fdd5fdd5c1018deab27f00990084eab32`.
+
+## Hosted Android and distribution follow-up
+
+- The API 35 emulator ran both instrumentation tests successfully on `903957f`. A later run of `b4e98c4` stopped before instrumentation when Maven Central returned HTTP 429 for Android build tooling dependencies. The Google-hosted Maven Central mirror returned POMs byte-for-byte identical to all four corresponding artifacts in the local Central cache. The Android settings use the mirror on hosted runners for those four exact plugin dependency versions. A full local CI-mode build passed with this narrow repository configuration, including 91 JVM tests, lint, instrumentation APK assembly, unsigned release APK and App Bundle, and SBOM generation.
+- Project Unveiled's `DEPLOYMENT.md` documents cPanel Git deployment with an explicit public-file allowlist. Production hosting integration remains subject to physical acceptance, signing and authorized deployment access.
 
 ## Next action
 

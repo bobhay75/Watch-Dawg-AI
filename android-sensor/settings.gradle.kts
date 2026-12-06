@@ -15,6 +15,17 @@ pluginManagement {
 
     repositories {
         google()
+        // Use the official Central mirror on hosted runners to avoid shared-egress throttling.
+        if (System.getenv("GITHUB_ACTIONS") == "true") {
+            maven("https://maven-central.storage-download.googleapis.com/maven2") {
+                content {
+                    includeVersion("org.apache.maven", "maven-core", "3.10.0")
+                    includeVersion("org.cyclonedx", "cyclonedx-core-java", "13.4.0")
+                    includeVersion("com.github.package-url", "packageurl-java", "1.5.0")
+                    includeVersion("org.jspecify", "jspecify", "1.0.1")
+                }
+            }
+        }
         mavenCentral()
         gradlePluginPortal()
     }
