@@ -91,6 +91,36 @@ python3 android-sensor/scripts/ci/record-pixel-build.py \
 
 The preflight records Android build and security patch information and the installed APK SHA-256. The ADB selector is omitted from the output. This records the test environment and artifact identity. Functional acceptance still requires executed cases and observed outcomes.
 
+### Physical acceptance records
+
+Use the independently published artifact checksum with `record-pixel-build.py --expected-sha256` and select the installed edition. The owner VPN debug build uses `--edition consumer-vpn-preview`. Consumer and Managed APK evidence has separate edition labels.
+
+Record actual outcomes on the authorized Pixel. Keep attachments beside the report in a local evidence folder. Use only redacted test observations, synthetic data, and hashes. Include both the expected action and Android or independent host observations where a control crosses the device boundary.
+
+| Case ID | Observation to record |
+| --- | --- |
+| `dashboard_authentication` | Valid credential unlocks the dashboard. Canceling or rejecting a credential leaves it locked. |
+| `screen_lock` | Locking the device revokes the active dashboard authorization. Reopening requires the credential. |
+| `deadbolt_recovery` | Deadbolt revokes active authorization. Owner-authenticated recovery restores only the documented controls. |
+| `evidence_export_and_integrity` | Export synthetic events, verify the signature and chain independently, and reject a modified copy. |
+| `process_restart` and `reboot_recovery` | Confirm policy and evidence recovery, no surviving temporary grants, and the documented Deadbolt state. |
+| `accessibility_compatibility` | Verify consent, dashboard navigation, emergency control and recovery with the authorized accessibility setup. |
+| `emergency_dialer_compatibility` | Verify Android emergency dialer access throughout. Use an authorized test facility for any live communication test. |
+| `battery_and_performance` | Record idle and active runs with durations, battery deltas, and measured responsiveness against the target for the tested build. |
+| `vpn_consent`, `vpn_ipv4_udp`, `vpn_ipv6_udp`, `vpn_dns` | For the VPN preview, exercise consent refusal and approval, independent IPv4 and IPv6 UDP echo, signed DNS names and a denied query or mismatched reply. |
+| `vpn_upstream_loss`, `vpn_stop_and_service_revocation`, `vpn_process_termination`, `vpn_leakage_boundary` | For the VPN preview, observe Wi-Fi loss and replacement, explicit and platform shutdown, process loss, and independent packet presence or absence on the documented routes. |
+| `managed_camera`, `managed_screen_capture`, `managed_location`, `managed_microphone`, `managed_policy_recovery` | For the Managed preview, record both observed restrictions and recovery, with essential services available. |
+
+The report has schema `watchdawg.pixel-acceptance.v1`, the tested `edition`, the exact preflight file's `preflight_sha256`, and a `cases` object. Each entry in `cases` contains its actual `status`, an `observed` description and an `evidence` list of objects with a relative `path` and lowercase `sha256`. Use `passed` only for executed, successful cases.
+
+```sh
+python3 android-sensor/scripts/ci/verify-pixel-acceptance.py \
+  --edition consumer-vpn-preview --apk /path/to/exact-tested.apk \
+  --preflight pixel-build-preflight.json --report pixel-acceptance.json
+```
+
+The verifier checks required case records and attachment checksums against the tested build. The individual observations still require review before release authorization.
+
 ## Managed preview
 
 The separately built `managedPreview` variant has its own application ID and a test-only Android device administrator. After an authorized test device is provisioned with this app as device owner, an Android credential unlocks the dashboard. The **Review Managed preview policies** screen lets the owner explicitly apply or clear camera, screen capture, and location sharing restrictions. Watch-Dawg reads back its own settings from Android after each change. The location control applies Android's user restriction for sharing location and can affect navigation. The controls appear only when Android reports the exact Watch-Dawg administrator as active and device owner.

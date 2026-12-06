@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 
 PACKAGES = {
     "consumer": "com.bobsome1.watchdawg.sensor",
+    "consumer-vpn-preview": "com.bobsome1.watchdawg.sensor",
     "managed-preview": "com.bobsome1.watchdawg.sensor.managed",
 }
 
@@ -35,7 +36,7 @@ def main():
     parser.add_argument("--apk", required=True, type=Path, help="Exact single APK installed for this test")
     parser.add_argument("--expected-sha256", help="APK SHA-256 from the independently trusted test artifact")
     parser.add_argument("--edition", choices=PACKAGES, default="consumer",
-                        help="Match the installed Consumer or Managed preview package")
+                        help="Match the installed build edition and package")
     args = parser.parse_args()
     package = PACKAGES[args.edition]
     if args.expected_sha256 is not None and not re.fullmatch(r"[0-9a-fA-F]{64}", args.expected_sha256):
