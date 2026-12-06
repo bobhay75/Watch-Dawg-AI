@@ -17,6 +17,7 @@ import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import com.bobsome1.watchdawg.sensor.NetGuardVpnStartRequest.Status
 import com.bobsome1.watchdawg.netguard.AndroidUpstreamRoute
@@ -182,12 +183,23 @@ class NetGuardOwnerVpnService : VpnService() {
 
     private fun runTunnel(descriptor: ParcelFileDescriptor, upstream: Network, gate: NetGuardPacketGate,
         generation: Long) {
+        var lastLeaseCheck = SystemClock.elapsedRealtime()
         try {
             AndroidNetGuardTun.readFrames(descriptor.fileDescriptor, MTU, { tunnel === descriptor }, {
                 val mayKeepFlows = gate.mayKeepFlows()
                 synchronized(lock) {
                     if (tunnel === descriptor) {
-                        if (!mayKeepFlows) closeActiveSockets()
+                        val now = SystemClock.elapsedRealtime()
+                        if (!mayKeepFlows) {
+                            closeActiveSockets()
+                        } else if (now - lastLeaseCheck >= LEASE_CHECK_INTERVAL_MILLIS) {
+                            lastLeaseCheck = now
+                            for ((flow, exchange) in activeSockets) {
+                                if (flow.leaseGeneration > 0 && !gate.mayKeepTemporaryFlow(flow)) {
+                                    exchange.socket.close()
+                                }
+                            }
+                        }
                         report(when {
                             generation != NetGuardPolicyTrust.policyChangeGeneration -> Status.POLICY_CHANGED
                             !ownerAvailable() -> Status.PAUSED
@@ -392,6 +404,7 @@ class NetGuardOwnerVpnService : VpnService() {
         const val MAX_PARALLEL_EXCHANGES = 2
         const val UPSTREAM_TIMEOUT_MILLIS = 350
         const val PROBE_LEASE_MILLIS = 3_000L
+        const val LEASE_CHECK_INTERVAL_MILLIS = 250L
         const val MTU = 1500
     }
 }
