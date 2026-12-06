@@ -1,4 +1,4 @@
-"""Echo fixed fixture probes on the Android emulator host's loopback interface."""
+"""Respond to test datagrams on the Android emulator host loopback interface."""
 
 import socket
 import sys
@@ -70,7 +70,11 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as listener, socket.socket
     Thread(target=observe_tcp, args=(tcp_listener,), daemon=True).start()
     (result_dir / "ready").touch()
     while True:
-        packet, peer = listener.recvfrom(64)
+        packet, peer = listener.recvfrom(65)
+        if len(packet) == 32 and packet[0] == 0:
+            (result_dir / "binary-udp").touch()
+            listener.sendto(packet, peer)
+            continue
         phase = probes.get(packet)
         if phase is not None:
             if phase in {"leased", "leased-peer", "survivor"}:

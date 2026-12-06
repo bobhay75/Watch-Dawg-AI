@@ -35,7 +35,7 @@ import java.security.Signature
 import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
 
-/** Debug-only probe that can send fixed synthetic test bytes to the emulator host. */
+/** Debug-only probe restricted to the emulator host and device-loopback DNS fixture. */
 class NetGuardProbeService : VpnService() {
     @Volatile private var tunnel: ParcelFileDescriptor? = null
     private var reader: Thread? = null
@@ -298,14 +298,15 @@ class NetGuardProbeService : VpnService() {
             (!dns && (ipv6 || remote.port != RELAY_PORT))
         ) return
         val payloadLength = length - udpPayloadOffset
-        val candidates = when {
-            ipv6 -> IPV6_DNS_PROBES
-            dns -> IPV4_DNS_PROBES
-            else -> RELAY_PROBES
+        val expectedReply = if (dns) {
+            val questions = if (ipv6) IPV6_DNS_PROBES else IPV4_DNS_PROBES
+            if (questions.none { matchesPayload(it, frame, udpPayloadOffset, payloadLength) }) return
+            null
+        } else {
+            FIXTURE_REPLIES.firstOrNull { (request, _) ->
+                matchesPayload(request, frame, udpPayloadOffset, payloadLength)
+            }?.second
         }
-        val probe = candidates.firstOrNull { expected ->
-            expected.size == payloadLength && expected.indices.all { frame[udpPayloadOffset + it] == expected[it] }
-        } ?: return
         val (socket, isAuthorized) = synchronized(relayLock) {
             expireRelayIfNeeded()
             if (!relayEnabled || gate.inspect(frame, length).flow != flow) return
@@ -347,15 +348,9 @@ class NetGuardProbeService : VpnService() {
             relayStage = "sent"
             protectedSocket to authorized
         }
-        val expectedReply = when {
-            dns -> null
-            probe === LEASE_PROBE -> LEASE_RETURN_PROBE
-            probe === PEER_PROBE -> PEER_RETURN_PROBE
-            probe === SURVIVOR_PROBE -> SURVIVOR_RETURN_PROBE
-            else -> RETURN_PROBE
-        }
+        val maxReplyPayload = if (dns) 512 else expectedReply?.size ?: (RELAY_MTU - 28)
         val reply = try {
-            NetGuardUdpTransport.receive(socket, expectedReply?.size ?: 512) ?: run {
+            NetGuardUdpTransport.receive(socket, maxReplyPayload) ?: run {
                 relayOversizedReplyDropped = true
                 return
             }
@@ -374,7 +369,7 @@ class NetGuardProbeService : VpnService() {
                 NetGuardDnsPolicy.matchesEmptyNegativeReply(frame, udpPayloadOffset, payloadLength, reply) ||
                     NetGuardDnsPolicy.matchesDirectAddressReply(frame, udpPayloadOffset, payloadLength, reply)
             } else {
-                expectedReply.contentEquals(reply)
+                expectedReply == null || expectedReply.contentEquals(reply)
             }
             if (!approvedReply) {
                 if (dns) relayMismatchedDnsReplyDropped = true
@@ -399,6 +394,9 @@ class NetGuardProbeService : VpnService() {
             reply.fill(0)
         }
     }
+
+    private fun matchesPayload(expected: ByteArray, frame: ByteArray, offset: Int, size: Int): Boolean =
+        expected.size == size && expected.indices.all { frame[offset + it] == expected[it] }
 
     private fun isCurrentRelayUpstream(network: Network, routes: Set<RouteInfo>): Boolean {
         val connectivity = getSystemService(ConnectivityManager::class.java)
@@ -582,7 +580,6 @@ class NetGuardProbeService : VpnService() {
         private const val RELAY_MTU = 1500
         private const val RELAY_IDLE_MILLIS = 15_000L
         private val ALLOWED_PROBE = "NETGUARD-FORWARDED".encodeToByteArray()
-        private val REVOKED_PROBE = "NETGUARD-REVOKED".encodeToByteArray()
         private val RETURN_PROBE = "NETGUARD-RETURN".encodeToByteArray()
         private val LEASE_PROBE = "NETGUARD-LEASE".encodeToByteArray()
         private val LEASE_RETURN_PROBE = "NETGUARD-LEASE-RETURN".encodeToByteArray()
@@ -599,15 +596,11 @@ class NetGuardProbeService : VpnService() {
                 this[size - 3] = 1
             }
         }
-        private val RELAY_PROBES = listOf(
-            ALLOWED_PROBE, REVOKED_PROBE, LEASE_PROBE, PEER_PROBE, SURVIVOR_PROBE,
-            "NETGUARD-FLOW-REVOKED".encodeToByteArray(),
-            "NETGUARD-EXPIRED".encodeToByteArray(), "NETGUARD-EXPIRED-PEER".encodeToByteArray(),
-            "NETGUARD-SCREEN-OFF".encodeToByteArray(), "NETGUARD-SCREEN-OFF-PEER".encodeToByteArray(),
-            "NETGUARD-UPSTREAM-REVOKED".encodeToByteArray(), "NETGUARD-UPSTREAM-REVOKED-PEER".encodeToByteArray(),
-            "NETGUARD-UPSTREAM-ARRIVAL-REVOKED".encodeToByteArray(),
-            "NETGUARD-POLICY-REJECTED".encodeToByteArray(),
-            "NETGUARD-POLICY-RECOVERED-NO-LEASE".encodeToByteArray(),
+        private val FIXTURE_REPLIES = listOf(
+            ALLOWED_PROBE to RETURN_PROBE,
+            LEASE_PROBE to LEASE_RETURN_PROBE,
+            PEER_PROBE to PEER_RETURN_PROBE,
+            SURVIVOR_PROBE to SURVIVOR_RETURN_PROBE,
         )
         @JvmField @Volatile var lastDecision: String? = null
         @JvmField @Volatile var relayOversizedReplyDropped = false

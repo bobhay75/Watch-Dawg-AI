@@ -126,6 +126,10 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
             peer.connect(target, NetGuardProbeService.RELAY_PORT);
             peer.setSoTimeout(450);
             assertReply(sender, "NETGUARD-FORWARDED", "NETGUARD-RETURN");
+            byte[] binary = new byte[32];
+            new java.security.SecureRandom().nextBytes(binary);
+            binary[0] = 0;
+            assertReply(sender, binary, binary, "binary UDP datagram");
             vpn.bindSocket(ipv6);
             ipv6.connect(InetAddress.getByName(NetGuardProbeService.RELAY_IPV6), NetGuardProbeService.DNS_PORT);
             ipv6.setSoTimeout(450);

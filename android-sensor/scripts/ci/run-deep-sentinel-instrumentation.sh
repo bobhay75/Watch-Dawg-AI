@@ -35,7 +35,7 @@ timeout --kill-after=20s 8m gradle --no-daemon --stacktrace --continue "-PnetGua
   :netguard-fixture:lintDebug :netguard-fixture:installCompetitor :netguard-fixture:assembleManagedVpn \
   :app:connectedDebugAndroidTest :netguard-fixture:connectedDebugAndroidTest
 result=$?
-for phase in forwarded dns-ipv4 leased leased-peer survivor tcp-host-forwarded tcp-host-closed; do
+for phase in forwarded binary-udp dns-ipv4 leased leased-peer survivor tcp-host-forwarded tcp-host-closed; do
   observed=no
   [ ! -f "$fixture_dir/$phase" ] || observed=yes
   printf '%s %s\n' "$phase" "$observed"
@@ -84,6 +84,10 @@ if [ -f "$fixture_dir/upstream-revoked" ] || [ -f "$fixture_dir/upstream-revoked
 fi
 if [ "$result" -eq 0 ] && { [ ! -f "$fixture_dir/forwarded" ] || [ ! -f "$fixture_dir/leased" ]; }; then
   echo "The host did not receive both authorized relay probes" >&2
+  result=1
+fi
+if [ "$result" -eq 0 ] && [ ! -f "$fixture_dir/binary-udp" ]; then
+  echo "The independent host did not receive the binary UDP fixture." >&2
   result=1
 fi
 if [ "$result" -eq 0 ] && [ ! -f "$fixture_dir/dns-ipv4" ]; then
