@@ -23,7 +23,7 @@ class ProtectedTcpConnectorTest {
                 val local = InetSocketAddress(loopback, 0)
                 val peer = InetSocketAddress(loopback, observer.localPort)
                 Socket().use {
-                    ProtectedTcpConnector.connect(it, local, peer, 1000) { socket ->
+                    ProtectedTcpConnector.connect(it, local, peer, 1000, { true }) { socket ->
                         assertTrue(socket.isBound)
                         assertFalse(socket.isConnected)
                         true
@@ -36,6 +36,26 @@ class ProtectedTcpConnectorTest {
     }
 
     @Test
+    fun revocationDuringProtectionClosesTheSocketBeforeConnect() {
+        val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+        ServerSocket(0, 1, loopback).use { observer ->
+            observer.soTimeout = 200
+            var authorized = true
+            Socket().use { socket ->
+                assertThrows(IOException::class.java) {
+                    ProtectedTcpConnector.connect(socket, InetSocketAddress(loopback, 0),
+                        InetSocketAddress(loopback, observer.localPort), 1000, { authorized }) {
+                        authorized = false
+                        true
+                    }
+                }
+                assertTrue(socket.isClosed)
+                assertThrows(SocketTimeoutException::class.java) { observer.accept().close() }
+            }
+        }
+    }
+
+    @Test
     fun deniedProtectionSendsNoConnectionToThePeer() {
         val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
         ServerSocket(0, 1, loopback).use { observer ->
@@ -43,7 +63,7 @@ class ProtectedTcpConnectorTest {
             Socket().use { socket ->
                 assertThrows(IOException::class.java) {
                     ProtectedTcpConnector.connect(socket, InetSocketAddress(loopback, 0),
-                        InetSocketAddress(loopback, observer.localPort), 1000) { false }
+                        InetSocketAddress(loopback, observer.localPort), 1000, { true }) { false }
                 }
                 assertThrows(SocketTimeoutException::class.java) { observer.accept().close() }
             }

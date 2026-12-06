@@ -139,7 +139,7 @@ final class FixtureTcpPath {
                     || request.readUnsignedShort() != PORT) return;
             InetAddress loopback = InetAddress.getByName(ipv6 ? "::1" : "127.0.0.1");
             ProtectedTcpConnector.connect(upstream, new InetSocketAddress(loopback, 0),
-                    new InetSocketAddress(loopback, observerPort), 3000, service::protect);
+                    new InetSocketAddress(loopback, observerPort), 3000, () -> !closed, service::protect);
             upstream.setSoTimeout(5000);
             control.getOutputStream().write(new byte[] {5, 0, 0, (byte) (ipv6 ? 4 : 1)});
             control.getOutputStream().write(loopback.getAddress());

@@ -3,6 +3,7 @@ package com.bobsome1.watchdawg.netguard;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 
 /** Connects a caller-owned stream to an already authorized numeric peer. */
@@ -10,7 +11,7 @@ public final class ProtectedTcpConnector {
     private ProtectedTcpConnector() {}
 
     public static void connect(Socket socket, InetSocketAddress local, InetSocketAddress peer,
-            int timeoutMillis, Predicate<Socket> protect) throws IOException {
+            int timeoutMillis, BooleanSupplier authorized, Predicate<Socket> protect) throws IOException {
         if (socket.isClosed() || socket.isBound() || socket.isConnected()
                 || local.isUnresolved() || peer.isUnresolved() || peer.getPort() == 0
                 || peer.getAddress().isAnyLocalAddress() || peer.getAddress().isMulticastAddress()
@@ -18,14 +19,26 @@ public final class ProtectedTcpConnector {
             throw new IOException("Invalid protected TCP socket or endpoint");
         }
 
-        // A local bind creates the descriptor Android needs without contacting the peer.
-        socket.bind(local);
-        if (!protect.test(socket) || socket.isClosed() || socket.isConnected()) {
-            throw new IOException("Could not protect the TCP socket before connect");
-        }
-        socket.connect(peer, timeoutMillis);
-        if (socket.isClosed() || !socket.isConnected() || !peer.equals(socket.getRemoteSocketAddress())) {
-            throw new IOException("TCP socket did not connect to the authorized numeric peer");
+        try {
+            if (!authorized.getAsBoolean()) throw new IOException("TCP authorization is unavailable");
+            // A local bind creates the descriptor Android needs without contacting the peer.
+            socket.bind(local);
+            if (!protect.test(socket) || socket.isClosed() || socket.isConnected()) {
+                throw new IOException("Could not protect the TCP socket before connect");
+            }
+            if (!authorized.getAsBoolean()) throw new IOException("TCP authorization ended before connect");
+            socket.connect(peer, timeoutMillis);
+            if (!authorized.getAsBoolean()) throw new IOException("TCP authorization ended during connect");
+            if (socket.isClosed() || !socket.isConnected() || !peer.equals(socket.getRemoteSocketAddress())) {
+                throw new IOException("TCP socket did not connect to the authorized numeric peer");
+            }
+        } catch (IOException | RuntimeException failure) {
+            try {
+                socket.close();
+            } catch (IOException closing) {
+                failure.addSuppressed(closing);
+            }
+            throw failure;
         }
     }
 }
