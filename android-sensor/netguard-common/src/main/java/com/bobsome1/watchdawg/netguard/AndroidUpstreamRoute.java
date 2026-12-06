@@ -1,6 +1,7 @@
 package com.bobsome1.watchdawg.netguard;
 
 import android.net.LinkProperties;
+import android.net.NetworkCapabilities;
 import android.net.RouteInfo;
 import android.os.Build;
 
@@ -12,6 +13,14 @@ import java.util.Set;
 /** Checks the most specific route Android reports for a numeric upstream peer. */
 public final class AndroidUpstreamRoute {
     private AndroidUpstreamRoute() {}
+
+    public static boolean isUsableNetwork(NetworkCapabilities capabilities) {
+        return capabilities != null
+                && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                && (Build.VERSION.SDK_INT < 28
+                    || capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED));
+    }
 
     public static boolean hasUsableRoute(LinkProperties links, InetAddress peer) {
         return !matchingRoutes(links, peer).isEmpty();

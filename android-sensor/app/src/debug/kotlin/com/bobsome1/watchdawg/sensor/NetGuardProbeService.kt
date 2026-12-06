@@ -208,9 +208,8 @@ class NetGuardProbeService : VpnService() {
             }
 
             override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) = updateCurrentUpstream {
-                val currentlyUsable = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
-                    (Build.VERSION.SDK_INT < 28 ||
-                        capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED))
+                val currentlyUsable = AndroidUpstreamRoute.isUsableNetwork(capabilities) &&
+                    capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
                 val previous = usable.put(network, currentlyUsable)
                 if (previous != null && previous != currentlyUsable) revokeUpstreamFlows(arrival = false)
             }
@@ -291,24 +290,24 @@ class NetGuardProbeService : VpnService() {
         val probe = candidates.firstOrNull { expected ->
             expected.size == payloadLength && expected.indices.all { frame[udpPayloadOffset + it] == expected[it] }
         } ?: return
-        val socket = synchronized(relayLock) {
+        val (socket, isAuthorized) = synchronized(relayLock) {
             expireRelayIfNeeded()
             if (!relayEnabled || gate.inspect(frame, length).flow != flow) return
             val peer = if (ipv6) relayIpv6Peer else relayDestination
             // The IPv6 observer runs on device loopback. Only the host relay needs an Android upstream.
-            val upstream = if (ipv6) null else relayIpv4Upstreams.keys.firstOrNull() ?: run {
+            val upstream = if (ipv6) null else relayIpv4Upstreams.entries.firstOrNull()?.let { it.key to it.value } ?: run {
                 relayStage = "no upstream route"
                 return
             }
-            val isAuthorized = { gate.inspect(frame, length).flow == flow &&
-                (upstream == null || upstream in relayIpv4Upstreams) }
+            val authorized = { gate.inspect(frame, length).flow == flow &&
+                (upstream == null || isCurrentRelayUpstream(upstream.first, upstream.second)) }
             val protectedSocket = try {
                 outbound.acquire(flow) {
                     relayStage = "opening protected socket"
-                    if (upstream == null) NetGuardUdpTransport.open(peer, 350, isAuthorized, ::protect)
-                    else NetGuardUdpTransport.open(peer, 350, isAuthorized, ::protect) { candidate ->
+                    if (upstream == null) NetGuardUdpTransport.open(peer, 350, authorized, ::protect)
+                    else NetGuardUdpTransport.open(peer, 350, authorized, ::protect) { candidate ->
                         relayStage = "binding upstream"
-                        upstream.bindSocket(candidate)
+                        upstream.first.bindSocket(candidate)
                         relayStage = "upstream bound"
                         true
                     }
@@ -318,7 +317,7 @@ class NetGuardProbeService : VpnService() {
                 null
             } ?: return
             val sent = try {
-                NetGuardUdpTransport.send(protectedSocket, peer, frame, udpPayloadOffset, payloadLength, isAuthorized)
+                NetGuardUdpTransport.send(protectedSocket, peer, frame, udpPayloadOffset, payloadLength, authorized)
             } catch (_: IOException) {
                 false
             }
@@ -330,7 +329,7 @@ class NetGuardProbeService : VpnService() {
             relayOutboundPayloadBytes += payloadLength
             relaySent = true
             relayStage = "sent"
-            protectedSocket
+            protectedSocket to authorized
         }
         val expectedReply = when {
             dns -> null
@@ -369,9 +368,10 @@ class NetGuardProbeService : VpnService() {
             synchronized(relayLock) {
                 expireRelayIfNeeded()
                 if (!relayEnabled || tunnel !== descriptor || !outbound.isCurrent(flow, socket) ||
-                    gate.inspect(frame, length).flow != flow
+                    !isAuthorized()
                 ) {
                     relayStage = "reply authorization ended"
+                    outbound.retireWhere { it == flow }
                     return
                 }
                 val response = NetGuardUdpPacket.reply(flow.tuple, reply, RELAY_MTU) ?: return
@@ -385,6 +385,13 @@ class NetGuardProbeService : VpnService() {
         } finally {
             reply.fill(0)
         }
+    }
+
+    private fun isCurrentRelayUpstream(network: Network, routes: Set<RouteInfo>): Boolean {
+        val connectivity = getSystemService(ConnectivityManager::class.java)
+        return relayIpv4Upstreams[network] == routes &&
+            AndroidUpstreamRoute.isUsableNetwork(connectivity.getNetworkCapabilities(network)) &&
+            AndroidUpstreamRoute.matchingRoutes(connectivity.getLinkProperties(network), relayIpv4HostAddress) == routes
     }
 
     private fun isOwnAppForeground(): Boolean {

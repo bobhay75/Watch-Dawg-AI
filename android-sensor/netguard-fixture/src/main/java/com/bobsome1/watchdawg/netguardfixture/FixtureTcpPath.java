@@ -2,10 +2,8 @@ package com.bobsome1.watchdawg.netguardfixture;
 
 import android.net.ConnectivityManager;
 import android.net.Network;
-import android.net.NetworkCapabilities;
 import android.net.RouteInfo;
 import android.net.VpnService;
-import android.os.Build;
 import android.os.ParcelFileDescriptor;
 import android.os.Process;
 import android.os.SystemClock;
@@ -244,10 +242,7 @@ final class FixtureTcpPath {
     }
 
     private static boolean isHostUpstream(ConnectivityManager connectivity, Network network) {
-        NetworkCapabilities caps = connectivity.getNetworkCapabilities(network);
-        return caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-                && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                && (Build.VERSION.SDK_INT < 28 || caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED));
+        return AndroidUpstreamRoute.isUsableNetwork(connectivity.getNetworkCapabilities(network));
     }
 
     private boolean isStillAuthorized(ConnectivityManager connectivity, InetSocketAddress client,
