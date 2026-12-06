@@ -306,7 +306,7 @@ internal class NetGuardPolicy(
 
     @Synchronized
     fun revokeTemporaryFlow(app: NetGuardAppIdentity, destination: NetGuardDestination,
-        localEndpoint: NetGuardLocalEndpoint): Boolean {
+        localEndpoint: NetGuardLocalEndpoint, expectedGeneration: Long? = null): Boolean {
         purgeExpired()
         val normalizedDestination = destination.normalizedOrNull() ?: return false
         val local = localEndpoint.normalizedOrNull(destination.ipVersion) ?: return false
@@ -314,7 +314,8 @@ internal class NetGuardPolicy(
         // because it cannot exclude one local endpoint.
         return leases.removeAll {
             it.app == app && it.destination == normalizedDestination &&
-                (it.localEndpoint == null || it.localEndpoint == local)
+                (it.localEndpoint == null || it.localEndpoint == local) &&
+                (expectedGeneration == null || it.generation == expectedGeneration)
         }
     }
 

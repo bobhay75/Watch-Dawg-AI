@@ -30,12 +30,18 @@ class NetGuardPacketGateTest {
         owner = app.uid + 1
         assertFalse(gate.mayKeepTemporaryFlow(flow))
         owner = app.uid
-        assertTrue(gate.mayKeepTemporaryFlow(flow))
+        assertFalse(gate.mayKeepTemporaryFlow(flow))
+        assertTrue(policy.authorizeTemporarily(app, remote, 5000, true, true, true, true, local))
+        val replacement = checkNotNull(gate.inspect(frame, frame.size).flow)
+        owner = app.uid + 1
+        assertFalse(gate.mayKeepTemporaryFlow(flow))
+        owner = app.uid
+        assertTrue(gate.mayKeepTemporaryFlow(replacement))
 
         installedIdentity = app.copy(signerSha256 = "b".repeat(64))
-        assertFalse(gate.mayKeepTemporaryFlow(flow))
+        assertFalse(gate.mayKeepTemporaryFlow(replacement))
         installedIdentity = app
-        assertFalse(gate.mayKeepTemporaryFlow(flow))
+        assertFalse(gate.mayKeepTemporaryFlow(replacement))
     }
 
     @Test

@@ -67,8 +67,11 @@ internal class NetGuardPacketGate(
             policy.revokeAppTemporaryAuthorizations(app)
             return false
         }
-        return NetGuardFlowAttribution.stillOwns(flow, identity) && mayKeepFlows() &&
-            policy.hasTemporaryFlowAuthorization(flow)
+        if (!NetGuardFlowAttribution.stillOwns(flow, identity)) {
+            policy.revokeTemporaryFlow(app, flow.tuple.remote, flow.tuple.local, flow.leaseGeneration)
+            return false
+        }
+        return mayKeepFlows() && policy.hasTemporaryFlowAuthorization(flow)
     }
 
     private fun isReady() = runCatching(isVpnReady).getOrDefault(false)
