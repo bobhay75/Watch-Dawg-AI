@@ -224,6 +224,12 @@ if [ "$result" -eq 0 ]; then
     if [ ! -f "$fixture_dir/owner-dns-approved" ] || [ ! -f "$fixture_dir/owner-dns-mismatched" ] ||
        [ -f "$fixture_dir/owner-dns-denied" ]; then
       echo "The host did not observe the expected owner VPN DNS behavior." >&2
+      for marker in owner-dns-approved owner-dns-mismatched owner-dns-denied; do
+        observation=absent
+        if [ -f "$fixture_dir/$marker" ]; then observation=observed; fi
+        printf '%s: %s\n' "$marker" "$observation" |
+          tee -a "$results_dir/netguard-owner-host.txt" >&2
+      done
       result=1
     else
       printf 'Approved and mismatched-reply DNS fixtures reached the host. Denied-name DNS absent.\n' \
