@@ -660,10 +660,21 @@ public final class DeepSentinelActivityTest
                 authenticateDashboard(activity, ui);
                 tapDashboardButton(activity, "Review network activity");
                 awaitDashboardText(activity, "NetGuard VPN preview activity");
+                NetGuardVpnStartRequest.Traffic beforeDashboardProbe = NetGuardVpnStartRequest.INSTANCE.getTraffic();
+                assertTrue("The policy must count the rejected DNS question",
+                        beforeDashboardProbe.getPolicyDeniedFrames() >= 1);
                 tapDashboardButton(activity, "Send VPN test datagram");
                 clickDialogButton(ui, "Send test datagram");
                 awaitDashboardText(activity, "VPN test reply matched.");
                 NetGuardVpnStartRequest.Traffic beforeDeniedProbe = NetGuardVpnStartRequest.INSTANCE.getTraffic();
+                long dashboardProbeBytes = "WATCHDAWG-UDP-1:".getBytes(StandardCharsets.US_ASCII).length + 16L;
+                assertEquals("The matched dashboard probe must count one forwarded datagram",
+                        1L, beforeDeniedProbe.getForwardedDatagrams() - beforeDashboardProbe.getForwardedDatagrams());
+                assertEquals("The dashboard counter must count payload bytes without packet headers",
+                        dashboardProbeBytes, beforeDeniedProbe.getForwardedPayloadBytes()
+                                - beforeDashboardProbe.getForwardedPayloadBytes());
+                assertEquals("The matched dashboard probe must count one returned reply",
+                        1L, beforeDeniedProbe.getReturnedDatagrams() - beforeDashboardProbe.getReturnedDatagrams());
                 tapDashboardButton(activity, "Test a denied VPN port");
                 clickDialogButton(ui, "Send test datagram");
                 awaitDashboardText(activity, "No denied-port reply received. Check the host observation.");
@@ -672,10 +683,9 @@ public final class DeepSentinelActivityTest
                         beforeDeniedProbe.getForwardedDatagrams(), traffic.getForwardedDatagrams());
                 assertTrue("The denied-port test must reach the packet policy",
                         traffic.getPolicyDeniedFrames() > beforeDeniedProbe.getPolicyDeniedFrames());
-                assertTrue("The session must count only actual sends", traffic.getForwardedDatagrams() >= 3);
-                assertTrue("The session must count authorized payload bytes", traffic.getForwardedPayloadBytes() >= 99);
-                assertTrue("The session must count the two verified replies", traffic.getReturnedDatagrams() >= 2);
-                assertTrue("The policy must count the rejected DNS question", traffic.getPolicyDeniedFrames() >= 1);
+                assertTrue("The session must include the approved DNS, test client, and dashboard sends",
+                        traffic.getForwardedDatagrams() >= 3);
+                assertTrue("The session must include the three confirmed replies", traffic.getReturnedDatagrams() >= 3);
                 tapDashboardButton(activity, "Review NetGuard policy signer");
                 awaitDashboardText(activity, "Tunnel opened · limited UDP preview");
                 tapDashboardButton(activity, "Engage Deadbolt");

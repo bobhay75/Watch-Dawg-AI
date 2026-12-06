@@ -202,9 +202,11 @@ jobs:
             android-sensor/app/build/outputs/apk/debug/app-debug.apk
             android-sensor/app/build/outputs/apk/debug/SHA256SUMS
           if-no-files-found: error
-      - name: Verify and checksum the isolated VPN preview APK
+      - name: Verify and record the isolated VPN preview APK
         working-directory: android-sensor/app/build/outputs/apk/vpnPreview
         shell: bash
+        env:
+          BRANCH_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
           aapt=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name aapt | sort -V | tail -n 1)
@@ -217,6 +219,17 @@ jobs:
             exit 1
           fi
           sha256sum app-vpnPreview.apk > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          identity=$("${aapt%/*}/apksigner" verify --print-certs app-vpnPreview.apk)
+          signer=$(awk '/^Signer #1 certificate SHA-256 digest:/ { print $NF }' <<< "$identity")
+          [[ "$signer" =~ ^[0-9a-f]{64}$ ]]
+          {
+            printf 'source_commit=%s\n' "$(git rev-parse HEAD)"
+            printf 'source_tree=%s\n' "$(git rev-parse 'HEAD^{tree}')"
+            printf 'branch_commit=%s\n' "$BRANCH_COMMIT"
+            printf 'signer_certificate_sha256=%s\n' "$signer"
+            printf 'artifact_status=debug-signed-physical-test-only\n'
+          } > VPN-PREVIEW-ORIGIN
       - name: Upload isolated APK for authorized physical VPN testing
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -224,5 +237,5 @@ jobs:
           path: |
             android-sensor/app/build/outputs/apk/vpnPreview/app-vpnPreview.apk
             android-sensor/app/build/outputs/apk/vpnPreview/SHA256SUMS
-            android-sensor/app/build/reports/deep-sentinel/BUILD-ORIGIN
+            android-sensor/app/build/outputs/apk/vpnPreview/VPN-PREVIEW-ORIGIN
           if-no-files-found: error
