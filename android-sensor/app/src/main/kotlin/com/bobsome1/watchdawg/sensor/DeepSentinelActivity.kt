@@ -58,11 +58,13 @@ class DeepSentinelActivity : Activity() {
     private var defaultNetworkCallback: ConnectivityManager.NetworkCallback? = null
     private var credentialRequest: CredentialRequest? = null
     private var pendingExport: PendingExport? = null
+    private var previousSubscriptionCounts: SubscriptionCounts? = null
     private var evidenceDialog: AlertDialog? = null
 
     private enum class CredentialRequest { PENDING, INVALIDATED }
 
     private data class PendingExport(val bytes: ByteArray, val lease: GateKeeper.Lease)
+    private data class SubscriptionCounts(val active: Int, val embedded: Int?)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -534,6 +536,8 @@ class DeepSentinelActivity : Activity() {
     }
 
     private fun readSubscriptionPosture(): String {
+        val previous = previousSubscriptionCounts
+        previousSubscriptionCounts = null
         if (!packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)) {
             return "Unsupported · Android does not report telephony support"
         }
@@ -543,12 +547,14 @@ class DeepSentinelActivity : Activity() {
         return observe {
             val subscriptions = getSystemService(SubscriptionManager::class.java)?.activeSubscriptionInfoList
                 ?: return@observe "Unverified · Android did not report subscriptions"
-            if (Build.VERSION.SDK_INT >= 28) {
-                val embedded = subscriptions.count { it.isEmbedded }
-                "Monitoring only · ${subscriptions.size} visible active subscriptions, including $embedded eSIM"
-            } else {
-                "Monitoring only · ${subscriptions.size} visible active subscriptions"
-            }
+            val embedded = if (Build.VERSION.SDK_INT >= 28) subscriptions.count { it.isEmbedded } else null
+            val current = SubscriptionCounts(subscriptions.size, embedded)
+            previousSubscriptionCounts = current
+            val details = embedded?.let { ", including $it eSIM" }.orEmpty()
+            val change = if (previous != null && previous != current) {
+                "\nAndroid reports different counts since the last review."
+            } else ""
+            "Monitoring only · ${current.active} visible active subscriptions$details$change"
         }
     }
 

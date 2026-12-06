@@ -12,8 +12,10 @@ contents and is excluded from the evidence journal and exports.
 
 Optional Android phone state permission enables an on-demand active SIM
 subscription count, including the eSIM count where Android exposes it. Deep
-Sentinel reads no phone numbers or SIM identifiers, and the count is excluded
-from evidence storage and export. Revoke access in Android app permissions.
+Sentinel reads no phone numbers or SIM identifiers. The dashboard keeps the
+previous counts in memory while the activity exists to indicate differences
+between successful reviews. Evidence storage and exports exclude the counts.
+Revoke access in Android app permissions.
 
 ## Local records and retention
 
