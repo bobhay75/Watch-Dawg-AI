@@ -343,3 +343,36 @@ After switching, compare the page's version and all four HTTPS downloads
 with the intended manifest. If a check fails, restore the previous product
 route target and verify its page and downloads against its retained
 manifest. Apply the change only to the dedicated Deep Sentinel route.
+
+### Create a signed policy for the Android VPN preview
+
+The owner VPN debug build accepts a signed v1 policy for the installed Watch-Dawg app. On the authenticated dashboard, open **Review app identity** to read the app's Android UID and certificate SHA-256, or read those values directly from your authorized test device. Use the Android certificate fingerprint in the rule. Use the separate policy public key fingerprint when enrolling the policy signer.
+
+Save an unsigned policy locally and replace the example identity and destination with values for your device and an endpoint you control.
+
+```json
+{
+  "revision": 1,
+  "rules": [
+    {
+      "package": "com.bobsome1.watchdawg.sensor",
+      "uid": 10123,
+      "signer_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "ip_version": 4,
+      "address": "192.0.2.10",
+      "protocol": 17,
+      "port": 51883,
+      "allow_in_background": false
+    }
+  ]
+}
+```
+
+With Python 3 and OpenSSL installed, sign on your own computer using a P-256 PEM key. Keep private keys outside this repository.
+
+```sh
+python3 deep-sentinel/tools/sign-netguard-policy.py policy-input.json \
+  --key /path/to/local-netguard-signing-key.pem > signed-policy.json
+```
+
+On the app's NetGuard signer screen, enroll `signer_public_key` and set the minimum revision. Compare the displayed signer SHA-256 with `signer_sha256`. Import the exact text of `policy_json` and the Base64 `signature`. Compare the review digest against `policy_sha256` before confirming. For example, `jq -j .policy_json signed-policy.json` emits the exact signed bytes. Increase the revision on later imports. The preview requires Android VPN consent and only activates for the Watch-Dawg app. TCP, automatic upstream switching, Android always-on, and VPN lockdown remain outside the preview.
