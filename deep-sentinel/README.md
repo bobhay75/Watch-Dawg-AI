@@ -207,3 +207,18 @@ starting instrumentation:
 ```sh
 bash scripts/ci/run-deep-sentinel-instrumentation.sh
 ```
+
+### Release manifest
+
+After the release gates pass and the authorized release tag exists, run
+`android-sensor/scripts/ci/write-release-manifest.py --help` with Python 3.11
+or newer from the repository. Supply the signed APK and App Bundle, approved
+signer certificate digests, exact version, tagged source archive, and CycloneDX
+SBOM. The tool invokes the signed-artifact gate and requires the same pinned
+`BUNDLETOOL_JAR` and Android SDK tools. Its JSON output records artifact sizes
+and SHA-256 hashes, the tag's commit and tree, and the expected signers.
+
+The manifest verifies the source archive against the local tag and compares
+artifact identities and signatures. Keep the trusted CI build origin,
+regression results, and physical test evidence with it to document which
+source produced the binaries and what was validated.
