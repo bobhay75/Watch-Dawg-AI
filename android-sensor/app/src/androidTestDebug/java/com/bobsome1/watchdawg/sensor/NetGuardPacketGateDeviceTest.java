@@ -169,19 +169,31 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
             assertRelayDenied(sender, "NETGUARD-SCREEN-OFF");
             assertRelayDenied(peer, "NETGUARD-SCREEN-OFF-PEER");
 
+            ConnectivityManager connectivity = activity.getSystemService(ConnectivityManager.class);
+            awaitRelayState("Wi-Fi must be present before the upstream-loss test", () -> hasWifi(connectivity));
             startLeases(activity, service, sender, peer);
             assertReply(sender, "NETGUARD-LEASE", "NETGUARD-LEASE-RETURN");
             assertReply(peer, "NETGUARD-LEASE-PEER", "NETGUARD-PEER-RETURN");
             try {
                 runShell(ui, "cmd wifi set-wifi-enabled disabled");
-                awaitRelayState("An upstream loss must revoke an active lease before expiry",
-                        () -> NetGuardProbeService.relayUpstreamLeaseRevoked);
+                awaitRelayState("Wi-Fi must disappear and an active lease must be revoked before expiry",
+                        () -> !hasWifi(connectivity) && NetGuardProbeService.relayUpstreamLeaseRevoked);
             } finally {
                 runShell(ui, "cmd wifi set-wifi-enabled enabled");
             }
+            awaitRelayState("Wi-Fi must be restored after the upstream-loss test", () -> hasWifi(connectivity));
             assertRelayDenied(sender, "NETGUARD-UPSTREAM-REVOKED");
             assertRelayDenied(peer, "NETGUARD-UPSTREAM-REVOKED-PEER");
         }
+    }
+
+    private static boolean hasWifi(ConnectivityManager connectivity) {
+        for (Network network : connectivity.getAllNetworks()) {
+            NetworkCapabilities capabilities = connectivity.getNetworkCapabilities(network);
+            if (capabilities != null && capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                    && !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return true;
+        }
+        return false;
     }
 
     private void startLeases(DeepSentinelActivity activity, Intent service, DatagramSocket sender,
