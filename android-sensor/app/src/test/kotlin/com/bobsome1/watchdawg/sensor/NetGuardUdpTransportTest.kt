@@ -16,7 +16,7 @@ class NetGuardUdpTransportTest {
 
     @Test
     fun protectsBeforeBindingAndConnectsToTheExactNumericPeer() {
-        val socket = checkNotNull(NetGuardUdpTransport.open(destination, 200) {
+        val socket = checkNotNull(NetGuardUdpTransport.open(destination, 200, { true }) {
             assertFalse(it.isBound)
             assertFalse(it.isConnected)
             true
@@ -32,26 +32,57 @@ class NetGuardUdpTransportTest {
     @Test
     fun protectionDenialClosesTheSocketAndHostnamesAreRejectedBeforeProtection() {
         lateinit var refused: DatagramSocket
-        assertNull(NetGuardUdpTransport.open(destination, 200) {
+        assertNull(NetGuardUdpTransport.open(destination, 200, { true }) {
             refused = it
             false
         })
         assertTrue(refused.isClosed)
-        assertNull(NetGuardUdpTransport.open(destination.copy(address = "localhost"), 200) {
+        assertNull(NetGuardUdpTransport.open(destination.copy(address = "localhost"), 200, { true }) {
             error("Hostnames must never reach the transport")
         })
     }
 
     @Test
+    fun authorizationDenialSkipsSocketProtection() {
+        assertNull(NetGuardUdpTransport.open(destination, 200, { false }) {
+            error("An unauthorized socket must not be protected")
+        })
+    }
+
+    @Test
+    fun authorizationRevokedDuringProtectionClosesBeforeBinding() {
+        var authorized = true
+        var socket: DatagramSocket? = null
+        assertNull(NetGuardUdpTransport.open(destination, 200, { authorized }) {
+            socket = it
+            authorized = false
+            true
+        })
+        assertTrue(checkNotNull(socket).isClosed)
+        assertFalse(checkNotNull(socket).isBound)
+    }
+
+    @Test
+    fun authorizationRevokedAfterConnectClosesBeforeReturningSocket() {
+        var socket: DatagramSocket? = null
+        val authorized = { socket?.isConnected != true }
+        assertNull(NetGuardUdpTransport.open(destination, 200, authorized) {
+            socket = it
+            true
+        })
+        assertTrue(checkNotNull(socket).isClosed)
+    }
+
+    @Test
     fun refusesSocketsChangedDuringProtection() {
         lateinit var changed: DatagramSocket
-        assertNull(NetGuardUdpTransport.open(destination, 200) {
+        assertNull(NetGuardUdpTransport.open(destination, 200, { true }) {
             changed = it
             it.bind(InetSocketAddress(InetAddress.getLoopbackAddress(), 0))
             true
         })
         assertTrue(changed.isClosed)
-        assertNull(NetGuardUdpTransport.open(destination, 200) {
+        assertNull(NetGuardUdpTransport.open(destination, 200, { true }) {
             it.close()
             true
         })
@@ -59,7 +90,7 @@ class NetGuardUdpTransportTest {
 
     @Test
     fun rejectsMappedIpv6BeforeExemptingAnySocket() {
-        assertNull(NetGuardUdpTransport.open(destination.copy(ipVersion = 6, address = "::ffff:127.0.0.1"), 200) {
+        assertNull(NetGuardUdpTransport.open(destination.copy(ipVersion = 6, address = "::ffff:127.0.0.1"), 200, { true }) {
             error("Mapped IPv6 addresses must never reach socket protection")
         })
     }
@@ -73,7 +104,7 @@ class NetGuardUdpTransportTest {
             destination.copy(ipVersion = 6, address = "::"),
             destination.copy(ipVersion = 6, address = "ff02::1"),
         ).forEach { endpoint ->
-            assertNull(NetGuardUdpTransport.open(endpoint, 200) {
+            assertNull(NetGuardUdpTransport.open(endpoint, 200, { true }) {
                 error("A non-unicast destination must never reach socket protection")
             })
         }
@@ -86,7 +117,7 @@ class NetGuardUdpTransportTest {
         DatagramSocket(0, address).use { peer ->
             peer.soTimeout = 1000
             val target = ipv6.copy(port = peer.localPort)
-            val socket = checkNotNull(NetGuardUdpTransport.open(target, 1000) {
+            val socket = checkNotNull(NetGuardUdpTransport.open(target, 1000, { true }) {
                 assertFalse(it.isBound)
                 true
             })
@@ -107,7 +138,7 @@ class NetGuardUdpTransportTest {
     fun dropsOversizedRepliesInsteadOfReturningTheValidPrefix() {
         val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
         DatagramSocket(0, loopback).use { peer ->
-            val socket = checkNotNull(NetGuardUdpTransport.open(destination.copy(port = peer.localPort), 1000) { true })
+            val socket = checkNotNull(NetGuardUdpTransport.open(destination.copy(port = peer.localPort), 1000, { true }) { true })
             socket.use {
                 val payload = byteArrayOf(1, 2, 3)
                 val oversized = payload + byteArrayOf(4, 5)

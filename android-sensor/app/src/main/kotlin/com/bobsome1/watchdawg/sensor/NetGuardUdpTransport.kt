@@ -9,20 +9,22 @@ internal object NetGuardUdpTransport {
     fun open(
         destination: NetGuardDestination,
         timeoutMillis: Int,
+        isAuthorized: () -> Boolean,
         protect: (DatagramSocket) -> Boolean,
     ): DatagramSocket? {
         if (destination.protocolNumber != 17 || destination.port !in 1..65535 || timeoutMillis <= 0) return null
         val address = NetGuardIpLiteral.parse(destination.address, destination.ipVersion) ?: return null
+        if (!isAuthorized()) return null
         val peer = InetSocketAddress(address, destination.port)
         val socket = DatagramSocket(null)
         try {
-            if (!protect(socket) || socket.isClosed || socket.isBound || socket.isConnected) {
+            if (!protect(socket) || socket.isClosed || socket.isBound || socket.isConnected || !isAuthorized()) {
                 socket.close()
                 return null
             }
             socket.soTimeout = timeoutMillis
             socket.connect(peer)
-            if (socket.isClosed || !socket.isConnected || socket.remoteSocketAddress != peer) {
+            if (socket.isClosed || !socket.isConnected || socket.remoteSocketAddress != peer || !isAuthorized()) {
                 socket.close()
                 return null
             }

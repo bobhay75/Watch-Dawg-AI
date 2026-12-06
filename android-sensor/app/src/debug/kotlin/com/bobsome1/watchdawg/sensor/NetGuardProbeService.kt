@@ -241,7 +241,7 @@ class NetGuardProbeService : VpnService() {
             val protectedSocket = try {
                 outbound.acquire(flow) {
                     val peer = if (ipv6) relayIpv6Peer else relayDestination
-                    NetGuardUdpTransport.open(peer, 350, ::protect)
+                    NetGuardUdpTransport.open(peer, 350, { gate.inspect(frame, length).flow == flow }, ::protect)
                 }
             } catch (_: IOException) {
                 null
