@@ -222,3 +222,15 @@ The manifest verifies the source archive against the local tag and compares
 artifact identities and signatures. Keep the trusted CI build origin,
 regression results, and physical test evidence with it to document which
 source produced the binaries and what was validated.
+
+After staging or production publication, download the four artifacts and their
+manifest from the release page over HTTPS. Compare those copies using the
+manifest preserved by release engineering:
+
+```sh
+python3 android-sensor/scripts/ci/verify-release-downloads.py \
+  release/manifest.json downloaded/manifest.json downloaded
+```
+
+The verifier checks that the manifest matches byte for byte and that all four
+artifacts match their expected sizes and SHA-256 digests.

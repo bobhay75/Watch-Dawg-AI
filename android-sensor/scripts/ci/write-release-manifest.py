@@ -35,6 +35,9 @@ def main():
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", args.tag):
         parser.error("Use a versioned tag name")
     files = {name: artifact(getattr(args, name)) for name in ("apk", "aab", "source", "sbom")}
+    if any(not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", item["name"])
+           or item["bytes"] <= 0 for item in files.values()):
+        parser.error("Use non-empty artifacts with portable release filenames")
     if len({item["name"] for item in files.values()}) != len(files):
         parser.error("Artifact filenames must be distinct")
     sbom = json.loads(args.sbom.read_text(encoding="utf-8"))
