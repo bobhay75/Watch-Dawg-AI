@@ -53,6 +53,7 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
 
         Intent service = new Intent(activity, NetGuardProbeService.class);
         int baselineSnapshots = countFixtureSnapshots(activity);
+        Network originalVpn;
         try {
             waitForProbeActivity(ui, activity.getPackageName());
             getInstrumentation().runOnMainSync(() -> {
@@ -61,6 +62,7 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
             });
             Network vpn = awaitVpn(connectivity, true);
             assertNotNull("Android did not activate the debug VPN", vpn);
+            originalVpn = vpn;
             assertEquals(AndroidVpnPosture.VPN, AndroidVpnPosture.read(connectivity));
             assertEquals(baselineSnapshots + 1, countFixtureSnapshots(activity));
             for (String destination : new String[] {NetGuardProbeService.IPV4, NetGuardProbeService.IPV6}) {
@@ -70,12 +72,31 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
             assertRelayLifecycle(activity, service, vpn, ui);
             assertDecision(vpn, NetGuardProbeService.IPV4, NetGuardProbeService.ALLOWED_PORT, "ALLOWED_BY_RULE");
         } finally {
-            getInstrumentation().runOnMainSync(() ->
-                    activity.startService(new Intent(service).setAction(NetGuardProbeService.STOP)));
-            assertNull("The debug probe must remove its VPN when stopped", awaitVpn(connectivity, false));
-            awaitRelayState("The debug probe must remove its temporary policy snapshot",
-                    () -> countFixtureSnapshots(activity) == baselineSnapshots);
+            stopProbe(activity, service, connectivity, baselineSnapshots);
         }
+        try {
+            getInstrumentation().runOnMainSync(() -> activity.startForegroundService(service));
+            Network restarted = awaitVpn(connectivity, true);
+            assertNotNull("The restarted debug probe must establish a VPN", restarted);
+            assertFalse("Restart must establish an independent Android VPN", originalVpn.equals(restarted));
+            try (DatagramSocket sender = new DatagramSocket()) {
+                restarted.bindSocket(sender);
+                sender.connect(InetAddress.getByName(NetGuardProbeService.RELAY_HOST), NetGuardProbeService.RELAY_PORT);
+                sender.setSoTimeout(450);
+                assertReply(sender, "NETGUARD-FORWARDED", "NETGUARD-RETURN");
+            }
+        } finally {
+            stopProbe(activity, service, connectivity, baselineSnapshots);
+        }
+    }
+
+    private void stopProbe(DeepSentinelActivity activity, Intent service, ConnectivityManager connectivity,
+            int baselineSnapshots) {
+        getInstrumentation().runOnMainSync(() ->
+                activity.startService(new Intent(service).setAction(NetGuardProbeService.STOP)));
+        assertNull("The debug probe must remove its VPN when stopped", awaitVpn(connectivity, false));
+        awaitRelayState("The debug probe must remove its temporary policy snapshot",
+                () -> countFixtureSnapshots(activity) == baselineSnapshots);
     }
 
     private static int countFixtureSnapshots(DeepSentinelActivity activity) {
