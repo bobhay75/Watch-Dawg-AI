@@ -425,7 +425,7 @@ public final class DeepSentinelActivityTest
         NetGuardPolicyTrust.VpnPlan staged = new NetGuardPolicyTrust.VpnPlan(
                 "a".repeat(64), 1L, 2L, "b".repeat(64),
                 new NetGuardTunnelScope(java.util.Collections.singleton("org.example.test"),
-                        java.util.Collections.singleton(new NetGuardTunnelRoute("192.0.2.1", 32))));
+                        java.util.Collections.singleton(new NetGuardTunnelRoute("192.0.2.1", 32))), true);
         NetGuardVpnStartRequest handoff = NetGuardVpnStartRequest.INSTANCE;
         String expired = handoff.offer(staged, android.os.SystemClock.elapsedRealtime());
         assertNull(handoff.take(expired));

@@ -105,6 +105,12 @@ internal class NetGuardPolicy(
         }.toSet())
     }
 
+    @Synchronized
+    fun hasPreviewUdpRules(): Boolean = rules.any { rule ->
+        rule.destination.protocolNumber == UDP &&
+            (!rule.destination.requiresDnsPolicy() || rule.dnsNames.isNotEmpty())
+    }
+
     /** A preview can offer a probe when one exact signed non-DNS UDP peer is unambiguous. */
     @Synchronized
     fun previewProbeRule(packageName: String): NetGuardRule? {

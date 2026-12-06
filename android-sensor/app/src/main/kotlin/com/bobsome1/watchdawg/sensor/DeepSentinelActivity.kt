@@ -726,7 +726,11 @@ class DeepSentinelActivity : Activity() {
                     content.line(status.label)
                     val plan = staged?.getOrNull()?.second
                     if (!status.tunnelOpened && plan?.scope?.packages == setOf(packageName)) {
-                        content.button("Review limited VPN preview") { reviewVpnPreview(plan) }
+                        if (plan.hasPreviewUdpRules) {
+                            content.button("Review limited VPN preview") { reviewVpnPreview(plan) }
+                        } else {
+                            content.line("Unsupported · The preview requires a signed UDP rule that it can apply.")
+                        }
                     }
                     content.button("Stop VPN preview") {
                         stopVpnPreview()

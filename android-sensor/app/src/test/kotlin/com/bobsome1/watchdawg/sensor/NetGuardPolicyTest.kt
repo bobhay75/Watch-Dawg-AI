@@ -97,6 +97,18 @@ class NetGuardPolicyTest {
     }
 
     @Test
+    fun udpPreviewRequiresAUsableUdpRule() {
+        val tcp = NetGuardRule(app, destination, requireTcpLease = true)
+        val dns = NetGuardRule(app, destination.copy(protocolNumber = 17, port = 53))
+        policy.replaceRules(listOf(tcp, dns))
+        assertFalse(policy.hasPreviewUdpRules())
+        policy.replaceRules(listOf(tcp, dns.copy(dnsNames = setOf("fixture.invalid"))))
+        assertTrue(policy.hasPreviewUdpRules())
+        policy.replaceRules(listOf(tcp, dns.copy(destination = dns.destination.copy(port = 51883))))
+        assertTrue(policy.hasPreviewUdpRules())
+    }
+
+    @Test
     fun signedUdpLeaseRequiresExactLocalEndpointAndExpires() {
         val keys = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }
             .generateKeyPair()

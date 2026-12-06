@@ -74,7 +74,7 @@ class NetGuardOwnerVpnService : VpnService() {
             check(AndroidUpstreamRoute.isUsableNetwork(connectivity.getNetworkCapabilities(upstream)))
             val identity = AndroidNetGuardIdentitySource(connectivity, packageManager)
             failure = Status.POLICY_REJECTED
-            check(requested.scope.packages == setOf(packageName))
+            check(requested.scope.packages == setOf(packageName) && requested.hasPreviewUdpRules)
             val generation = NetGuardPolicyTrust.policyChangeGeneration
             val policy = checkNotNull(
                 NetGuardPolicyTrust(this).loadReviewedVpnStore(requested, identity)?.verifiedPolicy()
