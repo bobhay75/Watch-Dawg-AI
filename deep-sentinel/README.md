@@ -23,6 +23,8 @@ Release acceptance still requires expiry, lock, reboot, process-death, existing-
 In the Android Sensor app, choose **Open Deep Sentinel** and confirm the device
 credential. The preview reads device credential posture and counts of enabled
 accessibility services and active administrators for the current Android user.
+On-demand review screens show Android-reported sensor permission grants,
+debugging settings, and the default dialer and messaging apps.
 The dashboard reads these observations on demand. BlackBox retains a record only when the owner explicitly requests it. The dashboard locks when
 you leave it, after 60 seconds, or when you select **Lock dashboard**.
 Authenticate again to reopen it. The dashboard requests Android secure-window
@@ -42,7 +44,7 @@ separate test device or preserve its local evidence before replacing it.
 1. Open **Deep Sentinel** from Watch-Dawg Sensor. Confirm the dashboard starts
    locked. Cancel the system credential prompt and confirm posture remains hidden.
 2. Authenticate and compare the displayed posture with Android Settings. If
-   testing a configuration change, make it through Android Settings, return,
+   testing a configuration or permission change, make it through Android Settings, return,
    authenticate and check the updated value. Restore any changed settings.
 3. Verify manual lock and the 60-second timeout. Authenticate again, switch to
    another app and return, and verify the dashboard is locked. Repeat with a

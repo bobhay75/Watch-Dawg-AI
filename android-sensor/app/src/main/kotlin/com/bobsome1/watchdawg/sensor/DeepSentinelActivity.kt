@@ -1,5 +1,6 @@
 package com.bobsome1.watchdawg.sensor
 
+import android.Manifest
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Activity
 import android.app.AlertDialog
@@ -7,6 +8,7 @@ import android.app.KeyguardManager
 import android.app.admin.DevicePolicyManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -30,7 +32,7 @@ class DeepSentinelActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private val expireSession = Runnable { lockDashboard() }
     private var expiresAt = 0L
-    private var evidenceInProgress = false
+    private var dashboardTaskInProgress = false
     private var pendingExport: PendingExport? = null
     private var evidenceDialog: AlertDialog? = null
 
@@ -134,6 +136,7 @@ class DeepSentinelActivity : Activity() {
         content.line("Active device administrators · " + observe {
             "Monitoring only · ${adminCount()} reported"
         })
+        content.button("Review sensor permissions") { showSensorPermissions() }
         content.button("Review remote-access posture") { showRemoteAccessPosture() }
         content.button("Review default communication apps") { showCommunicationPosture() }
         content.button("Refresh security posture") { showDashboard() }
@@ -153,36 +156,76 @@ class DeepSentinelActivity : Activity() {
                     showMessage("Android posture unavailable")
                     return@button
                 }
-                runEvidenceTask(
+                runDashboardTask(
                     { DeepSentinelEvidence.append(applicationContext, posture, retentionLimit()) },
                     { showMessage("Recorded posture event ${it.sequence}") },
                 )
             }
         }
         content.button("Review evidence") {
-            runEvidenceTask(
+            runDashboardTask(
                 { DeepSentinelEvidence.history(applicationContext) },
                 { showHistory(it) },
             )
         }
         content.button("Evidence retention · ${retentionLimit()} records") { chooseRetention() }
         content.button("Export signed evidence") {
-            runEvidenceTask({ DeepSentinelEvidence.signedExport(applicationContext) }) { openExportPicker(it) }
+            runDashboardTask({ DeepSentinelEvidence.signedExport(applicationContext) }) { openExportPicker(it) }
         }
 
         content.heading("Module coverage")
         content.line("GateKeeper · Unsupported\nTemporary permission authorization is unavailable.")
-        content.line("EyeLock · Unsupported\nCamera access control is unavailable.")
-        content.line("MicLock · Unsupported\nMicrophone access control is unavailable.")
+        content.line("EyeLock · Monitoring only\nReview Android-reported camera grants.")
+        content.line("MicLock · Monitoring only\nReview Android-reported microphone grants.")
         content.line("MirrorLock · Unverified\nThis screen requests Android secure-window protection. " +
             "System-wide capture detection is unsupported.")
         content.line("GhostWatch · Monitoring only\nReview accessibility, administrator and debugging posture.")
         content.line("SignalGuard · Monitoring only\nReview default phone and messaging apps. " +
             "SIM and call-forwarding monitoring are unavailable.")
         content.line("NetGuard · Disabled\nThis build has no local VPN firewall.")
-        content.line("GeoLock · Unsupported\nLocation access control is unavailable.")
+        content.line("GeoLock · Monitoring only\nReview Android-reported location grants.")
         content.line("BlackBox · Unverified\nOwner-triggered posture evidence. Device validation is pending.")
         content.line("Deadbolt · Disabled\nEmergency lockdown is unavailable.")
+    }
+
+    private fun showSensorPermissions() {
+        runDashboardTask({ readSensorGrants() }) { grants ->
+            val content = screen()
+            content.heading("Sensor permission review")
+            content.line("Monitoring only. Grants apply to packages visible to this Android user. " +
+                "A grant describes permission state. Live use and enforcement are unavailable.")
+            for ((label, result) in grants) {
+                content.heading(label)
+                content.line(result)
+            }
+            content.button("Return to dashboard") { showDashboard() }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun readSensorGrants(): List<Pair<String, String>> {
+        val permissions = linkedMapOf(
+            "Camera" to Manifest.permission.CAMERA,
+            "Microphone" to Manifest.permission.RECORD_AUDIO,
+            "Approximate location" to Manifest.permission.ACCESS_COARSE_LOCATION,
+            "Precise location" to Manifest.permission.ACCESS_FINE_LOCATION,
+        )
+        if (Build.VERSION.SDK_INT >= 29) {
+            permissions["Background location"] = Manifest.permission.ACCESS_BACKGROUND_LOCATION
+        }
+        val result = permissions.map { (label, permission) ->
+            label to observe {
+                packageManager.getPackagesHoldingPermissions(arrayOf(permission), 0)
+                    .asSequence()
+                    .map { it.packageName }
+                    .filter { packageManager.checkPermission(permission, it) == PackageManager.PERMISSION_GRANTED }
+                    .sorted()
+                    .joinToString("\n")
+                    .ifEmpty { "Android reports no visible packages with this grant." }
+            }
+        }
+        return if (Build.VERSION.SDK_INT >= 29) result
+        else result + ("Background location" to "Unsupported as a separate permission on this Android version")
     }
 
     private fun showRemoteAccessPosture() {
@@ -266,7 +309,7 @@ class DeepSentinelActivity : Activity() {
                     .setTitle("Keep up to \$limit records?")
                     .setMessage("Reducing retention permanently removes older records from this device.")
                     .setPositiveButton("Apply") { _, _ ->
-                        runEvidenceTask({
+                        runDashboardTask({
                             DeepSentinelEvidence.retain(applicationContext, limit)
                             check(evidencePreferences().edit().putInt("retention", limit).commit())
                         }) { dismissEvidenceDialog(); showDashboard() }
@@ -302,16 +345,16 @@ class DeepSentinelActivity : Activity() {
             }
     }
 
-    private fun <T> runEvidenceTask(task: () -> T, finish: (T) -> Unit) {
-        if (!isUnlocked() || evidenceInProgress) return
+    private fun <T> runDashboardTask(task: () -> T, finish: (T) -> Unit) {
+        if (!isUnlocked() || dashboardTaskInProgress) return
         val session = expiresAt
-        evidenceInProgress = true
-        evidenceExecutor.execute {
+        dashboardTaskInProgress = true
+        dashboardExecutor.execute {
             val result = runCatching { task() }
             runOnUiThread {
-                evidenceInProgress = false
+                dashboardTaskInProgress = false
                 if (isDestroyed || !isUnlocked() || session != expiresAt) return@runOnUiThread
-                result.fold(finish) { showMessage("Evidence operation failed. Review storage and retry.") }
+                result.fold(finish) { showMessage("Operation failed. Refresh and try again.") }
             }
         }
     }
@@ -345,7 +388,7 @@ class DeepSentinelActivity : Activity() {
             return
         }
         val resolver = contentResolver
-        evidenceExecutor.execute {
+        dashboardExecutor.execute {
             val result = runCatching {
                 checkNotNull(resolver.openOutputStream(destination, "wt")).use { it.write(export.bytes) }
             }
@@ -395,7 +438,7 @@ class DeepSentinelActivity : Activity() {
     private fun dp(value: Int) = (resources.displayMetrics.density * value + 0.5f).toInt()
 
     private companion object {
-        val evidenceExecutor = Executors.newSingleThreadExecutor()
+        val dashboardExecutor = Executors.newSingleThreadExecutor()
         const val EXPORT_EVIDENCE = 2
         const val CONFIRM_CREDENTIAL = 1
         const val SESSION_MILLIS = 60_000L
