@@ -187,7 +187,9 @@ class NetGuardProbeService : VpnService() {
                         outbound.retireWhere { true }
                     } else if (relayUsesLease && now - lastIdleCheck >= 250) {
                         lastIdleCheck = now
-                        outbound.retireWhere { !gate.mayKeepTemporaryFlow(it) }
+                        if (outbound.retireWhere { !gate.mayKeepTemporaryFlow(it) } > 0) {
+                            relayIdleFlowRetired = true
+                        }
                     }
                     outbound.reapIdle()
                     expireRelayIfNeeded()
@@ -335,6 +337,7 @@ class NetGuardProbeService : VpnService() {
         relaySent = false
         relayExpired = false
         relayUpstreamLeaseRevoked = false
+        relayIdleFlowRetired = false
         relayEnabled = relayUsesLease
         relayLeaseStarted = relayUsesLease
     }
@@ -460,5 +463,6 @@ class NetGuardProbeService : VpnService() {
         @JvmField @Volatile var relayExpired = false
         @JvmField @Volatile var relayUpstreamLeaseRevoked = false
         @JvmField @Volatile var relayFlowRevoked = false
+        @JvmField @Volatile var relayIdleFlowRetired = false
     }
 }

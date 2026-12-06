@@ -184,6 +184,20 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
             awaitRelayState("Wi-Fi must be restored after the upstream-loss test", () -> hasWifi(connectivity));
             assertRelayDenied(sender, "NETGUARD-UPSTREAM-REVOKED");
             assertRelayDenied(peer, "NETGUARD-UPSTREAM-REVOKED-PEER");
+
+            try (DatagramSocket retiring = new DatagramSocket()) {
+                vpn.bindSocket(retiring);
+                retiring.connect(target, NetGuardProbeService.RELAY_PORT);
+                retiring.setSoTimeout(450);
+                startLeases(activity, service, retiring, peer);
+                assertReply(retiring, "NETGUARD-LEASE", "NETGUARD-LEASE-RETURN");
+                assertReply(peer, "NETGUARD-LEASE-PEER", "NETGUARD-PEER-RETURN");
+                assertFalse("Both client sockets must still own their flows", NetGuardProbeService.relayIdleFlowRetired);
+                retiring.close();
+                awaitRelayState("Closing the client must retire its idle flow while leases remain active",
+                        () -> NetGuardProbeService.relayIdleFlowRetired && NetGuardProbeService.relayLeaseStarted);
+                assertReply(peer, "NETGUARD-LEASE-PEER", "NETGUARD-PEER-RETURN");
+            }
         }
     }
 
