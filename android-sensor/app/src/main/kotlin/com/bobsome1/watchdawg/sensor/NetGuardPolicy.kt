@@ -41,12 +41,14 @@ internal enum class NetGuardDecisionReason {
     UNATTRIBUTED_APPLICATION,
     BACKGROUND_NOT_ALLOWED,
     DNS_QUERY_DENIED,
+    POLICY_CHANGED,
     DEFAULT_DENY,
 }
 
 internal data class NetGuardDecision(
     val allowed: Boolean,
     val reason: NetGuardDecisionReason,
+    val ruleGeneration: Long = 0,
 )
 
 /**
@@ -71,6 +73,7 @@ internal class NetGuardPolicy(
     private val leases = mutableListOf<TemporaryLease>()
     private var lastLeaseClock = 0L
     private var signedRevision = 0L
+    private var ruleGeneration = 0L
 
     init {
         require(maximumLeaseMillis in 1..MAXIMUM_ALLOWED_LEASE_MILLIS)
@@ -171,11 +174,15 @@ internal class NetGuardPolicy(
                 dnsNames = matching.drop(1).fold(first.dnsNames) { names, rule -> names intersect rule.dnsNames },
                 requireDnsLease = matching.any { it.requireDnsLease })
         }
+        ruleGeneration = Math.incrementExact(ruleGeneration)
         rules.clear()
         rules.addAll(replacement)
         // A trust-policy change invalidates any temporary exception bound to the old rules.
         leases.clear()
     }
+
+    @Synchronized
+    fun isCurrentFlow(flow: NetGuardFlowKey): Boolean = flow.ruleGeneration == ruleGeneration
 
     @Synchronized
     fun permitsDnsQuery(flow: NetGuardFlowKey, packet: ByteArray, offset: Int, length: Int): Boolean {
@@ -263,7 +270,7 @@ internal class NetGuardPolicy(
             }
         ) {
             return if (foreground) {
-                NetGuardDecision(true, NetGuardDecisionReason.ALLOWED_BY_TEMPORARY_LEASE)
+                NetGuardDecision(true, NetGuardDecisionReason.ALLOWED_BY_TEMPORARY_LEASE, ruleGeneration)
             } else {
                 deny(NetGuardDecisionReason.BACKGROUND_NOT_ALLOWED)
             }
@@ -274,7 +281,7 @@ internal class NetGuardPolicy(
         if (!foreground && !rule.allowInBackground) {
             return deny(NetGuardDecisionReason.BACKGROUND_NOT_ALLOWED)
         }
-        return NetGuardDecision(true, NetGuardDecisionReason.ALLOWED_BY_RULE)
+        return NetGuardDecision(true, NetGuardDecisionReason.ALLOWED_BY_RULE, ruleGeneration)
     }
 
     @Synchronized

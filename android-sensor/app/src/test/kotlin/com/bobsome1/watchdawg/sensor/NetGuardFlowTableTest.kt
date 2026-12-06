@@ -62,6 +62,20 @@ class NetGuardFlowTableTest {
     }
 
     @Test
+    fun policyReplacementClosesThePreviousSocketForTheSameAppAndTuple() {
+        val table = NetGuardFlowTable<Handle>(1, 20) { 100 }
+        val previous = flow(51_000).copy(ruleGeneration = 1)
+        val current = previous.copy(ruleGeneration = 2)
+        val old = Handle()
+        val next = Handle()
+        assertSame(old, table.acquire(previous) { old })
+        assertSame(next, table.acquire(current) { next })
+        assertTrue(old.closed)
+        assertNull(table.acquire(previous) { error("A stale flow must not reopen") })
+        assertTrue(table.isCurrent(current, next))
+    }
+
+    @Test
     fun failsClosedWhenTheMonotonicClockMovesBackward() {
         var now = 100L
         val table = NetGuardFlowTable<Handle>(2, 20) { now }

@@ -10,6 +10,7 @@ internal data class NetGuardTransportTuple(
 internal data class NetGuardFlowKey(
     val app: NetGuardAppIdentity,
     val tuple: NetGuardTransportTuple,
+    val ruleGeneration: Long = 0,
 )
 
 /** The caller serializes access with the same lock used to send and revoke traffic. */
@@ -28,7 +29,8 @@ internal class NetGuardFlowTable<T : Closeable>(
 
     fun acquire(flow: NetGuardFlowKey, open: () -> T?): T? {
         val now = maintain() ?: return null
-        retireWhere { it.tuple == flow.tuple && it.app != flow.app }
+        if (sockets.keys.any { it.tuple == flow.tuple && it.ruleGeneration > flow.ruleGeneration }) return null
+        retireWhere { it.tuple == flow.tuple && it != flow }
         sockets[flow]?.let {
             it.lastUse = now
             return it.socket

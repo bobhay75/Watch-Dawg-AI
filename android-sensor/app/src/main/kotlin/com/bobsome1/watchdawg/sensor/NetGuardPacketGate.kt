@@ -31,12 +31,17 @@ internal class NetGuardPacketGate(
         val foreground = app?.let { runCatching { isForeground(it) }.getOrDefault(false) } ?: false
         // Android lookups can outlast a lock or a VPN state transition.
         val decision = policy.decide(metadata, app, foreground, isUnlocked(), isReady())
-        val flow = if (decision.allowed && app != null && tuple != null) NetGuardFlowKey(app, tuple) else null
+        val flow = if (decision.allowed && app != null && tuple != null) {
+            NetGuardFlowKey(app, tuple, decision.ruleGeneration)
+        } else null
         if (flow != null && flow.tuple.remote.requiresDnsPolicy()) {
             val payloadOffset = metadata?.udpPayloadOffset
             if (payloadOffset == null || !policy.permitsDnsQuery(flow, packet, payloadOffset, frameLength - payloadOffset)) {
                 return NetGuardPacketAssessment(NetGuardDecision(false, NetGuardDecisionReason.DNS_QUERY_DENIED), tuple)
             }
+        }
+        if (flow != null && !policy.isCurrentFlow(flow)) {
+            return NetGuardPacketAssessment(NetGuardDecision(false, NetGuardDecisionReason.POLICY_CHANGED), tuple)
         }
         return NetGuardPacketAssessment(decision, tuple, flow, if (flow != null) metadata?.udpPayloadOffset else null)
     }
@@ -49,7 +54,7 @@ internal class NetGuardPacketGate(
 
     /** Revalidates an idle leased socket without retaining or replaying a packet. */
     fun mayKeepTemporaryFlow(flow: NetGuardFlowKey): Boolean {
-        if (!mayKeepFlows()) return false
+        if (!mayKeepFlows() || !policy.isCurrentFlow(flow)) return false
         val app = flow.app
         val eligible = runCatching {
             !identity.hasAmbiguousUid(app.uid) && identity.identityForUid(app.uid) == app &&
@@ -59,7 +64,7 @@ internal class NetGuardPacketGate(
             policy.revokeAppTemporaryAuthorizations(app)
             return false
         }
-        return NetGuardFlowAttribution.stillOwns(flow, identity) && mayKeepFlows() &&
+        return NetGuardFlowAttribution.stillOwns(flow, identity) && mayKeepFlows() && policy.isCurrentFlow(flow) &&
             policy.hasTemporaryFlowAuthorization(app, flow.tuple.remote, flow.tuple.local)
     }
 

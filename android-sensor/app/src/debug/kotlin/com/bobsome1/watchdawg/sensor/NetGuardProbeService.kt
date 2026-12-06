@@ -173,7 +173,7 @@ class NetGuardProbeService : VpnService() {
                 isForeground = { it.uid == Process.myUid() && isOwnAppForeground() },
             )
             observeUpstreamChanges(connectivity)
-            reader = Thread({ readPackets(descriptor, gate) }, "netguard-authorization-test").also { it.start() }
+            reader = Thread({ readPackets(descriptor, gate, policy) }, "netguard-authorization-test").also { it.start() }
         } catch (_: Exception) {
             stopProbe()
             stopSelf(startId)
@@ -207,7 +207,7 @@ class NetGuardProbeService : VpnService() {
         upstreamCallback = callback
     }
 
-    private fun readPackets(descriptor: ParcelFileDescriptor, gate: NetGuardPacketGate) {
+    private fun readPackets(descriptor: ParcelFileDescriptor, gate: NetGuardPacketGate, policy: NetGuardPolicy) {
         val frame = ByteArray(RELAY_MTU)
         val poll = StructPollfd().apply {
             fd = descriptor.fileDescriptor
@@ -224,8 +224,8 @@ class NetGuardProbeService : VpnService() {
                     } else if (now - lastIdleCheck >= 250) {
                         lastIdleCheck = now
                         if (outbound.retireWhere {
-                                (relayUsesLease || it.tuple.remote == relayIpv4Resolver) &&
-                                    !gate.mayKeepTemporaryFlow(it)
+                                !policy.isCurrentFlow(it) || ((relayUsesLease || it.tuple.remote == relayIpv4Resolver) &&
+                                    !gate.mayKeepTemporaryFlow(it))
                             } > 0
                         ) {
                             relayIdleFlowRetired = true

@@ -55,6 +55,21 @@ class NetGuardPolicyTest {
     }
 
     @Test
+    fun ruleReplacementInvalidatesEarlierFlowAuthorizationEvenWhenRulesMatch() {
+        val rules = listOf(NetGuardRule(app, destination))
+        val tuple = NetGuardTransportTuple(NetGuardLocalEndpoint("192.0.2.4", 50_000), destination)
+        policy.replaceRules(rules)
+        val first = policy.decide(metadata(), app, true, true, true)
+        val flow = NetGuardFlowKey(app, tuple, first.ruleGeneration)
+        assertTrue(first.allowed && policy.isCurrentFlow(flow))
+        policy.replaceRules(rules)
+        val second = policy.decide(metadata(), app, true, true, true)
+        assertTrue(second.allowed)
+        assertFalse(policy.isCurrentFlow(flow))
+        assertTrue(policy.isCurrentFlow(flow.copy(ruleGeneration = second.ruleGeneration)))
+    }
+
+    @Test
     fun destinationRuleRequiresACompleteSameFamilyLocalEndpoint() {
         policy.replaceRules(listOf(NetGuardRule(app, destination)))
         val valid = metadata()
