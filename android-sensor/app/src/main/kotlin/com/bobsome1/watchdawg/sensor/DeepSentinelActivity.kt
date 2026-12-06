@@ -65,7 +65,6 @@ class DeepSentinelActivity : Activity() {
     private var dashboardTaskInProgress = false
     private var defaultNetworkCallback: ConnectivityManager.NetworkCallback? = null
     private var credentialRequest: CredentialRequest? = null
-    private var deadboltActive = false
     private var pendingExport: PendingExport? = null
     private var previousSubscriptionCounts: SubscriptionCounts? = null
     private val previousLocationGrants = mutableMapOf<String, Set<String>>()
@@ -78,8 +77,6 @@ class DeepSentinelActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        deadboltActive = runCatching { getPreferences(MODE_PRIVATE).getBoolean(DEADBOLT_ACTIVE, false) }
-            .getOrDefault(true)
         protectWindow(window)
         val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenOff, filter, RECEIVER_NOT_EXPORTED)
@@ -88,6 +85,10 @@ class DeepSentinelActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (isDeadboltActive()) {
+            gateKeeper.revokeAll()
+            discardPendingExport()
+        }
         if (isUnlocked()) showDashboard() else showLockedDashboard()
     }
 
@@ -135,21 +136,26 @@ class DeepSentinelActivity : Activity() {
         if (requestCode == CONFIRM_CREDENTIAL) {
             val request = credentialRequest
             credentialRequest = null
+            val deadboltActive = isDeadboltActive()
             if (resultCode == RESULT_OK &&
                 (request == CredentialRequest.UNLOCK && !deadboltActive ||
                     request == CredentialRequest.RECOVER_DEADBOLT && deadboltActive)
             ) {
                 gateKeeper.credentialConfirmed()
                 if (request == CredentialRequest.RECOVER_DEADBOLT && gateKeeper.dashboardLease() != null) {
-                    if (persistDeadbolt(false)) deadboltActive = false
-                    else showMessage("Android could not save Deadbolt recovery. Try again.")
+                    if (!persistDeadbolt(false)) showMessage("Android could not save Deadbolt recovery. Try again.")
                 }
                 showDashboard()
             }
         }
     }
 
-    private fun isUnlocked() = !deadboltActive && gateKeeper.dashboardLease() != null
+    private fun isUnlocked() = authorizedDashboardLease() != null
+
+    private fun authorizedDashboardLease() = if (isDeadboltActive()) null else gateKeeper.dashboardLease()
+
+    private fun isDeadboltActive(): Boolean = deadboltWriteUncertain ||
+        runCatching { getPreferences(MODE_PRIVATE).getBoolean(DEADBOLT_ACTIVE, false) }.getOrDefault(true)
 
     private fun lockDashboard() {
         if (credentialRequest != null) {
@@ -166,6 +172,7 @@ class DeepSentinelActivity : Activity() {
         val content = screen()
         content.heading("Deep Sentinel")
         val edition = if (isManagedPreview) "Managed test preview" else "Consumer preview"
+        val deadboltActive = isDeadboltActive()
         if (deadboltActive) {
             content.heading("Deadbolt is active")
             content.line("Deep Sentinel access and evidence export are locked. Confirm your Android screen lock to recover.")
@@ -180,6 +187,7 @@ class DeepSentinelActivity : Activity() {
     @Suppress("DEPRECATION")
     private fun confirmCredential() {
         if (credentialRequest != null) return
+        val deadboltActive = isDeadboltActive()
         val intent = getSystemService(KeyguardManager::class.java)
             .createConfirmDeviceCredentialIntent("Deep Sentinel", if (deadboltActive) "Recover from Deadbolt"
                 else "Review this device’s security posture")
@@ -219,7 +227,7 @@ class DeepSentinelActivity : Activity() {
         button("Lock dashboard") { lockDashboard() }
         button("Engage Deadbolt") {
             if (!isUnlocked()) return@button
-            deadboltActive = true
+            deadboltWriteUncertain = true
             lockDashboard()
             if (!persistDeadbolt(true)) showMessage("Deadbolt is active now. Android could not save it for restart.")
         }
@@ -227,9 +235,12 @@ class DeepSentinelActivity : Activity() {
         renderCountdown()
     }
 
-    private fun persistDeadbolt(active: Boolean): Boolean = runCatching {
-        getPreferences(MODE_PRIVATE).edit().putBoolean(DEADBOLT_ACTIVE, active).commit()
-    }.getOrDefault(false)
+    private fun persistDeadbolt(active: Boolean): Boolean {
+        val saved = runCatching { getPreferences(MODE_PRIVATE).edit().putBoolean(DEADBOLT_ACTIVE, active).commit() }
+            .getOrDefault(false)
+        deadboltWriteUncertain = !saved
+        return saved
+    }
 
     private fun clearCountdown() {
         handler.removeCallbacks(updateCountdown)
@@ -238,7 +249,7 @@ class DeepSentinelActivity : Activity() {
 
     private fun renderCountdown() {
         val label = countdownLabel ?: return
-        val remaining = (gateKeeper.dashboardLease()?.expiresAt ?: 0L) - SystemClock.elapsedRealtime()
+        val remaining = (authorizedDashboardLease()?.expiresAt ?: 0L) - SystemClock.elapsedRealtime()
         if (remaining <= 0) {
             lockDashboard()
             return
@@ -895,16 +906,16 @@ class DeepSentinelActivity : Activity() {
         finish: (T) -> Unit,
     ) {
         if (dashboardTaskInProgress) return
-        val session = gateKeeper.dashboardLease() ?: return
+        val session = authorizedDashboardLease() ?: return
         dashboardTaskInProgress = true
         dashboardExecutor.execute {
             val result = runCatching {
-                check(gateKeeper.dashboardLease() === session)
+                check(authorizedDashboardLease() === session)
                 task()
             }
             runOnUiThread {
                 dashboardTaskInProgress = false
-                if (isDestroyed || gateKeeper.dashboardLease() !== session) {
+                if (isDestroyed || authorizedDashboardLease() !== session) {
                     result.onSuccess(discard)
                     return@runOnUiThread
                 }
@@ -923,7 +934,7 @@ class DeepSentinelActivity : Activity() {
             .addCategory(Intent.CATEGORY_OPENABLE)
             .setType("application/json")
             .putExtra(Intent.EXTRA_TITLE, "deep-sentinel-evidence.json")
-        val lease = if (pendingExport == null) gateKeeper.authorizeExport() else null
+        val lease = if (pendingExport == null && isUnlocked()) gateKeeper.authorizeExport() else null
         if (lease == null) {
             bytes.fill(0)
             return
@@ -959,7 +970,7 @@ class DeepSentinelActivity : Activity() {
         dashboardExecutor.execute {
             val result = runCatching {
                 try {
-                    check(gateKeeper.consumeExport(export.lease))
+                    check(!isDeadboltActive() && gateKeeper.consumeExport(export.lease))
                     checkNotNull(resolver.openOutputStream(destination, "wt")).use { it.write(export.bytes) }
                 } finally {
                     export.bytes.fill(0)
@@ -1015,6 +1026,7 @@ class DeepSentinelActivity : Activity() {
     internal companion object {
         private const val SIM_REVIEW = 3653
         private const val DEADBOLT_ACTIVE = "deep_sentinel_deadbolt_active"
+        @Volatile private var deadboltWriteUncertain = false
         private val dashboardExecutor = Executors.newSingleThreadExecutor()
         private const val EXPORT_EVIDENCE = 2
         const val CONFIRM_CREDENTIAL = 1

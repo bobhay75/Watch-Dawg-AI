@@ -81,6 +81,25 @@ public final class DeepSentinelActivityTest
         assertNull(store.read(name).getBaseline());
     }
 
+    public void testExistingDashboardReadsCurrentDeadboltStateOnResume() {
+        assertTrue("Use only the disposable Android emulator",
+                "ranchu".equals(Build.HARDWARE) || "goldfish".equals(Build.HARDWARE));
+        DeepSentinelActivity activity = getActivity();
+        android.content.SharedPreferences settings = activity.getPreferences(Activity.MODE_PRIVATE);
+        String key = "deep_sentinel_deadbolt_active";
+        assertFalse(settings.getBoolean(key, false));
+        try {
+            assertTrue(settings.edit().putBoolean(key, true).commit());
+            getInstrumentation().runOnMainSync(activity::onResume);
+            awaitDashboardText(activity, "Deadbolt is active");
+            assertFalse(dashboardHasText(activity, "Unlock with Android screen lock"));
+        } finally {
+            assertTrue(settings.edit().remove(key).commit());
+            getInstrumentation().runOnMainSync(activity::onResume);
+        }
+        awaitDashboardText(activity, "Unlock with Android screen lock");
+    }
+
     public void testSignedPolicyImportRequiresExactCanonicalBytes() throws Exception {
         KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
         generator.initialize(new ECGenParameterSpec("secp256r1"));
