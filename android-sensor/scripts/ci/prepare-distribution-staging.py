@@ -54,7 +54,8 @@ def main():
         verify(trusted, downloads / "manifest.json", downloads)
         version = html.escape(manifest["tag"])
         content = f"""<h3>Staging downloads for {version}</h3>
-      <p>For authorized acceptance testing.</p>
+      <p>For authorized acceptance testing. Download the Android APK and compare its SHA-256 with the value shown below. Open the verified APK on Android and follow the system installer. Open Deep Sentinel and confirm your Android screen lock.</p>
+      <p>If Android rejects the update because its signer differs from your installed Watch-Dawg app, keep your current installation and contact the owner. The App Bundle is for Android distribution tools.</p>
       <ul>
 {chr(10).join(items)}
       </ul>

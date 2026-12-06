@@ -223,6 +223,7 @@ class DistributionStagingTest(unittest.TestCase):
             subprocess.run([*command, str(stage)], capture_output=True, check=True)
             page = (stage / "index.html").read_text(encoding="utf-8")
             self.assertIn('<meta name="robots" content="noindex">', page)
+            self.assertIn("Open the verified APK on Android", page)
             for entry in manifest["artifacts"].values():
                 self.assertIn(f'downloads/{entry["name"]}', page)
                 self.assertIn(entry["sha256"], page)
