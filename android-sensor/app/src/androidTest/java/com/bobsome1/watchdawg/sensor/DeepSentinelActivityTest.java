@@ -128,7 +128,17 @@ public final class DeepSentinelActivityTest
             assertEquals(0, remainingDashboardSeconds(activity));
             assertTrue(dashboardHasText(activity, "Unlock with Android screen lock"));
             authenticateDashboard(activity, ui);
-            tapDashboardButton(activity, "Lock dashboard");
+            tapDashboardButton(activity, "Review VPN in Android Settings");
+            await("The dashboard must hand focus to Android Settings", () -> {
+                AccessibilityNodeInfo root = ui.getRootInActiveWindow();
+                return root != null && "com.android.settings".equals(String.valueOf(root.getPackageName()));
+            });
+            assertTrue(dashboardHasText(activity, "Unlock with Android screen lock"));
+            runShell(ui, "input keyevent KEYCODE_BACK");
+            await("The dashboard must regain focus when leaving Settings",
+                    () -> dashboardHasFocus(activity));
+            assertTrue(dashboardHasText(activity, "Unlock with Android screen lock"));
+            assertEquals(0, remainingDashboardSeconds(activity));
             openCredentialPrompt(activity, ui);
             runShell(ui, "input keyevent KEYCODE_BACK");
             ui.waitForIdle(300, 3000);
