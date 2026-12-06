@@ -335,6 +335,18 @@ internal class NetGuardPolicy(
                 deny(NetGuardDecisionReason.BACKGROUND_NOT_ALLOWED)
             }
         }
+        return decideStandingRule(app, destination, foreground)
+    }
+
+    @Synchronized
+    fun hasStandingFlowAuthorization(flow: NetGuardFlowKey, foreground: Boolean): Boolean {
+        if (purgeExpired() == null || flow.leaseGeneration != 0L || !isCurrentFlow(flow)) return false
+        val destination = flow.tuple.remote.normalizedOrNull() ?: return false
+        return decideStandingRule(flow.app, destination, foreground).allowed
+    }
+
+    private fun decideStandingRule(app: NetGuardAppIdentity, destination: NetGuardDestination,
+        foreground: Boolean): NetGuardDecision {
         val rule = rules.firstOrNull { it.app == app && it.destination == destination }
             ?: return deny(NetGuardDecisionReason.DEFAULT_DENY)
         if (rule.requireDnsLease || rule.requireUdpLease) return deny(NetGuardDecisionReason.DEFAULT_DENY)

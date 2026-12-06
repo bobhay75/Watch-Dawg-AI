@@ -74,6 +74,18 @@ internal class NetGuardPacketGate(
         return mayKeepFlows() && policy.hasTemporaryFlowAuthorization(flow)
     }
 
+    /** Rechecks an admitted standing flow while its upstream socket is waiting for traffic. */
+    fun mayKeepStandingFlow(flow: NetGuardFlowKey): Boolean {
+        if (!mayKeepFlows() || !policy.isCurrentFlow(flow)) return false
+        val app = flow.app
+        val installed = runCatching {
+            !identity.hasAmbiguousUid(app.uid) && identity.identityForUid(app.uid) == app
+        }.getOrDefault(false)
+        if (!installed || !NetGuardFlowAttribution.stillOwns(flow, identity)) return false
+        val foreground = runCatching { isForeground(app) }.getOrDefault(false)
+        return mayKeepFlows() && policy.hasStandingFlowAuthorization(flow, foreground)
+    }
+
     private fun isReady() = runCatching(isVpnReady).getOrDefault(false)
 
     private fun isUnlocked() = runCatching(isDeviceUnlocked).getOrDefault(false)

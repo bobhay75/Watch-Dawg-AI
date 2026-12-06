@@ -45,6 +45,35 @@ class NetGuardPacketGateTest {
     }
 
     @Test
+    fun idleStandingFlowFollowsForegroundPolicyAndSocketOwnership() {
+        val app = NetGuardAppIdentity(10123, "org.example.probe", "a".repeat(64))
+        var owner = app.uid
+        var foreground = true
+        val identity = object : NetGuardIdentitySource {
+            override val sdkInt = 35
+            override fun ownerUid(tuple: NetGuardSocketTuple) = owner
+            override fun identityForUid(uid: Int) = app
+            override fun hasAmbiguousUid(uid: Int) = false
+        }
+        val rule = NetGuardRule(app, NetGuardDestination(4, "198.51.100.7", 17, 5300))
+        val policy = NetGuardPolicy({ 1L }).apply { replaceRules(listOf(rule)) }
+        val gate = NetGuardPacketGate(identity, policy, { true }, { true }, { foreground })
+        val frame = "4500001c0000000040110000c6120001c6336407753114b400080000"
+            .chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val foregroundFlow = checkNotNull(gate.inspect(frame, frame.size).flow)
+        assertTrue(gate.mayKeepStandingFlow(foregroundFlow))
+        foreground = false
+        assertFalse(gate.mayKeepStandingFlow(foregroundFlow))
+
+        policy.replaceRules(listOf(rule.copy(allowInBackground = true)))
+        val backgroundFlow = checkNotNull(gate.inspect(frame, frame.size).flow)
+        assertFalse(gate.mayKeepStandingFlow(foregroundFlow))
+        assertTrue(gate.mayKeepStandingFlow(backgroundFlow))
+        owner = app.uid + 1
+        assertFalse(gate.mayKeepStandingFlow(backgroundFlow))
+    }
+
+    @Test
     fun rechecksReadinessAfterAndroidAttribution() {
         val app = NetGuardAppIdentity(10123, "org.example.probe", "a".repeat(64))
         var ready = true

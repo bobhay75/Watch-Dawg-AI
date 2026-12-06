@@ -184,7 +184,7 @@ class NetGuardOwnerVpnService : VpnService() {
 
     private fun runTunnel(descriptor: ParcelFileDescriptor, upstream: Network, gate: NetGuardPacketGate,
         generation: Long) {
-        var lastLeaseCheck = SystemClock.elapsedRealtime()
+        var lastFlowCheck = SystemClock.elapsedRealtime()
         try {
             AndroidNetGuardTun.readFrames(descriptor.fileDescriptor, MTU, { tunnel === descriptor }, {
                 val mayKeepFlows = gate.mayKeepFlows()
@@ -193,12 +193,15 @@ class NetGuardOwnerVpnService : VpnService() {
                         val now = SystemClock.elapsedRealtime()
                         if (!mayKeepFlows) {
                             closeActiveSockets()
-                        } else if (now - lastLeaseCheck >= LEASE_CHECK_INTERVAL_MILLIS) {
-                            lastLeaseCheck = now
+                        } else if (now - lastFlowCheck >= FLOW_CHECK_INTERVAL_MILLIS) {
+                            lastFlowCheck = now
                             for ((flow, exchange) in activeSockets) {
-                                if (flow.leaseGeneration > 0 && !gate.mayKeepTemporaryFlow(flow)) {
-                                    exchange.socket.close()
+                                val permitted = if (flow.leaseGeneration > 0) {
+                                    gate.mayKeepTemporaryFlow(flow)
+                                } else {
+                                    gate.mayKeepStandingFlow(flow)
                                 }
+                                if (!permitted) exchange.socket.close()
                             }
                         }
                         report(when {
@@ -430,7 +433,7 @@ class NetGuardOwnerVpnService : VpnService() {
         const val MAX_PARALLEL_EXCHANGES = 2
         const val UPSTREAM_TIMEOUT_MILLIS = 350
         const val PROBE_LEASE_MILLIS = 3_000L
-        const val LEASE_CHECK_INTERVAL_MILLIS = 250L
+        const val FLOW_CHECK_INTERVAL_MILLIS = 250L
         const val MTU = 1500
     }
 }
