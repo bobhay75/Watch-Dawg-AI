@@ -28,6 +28,23 @@ class NetGuardDnsPolicyTest {
         assertFalse(NetGuardDnsPolicy.permitsQuery(query, Int.MAX_VALUE, query.size, approved))
     }
 
+    @Test
+    fun acceptsOnlyAnEmptyNegativeReplyForTheSameQuestion() {
+        val query = question("fixture", 28)
+        val frame = ByteArray(48) + query
+        val response = query.copyOf().apply { this[2] = 0x81.toByte(); this[3] = 0x83.toByte() }
+        fun matches(reply: ByteArray) = NetGuardDnsPolicy.matchesEmptyNegativeReply(frame, 48, query.size, reply)
+
+        assertTrue(matches(response))
+        assertFalse(matches(response.copyOf().apply { this[1] = 0x48 }))
+        assertFalse(matches(response.copyOf().apply { this[13] = 'g'.code.toByte() }))
+        assertFalse(matches(response.copyOf().apply { this[2] = 0x83.toByte() }))
+        assertFalse(matches(response.copyOf().apply { this[2] = 0x80.toByte() }))
+        assertFalse(matches(response.copyOf().apply { this[3] = 0x80.toByte() }))
+        assertFalse(matches(response.copyOf().apply { this[7] = 1 }))
+        assertFalse(matches(response + byteArrayOf(0)))
+    }
+
     private fun permits(bytes: ByteArray) = NetGuardDnsPolicy.permitsQuery(bytes, 0, bytes.size, approved)
 
     private fun question(label: String, type: Int) =

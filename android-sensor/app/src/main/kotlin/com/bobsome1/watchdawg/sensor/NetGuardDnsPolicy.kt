@@ -33,6 +33,19 @@ internal object NetGuardDnsPolicy {
         return false
     }
 
+    /** Checks the restricted NXDOMAIN path for an already approved query. */
+    fun matchesEmptyNegativeReply(query: ByteArray, offset: Int, length: Int, reply: ByteArray): Boolean {
+        if (offset < 0 || length !in 17..512 || offset > query.size - length || reply.size != length) return false
+        val responseFlags = word(reply, 2)
+        // Allow AA, RD and RA. Require a standard, untruncated NXDOMAIN with no records.
+        if (responseFlags and 0xfa7f != 0x8003 ||
+            (responseFlags and 0x0100) != (word(query, offset + 2) and 0x0100) ||
+            word(reply, 0) != word(query, offset) || word(reply, 4) != 1 ||
+            word(reply, 6) != 0 || word(reply, 8) != 0 || word(reply, 10) != 0
+        ) return false
+        return (12 until length).all { index -> reply[index] == query[offset + index] }
+    }
+
     private fun word(packet: ByteArray, offset: Int): Int =
         ((packet[offset].toInt() and 0xff) shl 8) or (packet[offset + 1].toInt() and 0xff)
 }

@@ -230,14 +230,14 @@ class NetGuardProbeService : VpnService() {
             protectedSocket
         }
         val expectedReply = when {
-            ipv6 -> DNS_RESPONSE
+            ipv6 -> null
             probe === LEASE_PROBE -> LEASE_RETURN_PROBE
             probe === PEER_PROBE -> PEER_RETURN_PROBE
             probe === SURVIVOR_PROBE -> SURVIVOR_RETURN_PROBE
             else -> RETURN_PROBE
         }
         val reply = try {
-            NetGuardUdpTransport.receive(socket, expectedReply.size) ?: run {
+            NetGuardUdpTransport.receive(socket, expectedReply?.size ?: payloadLength) ?: run {
                 relayOversizedReplyDropped = true
                 return
             }
@@ -249,14 +249,19 @@ class NetGuardProbeService : VpnService() {
             }
             return
         }
-        if (!expectedReply.contentEquals(reply)) return
+        val approvedReply = if (ipv6) {
+            NetGuardDnsPolicy.matchesEmptyNegativeReply(frame, udpPayloadOffset, payloadLength, reply)
+        } else {
+            expectedReply.contentEquals(reply)
+        }
+        if (!approvedReply) return
 
         synchronized(relayLock) {
             expireRelayIfNeeded()
             if (!relayEnabled || tunnel !== descriptor || !outbound.isCurrent(flow, socket) ||
                 gate.inspect(frame, length).flow != flow
             ) return
-            val response = NetGuardUdpPacket.reply(flow.tuple, expectedReply, RELAY_MTU) ?: return
+            val response = NetGuardUdpPacket.reply(flow.tuple, reply, RELAY_MTU) ?: return
             check(Os.write(descriptor.fileDescriptor, response, 0, response.size) == response.size)
         }
     }
@@ -391,10 +396,6 @@ class NetGuardProbeService : VpnService() {
         private val DNS_NAMES = setOf("fixture.invalid")
         private val DNS_QUERY = byteArrayOf(0x4e, 0x47, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 7) +
             "fixture".encodeToByteArray() + byteArrayOf(7) + "invalid".encodeToByteArray() + byteArrayOf(0, 0, 28, 0, 1)
-        private val DNS_RESPONSE = DNS_QUERY.copyOf().apply {
-            this[2] = 0x81.toByte()
-            this[3] = 0x83.toByte()
-        }
         private val IPV6_DNS_PROBES = listOf(DNS_QUERY, DNS_QUERY.copyOf().apply { this[1] = 0x48 })
         private val RELAY_PROBES = listOf(
             ALLOWED_PROBE, REVOKED_PROBE, LEASE_PROBE, PEER_PROBE, SURVIVOR_PROBE,
