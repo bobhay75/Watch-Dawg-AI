@@ -169,7 +169,7 @@ The new correlation tests and CI workflow passed GitHub Actions reference tests 
 ## NetGuard packet metadata groundwork
 
 - Added a bounded IPv4/IPv6 parser for TCP/UDP flow metadata, IPv4 options, IPv6 extension headers and fragmentation. It returns addresses, protocol, ports and lengths only; packet payload is neither returned nor retained. It rejects truncated/inconsistent packets, caps extension-chain traversal, and does not support IPv6 jumbograms.
-- Added unit cases for IPv4 TCP/UDP, first and non-initial fragments, IPv6 hop-by-hop and fragment headers, malformed lengths, and truncated input. These tests have not run yet; current GitHub CI will validate them.
+- Added unit cases for IPv4 TCP/UDP, first and non-initial fragments, IPv6 hop-by-hop and fragment headers, malformed lengths, and truncated input. Android unit compilation/tests passed at `6098706`; a later parser addition marking IPv6 atomic Fragment headers awaits CI.
 - This parser is not a forwarding engine or active firewall. NetGuard remains Unsupported until a complete VpnService path, OS owner attribution, policy enforcement, flow termination, leak/failure behavior and network tests pass.
 
 ## Android tunnel instrumentation fixture
@@ -180,7 +180,7 @@ The new correlation tests and CI workflow passed GitHub Actions reference tests 
 
 ## Next action
 
-Run the parser test suite and fix any defects. Then evaluate the pinned HEV candidate in a dedicated Android test application: consent, tunnel readiness, teardown on revoke, TCP/DNS, fail-closed behavior and IPv4/IPv6 leakage. Maintain NetGuard as Unsupported until end-to-end enforcement is verified. Integrate the pending Pixel 7 Pro results. Managed enforcement, signing, physical acceptance and production distribution remain open.
+Run the NetGuard policy tests in CI and inspect the Android native tunnel instrumentation result. Then extend the pinned HEV fixture to TCP/DNS, consent and readiness, teardown-on-revoke, fail-closed behavior, and IPv4/IPv6 leak checks. Maintain NetGuard as Unsupported until end-to-end enforcement is verified. Integrate the pending Pixel 7 Pro results. Managed enforcement, signing, physical acceptance and production distribution remain open.
 
 ## Release gates not yet passed
 
@@ -194,3 +194,10 @@ Run the parser test suite and fix any defects. Then evaluate the pinned HEV cand
 - Reproducible signed APK and App Bundle, checksums, SBOM, release notes, source tag, and installation/recovery guidance.
 - Isolated staging for `bobsome1.com`, accurate product/support/privacy pages, production-download verification, and rollback readiness.
 - Review, required CI checks, PR integration, authorized merge, version tag, release publication, final manifest verification.
+
+## NetGuard default-deny policy core
+
+- Added a deterministic policy engine for exact OS-reported package identity (UID, package name, signer SHA-256) and exact IPv4/IPv6 destination, protocol and port rules. Unattributed, malformed, non-TCP/UDP, unapproved, locked, background-disallowed and VPN-not-ready decisions deny by default.
+- Added owner-authenticated, device-unlocked, VPN-ready temporary authorization leases with monotonic expiration capped at five minutes by default and fifteen minutes maximum. Lock, rule replacement and explicit revocation remove leases. This engine accepts caller-supplied context and is not yet connected to authenticated Android UI state or packet forwarding.
+- Added regression tests for default-deny, identity/destination matching, background policy, authorization requirements, expiration, revocation, malformed input and fragments. IPv6 Fragment headers, including atomic fragments, are now surfaced so non-reassembling policy can reject them.
+- Hosted validation and local Gradle test execution are pending. This code does not observe Android network traffic or prove app attribution. NetGuard remains Unsupported.

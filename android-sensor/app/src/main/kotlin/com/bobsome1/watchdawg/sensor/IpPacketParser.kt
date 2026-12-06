@@ -69,8 +69,9 @@ internal object IpPacketParser {
                 if (offset + IPV6_FRAGMENT_HEADER_LENGTH > totalLength) return null
                 val fragment = u16(packet, offset + 2)
                 val fragmentOffset = (fragment and IPV6_FRAGMENT_OFFSET_MASK) ushr 3
-                val moreFragments = fragment and IPV6_MORE_FRAGMENTS != 0
-                fragmented = fragmented || moreFragments || fragmentOffset != 0
+                // Record presence of the Fragment header, including atomic fragments, so a
+                // policy layer can consistently reject traffic it does not reassemble.
+                fragmented = true
                 nonInitialFragment = fragmentOffset != 0
                 nextHeader = packet[offset].toInt() and 0xff
                 offset += IPV6_FRAGMENT_HEADER_LENGTH
@@ -121,7 +122,6 @@ internal object IpPacketParser {
     private const val IPV4_FRAGMENT_OFFSET_MASK = 0x1fff
     private const val IPV4_MORE_FRAGMENTS = 0x2000
     private const val IPV6_FRAGMENT_OFFSET_MASK = 0xfff8
-    private const val IPV6_MORE_FRAGMENTS = 0x0001
     private const val IPV6_FRAGMENT = 44
     private const val IPV6_AUTHENTICATION_HEADER = 51
     private const val MAX_IPV6_EXTENSION_HEADERS = 8

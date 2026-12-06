@@ -71,6 +71,20 @@ class IpPacketParserTest {
     }
 
     @Test
+    fun identifiesIpv6AtomicFragmentHeadersForPolicyReview() {
+        val packet = ipv6(nextHeader = IPV6_FRAGMENT, payload = byteArrayOf(
+            UDP.toByte(), 0, 0, 0, 0, 0, 0, 1,
+            0x14, 0xe9.toByte(), 0, 53,
+        ))
+
+        val metadata = IpPacketParser.parse(packet)
+
+        assertTrue(metadata?.fragmented == true)
+        assertFalse(metadata?.nonInitialFragment ?: true)
+        assertEquals(53, metadata?.destinationPort)
+    }
+
+    @Test
     fun rejectsTruncatedAndInconsistentPackets() {
         assertNull(IpPacketParser.parse(byteArrayOf(0x45)))
         assertNull(IpPacketParser.parse(ipv4(protocol = TCP, transport = ports(1, 2)).also { it[2] = 0; it[3] = 100 }))
