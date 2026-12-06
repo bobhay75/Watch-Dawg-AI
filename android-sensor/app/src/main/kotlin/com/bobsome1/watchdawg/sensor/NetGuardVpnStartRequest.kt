@@ -42,7 +42,7 @@ internal object NetGuardVpnStartRequest {
 
     class ProbeTarget(
         val destination: NetGuardDestination,
-        val requestLease: ((DatagramSocket, () -> Boolean) -> ProbeLease?)? = null,
+        val requestLease: ((DatagramSocket, Long, () -> Boolean) -> ProbeLease?)? = null,
     ) {
         // The target exists only when the policy has one non-DNS UDP peer for this app.
         val deniedPort = if (destination.port == 25183) 25184 else 25183

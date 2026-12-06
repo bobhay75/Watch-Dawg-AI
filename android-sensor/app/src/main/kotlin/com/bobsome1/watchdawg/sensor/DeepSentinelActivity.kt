@@ -539,7 +539,8 @@ class DeepSentinelActivity : Activity() {
             .setTitle("Send one VPN test datagram?")
             .setMessage("Send synthetic bytes to ${peer.address}, UDP port $port. $detail")
             .setPositiveButton("Send test datagram") { _, _ ->
-                runDashboardTask({ sendVpnProbe(target, deniedPortTest) }) { result ->
+                val dashboard = authorizedDashboardLease() ?: return@setPositiveButton
+                runDashboardTask({ sendVpnProbe(target, deniedPortTest, dashboard) }) { result ->
                     vpnProbeResult = target to result
                     showNetworkActivity()
                 }
@@ -548,13 +549,15 @@ class DeepSentinelActivity : Activity() {
             .create())
     }
 
-    private fun sendVpnProbe(target: NetGuardVpnStartRequest.ProbeTarget, deniedPortTest: Boolean): String {
+    private fun sendVpnProbe(
+        target: NetGuardVpnStartRequest.ProbeTarget, deniedPortTest: Boolean, dashboard: GateKeeper.Lease,
+    ): String {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return "Android VPN identity is unavailable."
         val connectivity = getSystemService(ConnectivityManager::class.java)
         val network = connectivity.activeNetwork ?: return "The preview network is unavailable."
         fun ready(): Boolean = NetGuardVpnStartRequest.probeTarget === target &&
             NetGuardVpnStartRequest.status == NetGuardVpnStartRequest.Status.OPEN &&
-            authorizedDashboardLease() != null &&
+            authorizedDashboardLease() === dashboard &&
             connectivity.getNetworkCapabilities(network)?.let { capabilities ->
                 capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
                     capabilities.ownerUid == Process.myUid()
@@ -580,7 +583,7 @@ class DeepSentinelActivity : Activity() {
                 if (!ready()) return "The preview changed before the test datagram was sent."
                 val authorizer = target.requestLease
                 val grant = if (!deniedPortTest && authorizer != null) {
-                    authorizer(client, ::ready) ?: return "Android could not authorize the test socket."
+                    authorizer(client, dashboard.expiresAt, ::ready) ?: return "Android could not authorize the test socket."
                 } else null
                 if (grant != null) {
                     activeVpnProbe.set(grant)

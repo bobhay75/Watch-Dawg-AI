@@ -93,9 +93,9 @@ class NetGuardOwnerVpnService : VpnService() {
                     AndroidVpnPosture.read(connectivity) == AndroidVpnPosture.VPN
             }
             NetGuardVpnStartRequest.probeTarget = policy.previewProbeRule(packageName)?.let { rule ->
-                val authorizer: ((DatagramSocket, () -> Boolean) -> NetGuardVpnStartRequest.ProbeLease?)? =
-                    if (rule.requireUdpLease) { socket, ownerStillAuthorized ->
-                        authorizeProbeSocket(socket, rule, policy, identity, vpnReady, ownerStillAuthorized)
+                val authorizer: ((DatagramSocket, Long, () -> Boolean) -> NetGuardVpnStartRequest.ProbeLease?)? =
+                    if (rule.requireUdpLease) { socket, ownerDeadline, ownerStillAuthorized ->
+                        authorizeProbeSocket(socket, rule, policy, identity, vpnReady, ownerDeadline, ownerStillAuthorized)
                     } else null
                 NetGuardVpnStartRequest.ProbeTarget(rule.destination, authorizer)
             }
@@ -151,6 +151,7 @@ class NetGuardOwnerVpnService : VpnService() {
         policy: NetGuardPolicy,
         identity: AndroidNetGuardIdentitySource,
         vpnReady: () -> Boolean,
+        ownerDeadline: Long,
         ownerStillAuthorized: () -> Boolean,
     ): NetGuardVpnStartRequest.ProbeLease? = synchronized(lock) {
         val local = socket.localSocketAddress as? InetSocketAddress ?: return null
@@ -164,7 +165,8 @@ class NetGuardOwnerVpnService : VpnService() {
         if (uid != rule.app.uid || identity.hasAmbiguousUid(uid) || identity.identityForUid(uid) != rule.app) return null
         if (!policy.authorizeTemporarily(rule.app, destination, PROBE_LEASE_MILLIS,
                 ownerAuthenticated = ownerStillAuthorized(), deviceUnlocked = ownerAvailable(),
-                appForeground = appIsForeground(), vpnReady = vpnReady(), localEndpoint = endpoint)
+                appForeground = appIsForeground(), vpnReady = vpnReady(), localEndpoint = endpoint,
+                ownerDeadline = ownerDeadline)
         ) return null
         val grant = policy.exactTemporaryFlowAuthorization(rule.app, destination, endpoint) ?: return null
         NetGuardVpnStartRequest.ProbeLease(grant.expiresAt) {

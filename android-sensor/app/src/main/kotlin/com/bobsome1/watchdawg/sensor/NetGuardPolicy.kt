@@ -247,6 +247,7 @@ internal class NetGuardPolicy(
     }
 
     /** Issues one exact application/destination lease after a trusted owner-authentication gate. */
+    @JvmOverloads
     @Synchronized
     fun authorizeTemporarily(
         app: NetGuardAppIdentity,
@@ -257,6 +258,7 @@ internal class NetGuardPolicy(
         appForeground: Boolean,
         vpnReady: Boolean,
         localEndpoint: NetGuardLocalEndpoint? = null,
+        ownerDeadline: Long = Long.MAX_VALUE,
     ): Boolean {
         val now = purgeExpired() ?: return false
         if (trustedPolicyKey != null && signedRevision == 0L) return false
@@ -272,7 +274,8 @@ internal class NetGuardPolicy(
         } else if (existingRule != null && (!existingRule.requireUdpLease || local == null)) {
             return false
         }
-        if (now > Long.MAX_VALUE - durationMillis) return false
+        if (now >= ownerDeadline || now > Long.MAX_VALUE - durationMillis) return false
+        val expiresAt = minOf(now + durationMillis, ownerDeadline)
         if (leaseGeneration == Long.MAX_VALUE) return false
         val sameDestination = leases.filter { it.app == app && it.destination == normalizedDestination }
         // A broad lease would continue to authorize a flow after its narrower lease is removed.
@@ -281,7 +284,7 @@ internal class NetGuardPolicy(
             sameDestination.none { it.localEndpoint == local }
         ) return false
         leases.removeAll { it.app == app && it.destination == normalizedDestination && it.localEndpoint == local }
-        leases += TemporaryLease(app, normalizedDestination, local, now + durationMillis, ++leaseGeneration)
+        leases += TemporaryLease(app, normalizedDestination, local, expiresAt, ++leaseGeneration)
         return true
     }
 
