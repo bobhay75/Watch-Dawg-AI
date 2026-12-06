@@ -68,7 +68,7 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
     private void assertRelayLifecycle(DeepSentinelActivity activity, Intent service, Network vpn)
             throws Exception {
         InetAddress target = InetAddress.getByName(NetGuardProbeService.RELAY_HOST);
-        try (DatagramSocket sender = new DatagramSocket()) {
+        try (DatagramSocket sender = new DatagramSocket(); DatagramSocket peer = new DatagramSocket()) {
             vpn.bindSocket(sender);
             sender.connect(target, NetGuardProbeService.RELAY_PORT);
             sender.setSoTimeout(450);
@@ -84,11 +84,17 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
             awaitRelayState("The foreground fixture must acquire a temporary lease",
                     () -> NetGuardProbeService.relayLeaseStarted);
             assertReply(sender, "NETGUARD-LEASE", "NETGUARD-LEASE-RETURN");
+            vpn.bindSocket(peer);
+            peer.connect(target, NetGuardProbeService.RELAY_PORT);
+            peer.setSoTimeout(450);
+            assertReply(peer, "NETGUARD-LEASE-PEER", "NETGUARD-PEER-RETURN");
+            assertReply(sender, "NETGUARD-LEASE", "NETGUARD-LEASE-RETURN");
 
             // Send no packets until the service independently observes expiry and closes the socket.
             awaitRelayState("The service must close the expired relay while idle",
                     () -> NetGuardProbeService.relayExpired);
             assertRelayDenied(sender, "NETGUARD-EXPIRED");
+            assertRelayDenied(peer, "NETGUARD-EXPIRED-PEER");
         }
     }
 
