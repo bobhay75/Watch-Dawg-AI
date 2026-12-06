@@ -11,6 +11,8 @@ android {
         minSdk = 29
         targetSdk = 35
         testInstrumentationRunner = "android.test.InstrumentationTestRunner"
+        testInstrumentationRunnerArguments["notAnnotation"] =
+            "com.bobsome1.watchdawg.netguardfixture.ManagedPolicyFixtureTest\$RequiresDeviceOwner"
     }
 
     compileOptions {

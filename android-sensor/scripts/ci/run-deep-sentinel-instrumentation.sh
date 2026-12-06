@@ -90,6 +90,35 @@ if [ "$result" -eq 0 ]; then
     result=1
   fi
 fi
+if [ "$result" -eq 0 ]; then
+  managed_result="$results_dir/managed-instrumentation.txt"
+  managed_admin=com.bobsome1.watchdawg.netguardfixture/.FixtureDeviceAdminReceiver
+  managed_target=com.bobsome1.watchdawg.netguardfixture.test/android.test.InstrumentationTestRunner
+  emulator_hardware=$(adb shell getprop ro.hardware | tr -d '\r')
+  if [ "$emulator_hardware" != ranchu ] && [ "$emulator_hardware" != goldfish ]; then
+    echo "Managed policy testing requires the disposable emulator." >&2
+    result=1
+  elif timeout 60s adb install -r -t netguard-fixture/build/outputs/apk/debug/netguard-fixture-debug.apk &&
+       timeout 60s adb install -r -t netguard-fixture/build/outputs/apk/androidTest/debug/netguard-fixture-debug-androidTest.apk &&
+       timeout 30s adb shell dpm set-device-owner --user 0 "$managed_admin"; then
+    timeout --kill-after=10s 90s adb shell am instrument -w \
+      -e class com.bobsome1.watchdawg.netguardfixture.ManagedPolicyFixtureTest "$managed_target" \
+      | tee "$managed_result"
+    managed_status=${PIPESTATUS[0]}
+    if [ "$managed_status" -ne 0 ] || ! grep -Eq '^OK \(1 test\)[[:space:]]*$' "$managed_result"; then
+      echo "The required managed policy fixture did not pass." >&2
+      result=1
+    fi
+    if ! timeout 30s adb shell dpm remove-active-admin --user 0 "$managed_admin" ||
+       ! owners=$(timeout 20s adb shell dpm list-owners) ||
+       grep -Fq com.bobsome1.watchdawg.netguardfixture <<< "$owners"; then
+      echo "Android did not remove the test device owner." >&2
+      result=1
+    fi
+  else
+    result=1
+  fi
+fi
 if [ "$result" -ne 0 ]; then
   adb logcat -d -v brief -s SentinelCredentialTest:I | tee "$results_dir/credential-test-progress.txt" || true
   adb logcat -b crash -d -v threadtime | tee "$results_dir/instrumentation-crash-log.txt" || true
