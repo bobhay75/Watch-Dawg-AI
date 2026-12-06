@@ -1,5 +1,6 @@
 package com.bobsome1.watchdawg.sensor
 
+import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetSocketAddress
 
@@ -24,6 +25,19 @@ internal object NetGuardUdpTransport {
         } catch (error: Exception) {
             socket.close()
             throw error
+        }
+    }
+
+    /** Discards a datagram that cannot fit without truncation. */
+    fun receive(socket: DatagramSocket, maxPayloadBytes: Int): ByteArray? {
+        require(maxPayloadBytes in 0..65527)
+        val buffer = ByteArray(maxPayloadBytes + 1)
+        val reply = DatagramPacket(buffer, buffer.size)
+        return try {
+            socket.receive(reply)
+            if (reply.length > maxPayloadBytes) null else buffer.copyOf(reply.length)
+        } finally {
+            buffer.fill(0)
         }
     }
 }

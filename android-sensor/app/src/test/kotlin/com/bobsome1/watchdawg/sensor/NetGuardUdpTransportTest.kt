@@ -1,6 +1,9 @@
 package com.bobsome1.watchdawg.sensor
 
+import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.InetAddress
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -36,5 +39,21 @@ class NetGuardUdpTransportTest {
         assertNull(NetGuardUdpTransport.open(destination.copy(address = "localhost"), 200) {
             error("Hostnames must never reach the transport")
         })
+    }
+
+    @Test
+    fun dropsOversizedRepliesInsteadOfReturningTheValidPrefix() {
+        val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+        DatagramSocket(0, loopback).use { peer ->
+            val socket = checkNotNull(NetGuardUdpTransport.open(destination.copy(port = peer.localPort), 1000) { true })
+            socket.use {
+                val payload = byteArrayOf(1, 2, 3)
+                val oversized = payload + byteArrayOf(4, 5)
+                peer.send(DatagramPacket(oversized, oversized.size, loopback, socket.localPort))
+                assertNull(NetGuardUdpTransport.receive(socket, payload.size))
+                peer.send(DatagramPacket(payload, payload.size, loopback, socket.localPort))
+                assertArrayEquals(payload, NetGuardUdpTransport.receive(socket, payload.size))
+            }
+        }
     }
 }

@@ -214,15 +214,6 @@ class NetGuardProbeService : VpnService() {
             relaySent = true
             protectedSocket
         }
-        val reply = DatagramPacket(ByteArray(64), 64)
-        try {
-            socket.receive(reply)
-        } catch (_: SocketTimeoutException) {
-            return
-        } catch (error: SocketException) {
-            if (socket.isClosed) return
-            throw error
-        }
         val expectedReply = when {
             ipv6 -> DNS_RESPONSE
             payload.contentEquals(LEASE_PROBE) -> LEASE_RETURN_PROBE
@@ -230,7 +221,15 @@ class NetGuardProbeService : VpnService() {
             payload.contentEquals(SURVIVOR_PROBE) -> SURVIVOR_RETURN_PROBE
             else -> RETURN_PROBE
         }
-        if (!expectedReply.contentEquals(reply.data.copyOf(reply.length))) return
+        val reply = try {
+            NetGuardUdpTransport.receive(socket, expectedReply.size) ?: return
+        } catch (_: SocketTimeoutException) {
+            return
+        } catch (error: SocketException) {
+            if (socket.isClosed) return
+            throw error
+        }
+        if (!expectedReply.contentEquals(reply)) return
 
         synchronized(relayLock) {
             expireRelayIfNeeded()
