@@ -243,6 +243,9 @@ public final class DeepSentinelActivityTest
             verifyManagedPolicy(ui, activity, "camera access", () -> policies.getCameraDisabled(null), verifyDialer);
             verifyManagedPolicy(ui, activity, "screen capture",
                     () -> policies.getScreenCaptureDisabled(null), verifyDialer);
+            android.os.UserManager users = activity.getSystemService(android.os.UserManager.class);
+            verifyManagedPolicy(ui, activity, "location sharing",
+                    () -> users.hasUserRestriction(android.os.UserManager.DISALLOW_SHARE_LOCATION), verifyDialer);
             tapDashboardButton(activity, "Lock dashboard");
             assertFalse(dashboardHasText(activity, "Managed policy preview"));
         } finally {
@@ -263,12 +266,12 @@ public final class DeepSentinelActivityTest
         tapDashboardButton(activity, apply);
         clickDialogButton(ui, "Apply restriction");
         awaitDashboardText(activity, clear);
-        assertTrue(blocked.getAsBoolean());
+        await("Android must report the applied restriction", blocked);
         verifyDialer.run();
         tapDashboardButton(activity, clear);
         clickDialogButton(ui, "Clear restriction");
         awaitDashboardText(activity, apply);
-        assertFalse(blocked.getAsBoolean());
+        await("Android must report the cleared restriction", () -> !blocked.getAsBoolean());
         verifyDialer.run();
     }
 

@@ -9,7 +9,7 @@ Deep Sentinel is currently a local Android posture dashboard with explicit capab
 | Tier | Current state | Enforcement boundary |
 | --- | --- | --- |
 | Consumer | Preview | Reads Android-reported settings on demand; secure-window protection applies only to Deep Sentinel's own screen. |
-| Managed | Test preview | Camera and screen-capture restrictions are implemented in a separate test build. Authorized enrollment and physical-device acceptance remain pending. |
+| Managed | Test preview | Camera, screen capture, and location sharing restrictions are implemented in a separate test build. Physical-device acceptance remains pending. |
 | Hardened | Unsupported | No AOSP image, system service, SELinux policy, or kernel integration is implemented or validated. |
 
 Every capability is labeled Enforced, Monitoring only, Disabled, Unsupported, Unverified, or Error based on the available evidence. A status shown for one boundary does not imply coverage of another boundary.
@@ -79,7 +79,7 @@ The preflight records Android build and security patch information and the insta
 
 ## Managed preview
 
-The separately built `managedPreview` variant has its own application ID and a test-only Android device administrator. After an authorized test device is provisioned with this app as device owner, an Android credential unlocks the dashboard. The **Review Managed preview policies** screen lets the owner explicitly apply or clear the camera and screen-capture policies. Watch-Dawg reads back its own settings from Android after each change. The controls appear only when Android reports the exact Watch-Dawg administrator as active and device owner.
+The separately built `managedPreview` variant has its own application ID and a test-only Android device administrator. After an authorized test device is provisioned with this app as device owner, an Android credential unlocks the dashboard. The **Review Managed preview policies** screen lets the owner explicitly apply or clear camera, screen capture, and location sharing restrictions. Watch-Dawg reads back its own settings from Android after each change. The location control applies Android's user restriction for sharing location and can affect navigation. The controls appear only when Android reports the exact Watch-Dawg administrator as active and device owner.
 
 To recover, unlock the dashboard, open **Review Managed preview policies**, and clear the applicable restrictions. Android policy settings can persist across an app restart. Managed preview controls are for authorized test devices pending Managed acceptance. The Consumer release archives exclude the preview administrator.
 

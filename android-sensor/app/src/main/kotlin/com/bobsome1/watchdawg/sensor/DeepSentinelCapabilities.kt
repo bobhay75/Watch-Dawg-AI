@@ -96,7 +96,7 @@ internal object DeepSentinelCapabilities {
             !enrolled -> CapabilityState.DISABLED to
                 "Enroll this test installation as Android device owner to access policy controls."
             else -> CapabilityState.UNVERIFIED to
-                "Android confirms device-owner enrollment. Review the camera and screen-capture policy readbacks. Physical-device validation is pending."
+                "Android confirms device-owner enrollment. Review camera, screen capture, and location sharing policies. Physical-device validation is pending."
         }
         return SentinelCapability("Managed tier", state, detail)
     }

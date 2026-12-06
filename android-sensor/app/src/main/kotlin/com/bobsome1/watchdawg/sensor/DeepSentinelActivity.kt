@@ -420,7 +420,12 @@ class DeepSentinelActivity : Activity() {
         val dialog = AlertDialog.Builder(this)
             .setTitle("$action for ${control.label.lowercase()}?")
             .setMessage(if (blocked) {
-                "This sets an Android device-owner policy. Return here with your Android credential to clear it."
+                val impact = if (control == ManagedSentinelPolicies.Control.LOCATION_SHARING) {
+                    "This Android user restriction can affect navigation and other location-dependent apps. "
+                } else {
+                    "This sets an Android device-owner policy. "
+                }
+                impact + "Return here with your Android credential to clear it."
             } else {
                 "This clears the policy applied by Watch-Dawg."
             })

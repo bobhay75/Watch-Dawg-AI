@@ -119,7 +119,7 @@ applying a policy. Use only test apps and synthetic content.
    Sentinel while locked and confirm policy controls are hidden. Cancel the
    credential prompt, then authenticate and open **Review Managed preview
    policies**.
-2. With both policies clear, check that a test app can open the camera and
+2. With all Watch-Dawg policies clear, check that a test app can open the camera and
    request screen sharing. Do not capture photos or share actual screen
    content. Confirm each baseline before testing its restriction.
 3. Apply the camera restriction and verify **Camera access · Policy set** and
@@ -130,9 +130,14 @@ applying a policy. Use only test apps and synthetic content.
    unlock it, and confirm the policy is still set after fresh authentication.
    Clear the restriction and confirm the test app can request screen sharing
    again. Cancel the system prompt without sharing the screen.
-5. Confirm both Watch-Dawg policies read **Policy clear**, verify the device's
+5. In **Sensor permission review**, record the baseline location sharing
+   restriction. Apply the location sharing restriction and check **Location
+   sharing · Policy set** and the effective user restriction in **Sensor
+   permission review**. Clear the restriction and verify the baseline in the
+   same review. Use only settings readbacks for this check.
+6. Confirm all Watch-Dawg policies read **Policy clear**, verify the device's
    camera and capture baselines again, and record the result for each test.
-   If an action fails, use the authenticated policy screen to clear both
+   If an action fails, use the authenticated policy screen to clear the
    restrictions. If the screen is unavailable, use the test device's existing
    management recovery procedure.
 
