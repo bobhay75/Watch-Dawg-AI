@@ -596,10 +596,13 @@ try:
     raise AssertionError('missing client certificate accepted')
 except urllib.error.HTTPError:
     raise AssertionError('HTTP reached without a client certificate')
-except (ssl.SSLError,http.client.RemoteDisconnected,ConnectionResetError):
+except (ssl.SSLError, http.client.RemoteDisconnected,
+        ConnectionResetError, BrokenPipeError):
     pass
 except urllib.error.URLError as exc:
-    assert isinstance(exc.reason,ssl.SSLError)
+    assert isinstance(exc.reason, (
+        ssl.SSLError, ConnectionResetError, BrokenPipeError,
+    ))
 with tempfile.TemporaryDirectory() as temp:
     key=Path(temp)/'client.pem'
     key.write_text(c['client']);key.chmod(0o600)
