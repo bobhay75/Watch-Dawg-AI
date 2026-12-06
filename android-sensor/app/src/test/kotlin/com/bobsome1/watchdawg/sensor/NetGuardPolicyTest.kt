@@ -10,6 +10,22 @@ class NetGuardPolicyTest {
     private val policy = NetGuardPolicy({ now })
 
     @Test
+    fun destinationRuleRequiresACompleteSameFamilyLocalEndpoint() {
+        policy.replaceRules(listOf(NetGuardRule(app, destination)))
+        val valid = metadata()
+        assertTrue(policy.decide(valid, app, true, true, true).allowed)
+        listOf(
+            valid.copy(sourcePort = null),
+            valid.copy(sourcePort = 0),
+            valid.copy(sourceAddress = "2001:db8::1"),
+            valid.copy(nonInitialFragment = true)
+        ).forEach { invalid ->
+            assertEquals(NetGuardDecisionReason.MALFORMED_PACKET,
+                policy.decide(invalid, app, true, true, true).reason)
+        }
+    }
+
+    @Test
     fun destinationLeaseSurvivesIdleCheckAndFlowRevocationClearsIt() {
         val policy = NetGuardPolicy({ 0L })
         val first = NetGuardLocalEndpoint("192.0.2.1", 45001)
@@ -65,7 +81,7 @@ class NetGuardPolicyTest {
         val expanded = destination.copy(address = "2001:db8:0:0:0:0:0:2")
         val restrictive = NetGuardRule(app, destination)
         val permissive = NetGuardRule(app, expanded, allowInBackground = true)
-        val packet = metadata().copy(ipVersion = 6, destinationAddress = expanded.address)
+        val packet = metadata().copy(ipVersion = 6, sourceAddress = "2001:db8::1", destinationAddress = expanded.address)
 
         for (rules in listOf(listOf(restrictive, permissive), listOf(permissive, restrictive))) {
             policy.replaceRules(rules)
@@ -208,7 +224,7 @@ class NetGuardPolicyTest {
     @Test
     fun normalizesIpv6RuleAndLeaseAddressesToThePacketAddress() {
         val short = NetGuardDestination(6, "2001:DB8::2", 6, 443)
-        val packet = metadata().copy(ipVersion = 6, destinationAddress = "2001:db8:0:0:0:0:0:2")
+        val packet = metadata().copy(ipVersion = 6, sourceAddress = "2001:db8::1", destinationAddress = "2001:db8:0:0:0:0:0:2")
         policy.replaceRules(listOf(NetGuardRule(app, short)))
         assertEquals(NetGuardDecisionReason.ALLOWED_BY_RULE, policy.decide(packet, app, true, true, true).reason)
         policy.replaceRules(emptyList())

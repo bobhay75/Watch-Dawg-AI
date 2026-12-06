@@ -143,11 +143,11 @@ internal class NetGuardPolicy(
 
         // Fragment reassembly/association is not implemented. Deny every fragment to avoid
         // evaluating only the first packet while later fragments bypass port-level rules.
-        if (metadata.fragmented) {
+        if (metadata.fragmented || metadata.nonInitialFragment) {
             return deny(NetGuardDecisionReason.MALFORMED_PACKET)
         }
         val local = metadata.sourcePort?.let { NetGuardLocalEndpoint(metadata.sourceAddress, it) }
-            ?.normalizedOrNull(metadata.ipVersion)
+            ?.normalizedOrNull(metadata.ipVersion) ?: return deny(NetGuardDecisionReason.MALFORMED_PACKET)
         val matchingLeases = if (foreground) leases else backgroundLeases
         if (matchingLeases.any {
                 it.app == app && it.destination == destination && (it.localEndpoint == null || it.localEndpoint == local)
