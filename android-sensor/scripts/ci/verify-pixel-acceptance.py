@@ -91,7 +91,7 @@ def check_attachment(base, attachment):
 
 def verify(preflight_file, report_file, apk, edition):
     preflight, preflight_hash = load_record(preflight_file)
-    report, _ = load_record(report_file)
+    report, report_hash = load_record(report_file)
     apk_hash = digest(apk)
     require(preflight.get("schema") == "watchdawg.pixel-build-preflight.v1"
             and preflight.get("scope") == "device_and_installed_artifact"
@@ -124,6 +124,7 @@ def verify(preflight_file, report_file, apk, edition):
         "edition": edition,
         "apk_sha256": apk_hash,
         "preflight_sha256": preflight_hash,
+        "report_sha256": report_hash,
         "required_cases_bound": list(required_cases),
     }
 

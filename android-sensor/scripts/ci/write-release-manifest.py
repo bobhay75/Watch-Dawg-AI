@@ -31,6 +31,8 @@ def main():
         parser.add_argument(f"--{name}", type=Path, required=True)
     parser.add_argument("--apk-cert-sha256", required=True)
     parser.add_argument("--aab-cert-sha256", required=True)
+    parser.add_argument("--pixel-preflight", type=Path, required=True)
+    parser.add_argument("--pixel-report", type=Path, required=True)
     args = parser.parse_args()
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", args.tag):
         parser.error("Use a versioned tag name")
@@ -64,6 +66,12 @@ def main():
     subprocess.run(["bash", str(verifier), str(args.apk), str(args.aab), args.apk_cert_sha256,
                     args.aab_cert_sha256, str(args.version_code), args.version_name],
                    check=True, stdout=sys.stderr)
+    pixel_verifier = Path(__file__).with_name("verify-pixel-acceptance.py")
+    acceptance = json.loads(run(sys.executable, str(pixel_verifier), "--edition", "consumer",
+                                "--apk", str(args.apk), "--preflight", str(args.pixel_preflight),
+                                "--report", str(args.pixel_report)))
+    if acceptance["apk_sha256"] != files["apk"]["sha256"]:
+        raise SystemExit("Pixel acceptance does not match the signed APK")
     if any(artifact(getattr(args, name)) != info for name, info in files.items()):
         raise SystemExit("An artifact changed during verification")
     print(json.dumps({
@@ -78,6 +86,7 @@ def main():
         "apk_cert_sha256": args.apk_cert_sha256.lower(),
         "aab_cert_sha256": args.aab_cert_sha256.lower(),
         "artifacts": files,
+        "pixel_acceptance": acceptance,
     }, indent=2))
 
 

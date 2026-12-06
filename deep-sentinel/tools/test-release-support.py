@@ -151,6 +151,7 @@ class PixelEvidenceTest(unittest.TestCase):
             report.write_text(json.dumps(results), encoding="ascii")
             verified = acceptance.verify(preflight_record, report, apk, edition)
             self.assertEqual(set(verified["required_cases_bound"]), set(cases))
+            self.assertEqual(verified["report_sha256"], acceptance.digest(report))
             cases["vpn_dns"]["status"] = "unverified"
             report.write_text(json.dumps(results), encoding="ascii")
             with self.assertRaisesRegex(ValueError, "has not passed: vpn_dns"):
