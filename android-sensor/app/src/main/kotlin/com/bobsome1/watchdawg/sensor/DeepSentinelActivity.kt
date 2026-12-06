@@ -474,6 +474,7 @@ class DeepSentinelActivity : Activity() {
         val content = dashboardScreen("App identity review")
         content.line("Compare Android's current UID and signing certificates with a baseline you saved on this device.")
         val input = EditText(this).apply {
+            id = android.R.id.edit
             hint = "Android package name"
             setSingleLine()
         }
@@ -557,7 +558,7 @@ class DeepSentinelActivity : Activity() {
             }
             for (grant in review.grants) {
                 content.heading(grant.label)
-                content.line(grant.description)
+                content.line(grant.description).setTextIsSelectable(true)
                 if (grant.location) {
                     val current = grant.visiblePackages
                     val previous = previousLocationGrants.remove(grant.label)

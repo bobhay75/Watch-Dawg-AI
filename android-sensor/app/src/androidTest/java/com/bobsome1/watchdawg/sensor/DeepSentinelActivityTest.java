@@ -33,6 +33,7 @@ import android.view.WindowManager;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 import android.widget.TextView;
+import android.widget.EditText;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -216,6 +217,7 @@ public final class DeepSentinelActivityTest
                 return current > 0 && current < initialSeconds;
             });
             tapDashboardButton(activity, "Return to dashboard");
+            verifyAppBaselineUi(activity, ui);
             tapDashboardButton(activity, "Review sensor permissions");
             awaitDashboardText(activity, "Android location settings");
             assertTrue(dashboardHasTextContaining(activity, "Location sharing restriction · "));
@@ -424,6 +426,29 @@ public final class DeepSentinelActivityTest
         } finally {
             instrumentation.removeMonitor(monitor);
         }
+    }
+
+    private void verifyAppBaselineUi(DeepSentinelActivity activity, UiAutomation ui) {
+        String fixture = "com.bobsome1.watchdawg.netguardfixture";
+        tapDashboardButton(activity, "Review app identity");
+        getInstrumentation().runOnMainSync(() -> {
+            EditText packageName = activity.findViewById(android.R.id.edit);
+            assertNotNull(packageName);
+            packageName.setText(fixture);
+        });
+        tapDashboardButton(activity, "Look up app identity");
+        awaitDashboardText(activity, "Monitoring only · No baseline saved");
+        assertTrue(dashboardHasTextContaining(activity, "Signer SHA-256 · "));
+        tapDashboardButton(activity, "Save identity baseline");
+        clickDialogButton(ui, "Cancel");
+        assertNull(new OwnerAppBaseline(activity).read(fixture).getBaseline());
+        tapDashboardButton(activity, "Save identity baseline");
+        clickDialogButton(ui, "Confirm");
+        awaitDashboardText(activity, "Monitoring only · Matches saved identity");
+        tapDashboardButton(activity, "Remove identity baseline");
+        clickDialogButton(ui, "Confirm");
+        awaitDashboardText(activity, "Monitoring only · No baseline saved");
+        tapDashboardButton(activity, "Return to dashboard");
     }
 
     private void verifyLocationGrantChanges(DeepSentinelActivity activity, UiAutomation ui) throws Exception {
