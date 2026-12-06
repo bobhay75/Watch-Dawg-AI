@@ -447,6 +447,7 @@ class DeepSentinelActivity : Activity() {
         val intent = vpnPreviewIntent().putExtra(NetGuardVpnStartRequest.NONCE, request)
         if (runCatching { startForegroundService(intent) }.getOrNull() == null) {
             NetGuardVpnStartRequest.take(request)
+            NetGuardVpnStartRequest.status = NetGuardVpnStartRequest.Status.START_FAILED
             showMessage("Android could not start the VPN preview.")
         }
     }
@@ -485,11 +486,10 @@ class DeepSentinelActivity : Activity() {
                     })
                 }
                 if (packageManager.resolveService(vpnPreviewIntent(), 0) != null) {
-                    val preview = if (NetGuardVpnStartRequest.tunnelOpened) "Tunnel opened · limited UDP preview"
-                        else "Disabled · VPN preview tunnel is closed"
-                    content.line(preview)
+                    val status = NetGuardVpnStartRequest.status
+                    content.line(status.label)
                     val plan = staged?.getOrNull()?.second
-                    if (plan?.scope?.packages == setOf(packageName)) {
+                    if (!status.tunnelOpened && plan?.scope?.packages == setOf(packageName)) {
                         content.button("Review limited VPN preview") { reviewVpnPreview(plan) }
                     }
                     content.button("Stop VPN preview") {
@@ -583,7 +583,7 @@ class DeepSentinelActivity : Activity() {
                                 }) { revision ->
                                     if (revision == null) showMessage("Policy rejected. Reopen the review and try again.")
                                     else {
-                                        if (NetGuardVpnStartRequest.tunnelOpened) stopService(vpnPreviewIntent())
+                                        if (NetGuardVpnStartRequest.status.tunnelOpened) stopService(vpnPreviewIntent())
                                         showMessage("Imported policy revision $revision")
                                         showNetGuardPolicyTrust()
                                     }

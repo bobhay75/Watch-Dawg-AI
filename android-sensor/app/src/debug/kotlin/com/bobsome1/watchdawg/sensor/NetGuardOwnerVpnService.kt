@@ -11,6 +11,8 @@ import android.net.Network
 import android.net.VpnService
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
+import android.util.Log
+import com.bobsome1.watchdawg.sensor.NetGuardVpnStartRequest.Status
 import com.bobsome1.watchdawg.netguard.AndroidUpstreamRoute
 import java.io.IOException
 
@@ -25,9 +27,12 @@ class NetGuardOwnerVpnService : VpnService() {
         val requested = NetGuardVpnStartRequest.take(intent?.getStringExtra(NetGuardVpnStartRequest.NONCE))
         if (tunnel != null) return START_NOT_STICKY
         if (requested == null || !ownerAvailable()) {
+            if (requested != null) report(Status.START_FAILED)
             stopSelf(startId)
             return START_NOT_STICKY
         }
+        report(Status.STARTING)
+        var failure = Status.START_FAILED
         try {
             val notifications = getSystemService(NotificationManager::class.java)
             notifications.createNotificationChannel(
@@ -42,11 +47,13 @@ class NetGuardOwnerVpnService : VpnService() {
             val upstream = checkNotNull(connectivity.activeNetwork)
             check(AndroidUpstreamRoute.isUsableNetwork(connectivity.getNetworkCapabilities(upstream)))
             val identity = AndroidNetGuardIdentitySource(connectivity, packageManager)
+            failure = Status.POLICY_REJECTED
             check(requested.scope.packages == setOf(packageName))
             val generation = NetGuardPolicyTrust.policyChangeGeneration
             val policy = checkNotNull(
                 NetGuardPolicyTrust(this).loadReviewedVpnStore(requested, identity)?.verifiedPolicy()
             )
+            failure = Status.START_FAILED
             val builder = Builder().setSession("NetGuard VPN preview").setMtu(MTU)
                 .addAddress("198.18.0.1", 32).addAddress("fd00::1", 128)
                 .setUnderlyingNetworks(arrayOf(upstream)).addAllowedApplication(packageName)
@@ -54,7 +61,7 @@ class NetGuardOwnerVpnService : VpnService() {
             check(ownerAvailable() && generation == NetGuardPolicyTrust.policyChangeGeneration)
             val descriptor = checkNotNull(builder.establish())
             tunnel = descriptor
-            NetGuardVpnStartRequest.tunnelOpened = true
+            report(Status.OPEN)
             val gate = NetGuardPacketGate(identity, policy,
                 isVpnReady = {
                     tunnel === descriptor && generation == NetGuardPolicyTrust.policyChangeGeneration &&
@@ -67,9 +74,11 @@ class NetGuardOwnerVpnService : VpnService() {
                     state.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
                 },
             )
-            Thread({ runTunnel(descriptor, upstream, gate) }, "NetGuard-preview").start()
-        } catch (_: Exception) {
+            Thread({ runTunnel(descriptor, upstream, gate, generation) }, "NetGuard-preview").start()
+        } catch (error: Exception) {
             closeTunnel()
+            report(failure)
+            Log.w(CHANNEL, "Preview startup ended: ${failure.name} (${error.javaClass.simpleName})")
             stopSelf(startId)
         }
         return START_NOT_STICKY
@@ -80,10 +89,23 @@ class NetGuardOwnerVpnService : VpnService() {
             !getSystemService(KeyguardManager::class.java).isDeviceLocked &&
             !DeepSentinelActivity.deadboltActive(this)
 
-    private fun runTunnel(descriptor: ParcelFileDescriptor, upstream: Network, gate: NetGuardPacketGate) {
+    private fun runTunnel(descriptor: ParcelFileDescriptor, upstream: Network, gate: NetGuardPacketGate,
+        generation: Long) {
         try {
             AndroidNetGuardTun.readFrames(descriptor.fileDescriptor, MTU, { tunnel === descriptor }, {
-                gate.mayKeepFlows()
+                val mayKeepFlows = gate.mayKeepFlows()
+                synchronized(lock) {
+                    if (tunnel === descriptor) {
+                        report(when {
+                            generation != NetGuardPolicyTrust.policyChangeGeneration -> Status.POLICY_CHANGED
+                            !ownerAvailable() -> Status.PAUSED
+                            !mayKeepFlows ||
+                                !AndroidUpstreamRoute.isUsableNetwork(connectivity.getNetworkCapabilities(upstream)) ->
+                                Status.UPSTREAM_UNAVAILABLE
+                            else -> Status.OPEN
+                        })
+                    }
+                }
             }) { frame, length ->
                 val assessment = gate.inspect(frame, length)
                 val flow = assessment.flow
@@ -94,7 +116,13 @@ class NetGuardOwnerVpnService : VpnService() {
         } catch (_: Exception) {
             // The foreground service exits on loss of its descriptor or unexpected transport failure.
         } finally {
-            if (tunnel === descriptor) stopSelf()
+            synchronized(lock) {
+                if (tunnel === descriptor) {
+                    closeTunnel()
+                    report(Status.TUNNEL_FAILED)
+                    stopSelf()
+                }
+            }
         }
     }
 
@@ -138,12 +166,16 @@ class NetGuardOwnerVpnService : VpnService() {
         }
     }
 
+    private fun report(status: Status) {
+        NetGuardVpnStartRequest.status = status
+    }
+
     private fun closeTunnel() = synchronized(lock) {
         socket?.close()
         socket = null
         val descriptor = tunnel
         tunnel = null
-        NetGuardVpnStartRequest.tunnelOpened = false
+        if (NetGuardVpnStartRequest.status.tunnelOpened) report(Status.CLOSED)
         runCatching { descriptor?.close() }
     }
 
