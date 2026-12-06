@@ -27,6 +27,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.provider.Telephony
 import android.telecom.TelecomManager
+import android.view.Window
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityManager
 import android.widget.Button
@@ -64,7 +65,7 @@ class DeepSentinelActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        protectWindow(window)
         val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenOff, filter, RECEIVER_NOT_EXPORTED)
         else registerReceiver(screenOff, filter)
@@ -377,7 +378,7 @@ class DeepSentinelActivity : Activity() {
     private fun confirmManagedPolicy(control: ManagedSentinelPolicies.Control, blocked: Boolean, action: String) {
         if (!isUnlocked()) return
         dismissEvidenceDialog()
-        evidenceDialog = AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle("$action for ${control.label.lowercase()}?")
             .setMessage(if (blocked) {
                 "This sets an Android device-owner policy. Return here with your Android credential to clear it."
@@ -388,7 +389,8 @@ class DeepSentinelActivity : Activity() {
                 runDashboardTask({ managedPolicies.set(control, blocked) }) { showManagedPolicies() }
             }
             .setNegativeButton("Cancel", null)
-            .show()
+            .create()
+        showProtectedDialog(dialog)
     }
 
     private fun showSensorPermissions() {
@@ -548,10 +550,22 @@ class DeepSentinelActivity : Activity() {
                         }) { dismissEvidenceDialog(); showDashboard() }
                     }
                     .setNegativeButton("Cancel", null)
-                    .show().also { evidenceDialog = it }
+                    .create().also(::showProtectedDialog)
             }
             .setNegativeButton("Cancel", null)
-            .show().also { evidenceDialog = it }
+            .create().also(::showProtectedDialog)
+    }
+
+    private fun protectWindow(window: Window) {
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        if (Build.VERSION.SDK_INT >= 31) window.setHideOverlayWindows(true)
+    }
+
+    private fun showProtectedDialog(dialog: AlertDialog) {
+        dialog.window?.let(::protectWindow)
+        dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.filterTouchesWhenObscured = true
+        evidenceDialog = dialog
     }
 
     private fun dismissEvidenceDialog() {
@@ -580,11 +594,7 @@ class DeepSentinelActivity : Activity() {
             .setPositiveButton("Close", null)
             .setNeutralButton("Lock dashboard") { _, _ -> lockDashboard() }
             .create()
-        dialog.setOnShowListener {
-            dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        }
-        dialog.show()
-        evidenceDialog = dialog
+        showProtectedDialog(dialog)
     }
 
     private fun <T> runDashboardTask(task: () -> T, finish: (T) -> Unit) {
@@ -692,6 +702,7 @@ class DeepSentinelActivity : Activity() {
     private fun LinearLayout.button(label: String, action: () -> Unit) =
         Button(this@DeepSentinelActivity).apply {
             text = label
+            filterTouchesWhenObscured = true
             setOnClickListener { action() }
         }.also { addView(it) }
 
