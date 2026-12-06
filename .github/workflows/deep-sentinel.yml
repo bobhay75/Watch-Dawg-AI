@@ -46,6 +46,13 @@ jobs:
         with:
           distribution: temurin
           java-version: "17.0.21+2"
+      - name: Verify the resolved Android build JDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          runtime=$(java -XshowSettings:properties -version 2>&1)
+          grep -Eq '^[[:space:]]+java\.runtime\.version = 17\.0\.21\.1\+2$' <<< "$runtime"
+          grep -Eq '^[[:space:]]+java\.vendor = Eclipse Adoptium$' <<< "$runtime"
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
         with:
           gradle-version: "8.9"
