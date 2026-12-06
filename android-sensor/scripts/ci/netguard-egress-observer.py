@@ -94,7 +94,7 @@ with (
 ):
     dns_listener.bind(("127.0.0.1", 53))
     listener.bind(("127.0.0.1", 51883))
-    denied_listener.bind(("127.0.0.1", 51884))
+    denied_listener.bind(("127.0.0.1", 25183))
     tcp_listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     tcp_listener.bind(("127.0.0.1", 51884))
     tcp_listener.listen(2)
