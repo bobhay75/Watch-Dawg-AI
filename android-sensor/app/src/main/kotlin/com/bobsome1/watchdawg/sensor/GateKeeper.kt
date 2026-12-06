@@ -39,6 +39,9 @@ internal class GateKeeper(
     }
 
     @Synchronized
+    fun canExport(lease: Lease): Boolean = export === lease && valid(lease)
+
+    @Synchronized
     fun consumeExport(lease: Lease): Boolean {
         if (export !== lease) return false
         export = null

@@ -1814,9 +1814,14 @@ class DeepSentinelActivity : Activity() {
         dashboardExecutor.execute {
             val result = runCatching {
                 try {
-                    check(!isDeadboltActive() && gateKeeper.consumeExport(export.lease))
-                    checkNotNull(resolver.openOutputStream(destination, "wt")).use { it.write(export.bytes) }
+                    check(!isDeadboltActive() && gateKeeper.canExport(export.lease))
+                    checkNotNull(resolver.openOutputStream(destination, "wt")).use { output ->
+                        // A provider may block during open while the device locks or the lease expires.
+                        check(!isDeadboltActive() && gateKeeper.consumeExport(export.lease))
+                        output.write(export.bytes)
+                    }
                 } finally {
+                    gateKeeper.cancelExport(export.lease)
                     export.bytes.fill(0)
                 }
             }

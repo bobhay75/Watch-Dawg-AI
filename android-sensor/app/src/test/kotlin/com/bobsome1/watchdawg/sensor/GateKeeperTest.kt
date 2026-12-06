@@ -54,6 +54,16 @@ class GateKeeperTest {
     }
 
     @Test
+    fun checkingBeforeOpenDoesNotAuthorizeWritingAfterRevocation() {
+        gate.credentialConfirmed()
+        val export = checkNotNull(gate.authorizeExport())
+        gate.background(pickerPending = true)
+        assertTrue(gate.canExport(export))
+        gate.revokeAll()
+        assertFalse(gate.consumeExport(export))
+    }
+
+    @Test
     fun pickerCancellationRevokesOnlyTheMatchingExport() {
         gate.credentialConfirmed()
         val first = checkNotNull(gate.authorizeExport())
