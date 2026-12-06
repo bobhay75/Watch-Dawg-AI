@@ -261,3 +261,10 @@ The API 35 fixture verifies active-VpnService UID attribution, explicit VPN tear
 - A SOCKS refusal may close its control socket with EOF or TCP reset. The fixture accepts either outcome and fails on delivered data or timeout. This tests native transport handling only. System VPN conflicts, unreachable transport, alternate-path leakage, lockdown and production forwarding remain open.
 - Local Android instrumentation assembly and fixture lint passed. Next action is to inspect the hosted API 35 denial cases, then test unreachable transport and leakage independently.
 - Added a separate Android test with a bound loopback TCP port and no listener. A preflight connection verifies the port is unreachable. The native fixture then checks that IPv4 and IPv6 flows close without a reply body and the worker stops. A matching local Linux smoke run passed both cases. This does not test an unreachable remote host or Android route failure.
+
+## VPN fixture routing boundary
+
+- Added an API 35 assertion that the isolated VPN fixture exposes its intended reserved IPv4 `/32` and IPv6 `/128` routes and does not install either IP family's default route. This protects the emulator fixture from capturing general device traffic while its lifecycle and attribution tests run.
+- This is a test-harness boundary check only. It does not validate Consumer product routing, VPN failure behavior, transition handling or leak prevention. The product's NetGuard state remains Unsupported.
+- The changed Java test has not yet been compiled or run in hosted Android instrumentation. Validate the route-boundary assertion before recording it as passed.
+- Next: assess a controlled second-VPN conflict, test network transitions and leakage at the product boundary, and build the product forwarding path with OS-owned flow attribution before claiming any enforcement.

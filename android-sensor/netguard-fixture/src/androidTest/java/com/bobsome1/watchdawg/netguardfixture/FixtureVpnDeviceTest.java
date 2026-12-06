@@ -9,8 +9,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.net.ConnectivityManager;
+import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.net.RouteInfo;
 import android.net.VpnService;
 import android.os.Build;
 import android.os.Process;
@@ -66,6 +68,7 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
             NetworkCapabilities capabilities = connectivity.getNetworkCapabilities(fixtureNetwork);
             assertNotNull(capabilities);
             assertTrue(capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN));
+            assertFixtureRoutesAreScoped(connectivity, fixtureNetwork);
             assertAttributed(activity, fixtureNetwork, FixtureVpnService.IPV4_DESTINATION);
             assertAttributed(activity, fixtureNetwork, FixtureVpnService.IPV6_DESTINATION);
 
@@ -77,6 +80,31 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
         } finally {
             getInstrumentation().runOnMainSync(activity::stopVpn);
         }
+    }
+
+    /** The disposable fixture must never install a default route that could capture device traffic. */
+    private static void assertFixtureRoutesAreScoped(ConnectivityManager connectivity, Network network)
+            throws Exception {
+        LinkProperties properties = connectivity.getLinkProperties(network);
+        assertNotNull("Android did not expose VPN link properties", properties);
+        boolean ipv4FixtureRoute = false;
+        boolean ipv6FixtureRoute = false;
+        for (RouteInfo route : properties.getRoutes()) {
+            int prefix = route.getDestination().getPrefixLength();
+            InetAddress address = route.getDestination().getAddress();
+            assertFalse("The test fixture must not install an IPv4 default route",
+                    address.getAddress().length == 4 && prefix == 0);
+            assertFalse("The test fixture must not install an IPv6 default route",
+                    address.getAddress().length == 16 && prefix == 0);
+            if (prefix == 32 && InetAddress.getByName(FixtureVpnService.IPV4_DESTINATION).equals(address)) {
+                ipv4FixtureRoute = true;
+            }
+            if (prefix == 128 && InetAddress.getByName(FixtureVpnService.IPV6_DESTINATION).equals(address)) {
+                ipv6FixtureRoute = true;
+            }
+        }
+        assertTrue("The scoped IPv4 fixture route is missing", ipv4FixtureRoute);
+        assertTrue("The scoped IPv6 fixture route is missing", ipv6FixtureRoute);
     }
 
     private void assertSettingsRevocation(FixtureVpnActivity activity, ConnectivityManager connectivity,
