@@ -414,9 +414,16 @@ class DeepSentinelActivity : Activity() {
                 "Credential $credential · ${posture.accessibilityServices} accessibility services · " +
                 "${posture.deviceAdmins} administrators"
         }
+        val review = if (SentinelPostureReview.accessReview(records)) {
+            "Review suggested · Low severity\nAndroid reported higher counts of both active device " +
+                "administrators and enabled accessibility services between the two latest snapshots. " +
+                "Legitimate app or settings changes can explain this.\n\n"
+        } else {
+            ""
+        }
         val dialog = AlertDialog.Builder(this)
             .setTitle("Recent verified evidence")
-            .setMessage(lines.ifEmpty { "No posture records yet." })
+            .setMessage(review + lines.ifEmpty { "No posture records yet." })
             .setPositiveButton("Close", null)
             .setNeutralButton("Lock dashboard") { _, _ -> lockDashboard() }
             .create()
