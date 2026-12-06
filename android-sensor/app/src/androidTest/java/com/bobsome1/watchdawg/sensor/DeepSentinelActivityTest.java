@@ -490,6 +490,11 @@ public final class DeepSentinelActivityTest
             tapDashboardButton(activity, "Review remote-access posture");
             awaitDashboardText(activity, "Android screen protection settings");
             assertTrue(dashboardHasTextContaining(activity, "Presentation displays · Monitoring only"));
+            if (Build.VERSION.SDK_INT >= 35) {
+                awaitDashboardText(activity, "Watch-Dawg recording visibility · Monitoring only · No visibility reported");
+            } else {
+                awaitDashboardText(activity, "Watch-Dawg recording visibility · Unsupported on this Android version");
+            }
             assertTrue(dashboardHasTextContaining(activity, "Availability does not confirm screen sharing."));
             tapDashboardButton(activity, "Return to dashboard");
             Log.i(CREDENTIAL_TEST_TAG, "Checking lock on communications view");

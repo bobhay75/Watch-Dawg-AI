@@ -54,6 +54,7 @@ import java.security.SecureRandom
 import java.time.Instant
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
+import java.util.function.Consumer
 
 class DeepSentinelActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
@@ -77,6 +78,7 @@ class DeepSentinelActivity : Activity() {
     private val managedPolicies by lazy { ManagedSentinelPolicies(applicationContext) }
     private var dashboardTaskInProgress = false
     private var defaultNetworkCallback: ConnectivityManager.NetworkCallback? = null
+    private var screenRecordingCallback: Consumer<Int>? = null
     private var credentialRequest: CredentialRequest? = null
     private val activeVpnProbe = AtomicReference<NetGuardVpnStartRequest.ProbeLease?>()
     private var probeCountdownLabel: TextView? = null
@@ -133,6 +135,7 @@ class DeepSentinelActivity : Activity() {
     override fun onDestroy() {
         stopDefaultNetworkObservation()
         stopSubscriptionObservation()
+        stopScreenRecordingObservation()
         previousSubscriptions = null
         previousCommunicationRoles = null
         unregisterReceiver(screenOff)
@@ -246,6 +249,7 @@ class DeepSentinelActivity : Activity() {
         clearCountdown()
         stopDefaultNetworkObservation()
         stopSubscriptionObservation()
+        stopScreenRecordingObservation()
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(24), dp(20), dp(24))
@@ -1186,6 +1190,8 @@ class DeepSentinelActivity : Activity() {
             val count = displays.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION).size
             "Monitoring only · $count available to Watch-Dawg. Availability does not confirm screen sharing."
         })
+        val recording = content.line("Watch-Dawg recording visibility · Unsupported on this Android version")
+        if (Build.VERSION.SDK_INT >= 35) observeScreenRecording(recording)
         content.button("Review display-over-other-apps access in Android Settings") {
             openSettings(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
         }
@@ -1193,6 +1199,38 @@ class DeepSentinelActivity : Activity() {
         content.line("Developer options · " + readGlobalToggle(Settings.Global.DEVELOPMENT_SETTINGS_ENABLED))
         content.line("ADB debugging setting · " + readGlobalToggle(Settings.Global.ADB_ENABLED))
         content.button("Return to dashboard") { showDashboard() }
+    }
+
+    @TargetApi(35)
+    private fun observeScreenRecording(label: TextView) {
+        val callback = object : Consumer<Int> {
+            override fun accept(state: Int) {
+                if (screenRecordingCallback !== this || !label.isAttachedToWindow || !isUnlocked()) return
+                label.text = screenRecordingStatus(state)
+            }
+        }
+        screenRecordingCallback = callback
+        label.text = try {
+            screenRecordingStatus(windowManager.addScreenRecordingCallback(mainExecutor, callback))
+        } catch (_: RuntimeException) {
+            stopScreenRecordingObservation()
+            "Watch-Dawg recording visibility · Error · Android observation unavailable"
+        }
+    }
+
+    @TargetApi(35)
+    private fun screenRecordingStatus(state: Int): String = when (state) {
+        WindowManager.SCREEN_RECORDING_STATE_VISIBLE ->
+            "Watch-Dawg recording visibility · Monitoring only · Android reports Watch-Dawg visible in a recording"
+        WindowManager.SCREEN_RECORDING_STATE_NOT_VISIBLE ->
+            "Watch-Dawg recording visibility · Monitoring only · No visibility reported"
+        else -> "Watch-Dawg recording visibility · Unverified · Unknown Android state"
+    }
+
+    private fun stopScreenRecordingObservation() {
+        val callback = screenRecordingCallback ?: return
+        screenRecordingCallback = null
+        if (Build.VERSION.SDK_INT >= 35) runCatching { windowManager.removeScreenRecordingCallback(callback) }
     }
 
     private fun showCommunicationPosture() {

@@ -26,6 +26,11 @@ subscription change, the screen suggests a low-severity review. The previous
 role observations stay in memory while the dashboard activity exists and are
 excluded from evidence storage and exports.
 
+Android 15 and newer can report whether Watch-Dawg itself is visible in an
+active recording while the authenticated screen-protection review is open.
+The app receives a visibility state and never reads recorded screen contents.
+This indication is excluded from the evidence journal and exports.
+
 ## Local records and retention
 
 BlackBox adds an entry when you choose **Record current posture**. The entry includes its sequence, device timestamp, policy version, whether a device credential is configured, and counts of enabled accessibility services and active device administrators. The journal is encrypted with an Android Keystore-backed key and lives in the app's no-backup storage.
