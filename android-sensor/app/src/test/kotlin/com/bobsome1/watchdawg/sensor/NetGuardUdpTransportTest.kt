@@ -49,6 +49,21 @@ class NetGuardUdpTransportTest {
     }
 
     @Test
+    fun rejectsUnspecifiedBroadcastAndMulticastBeforeExemptingAnySocket() {
+        listOf(
+            destination.copy(address = "0.0.0.0"),
+            destination.copy(address = "255.255.255.255"),
+            destination.copy(address = "224.0.0.1"),
+            destination.copy(ipVersion = 6, address = "::"),
+            destination.copy(ipVersion = 6, address = "ff02::1"),
+        ).forEach { endpoint ->
+            assertNull(NetGuardUdpTransport.open(endpoint, 200) {
+                error("A non-unicast destination must never reach socket protection")
+            })
+        }
+    }
+
+    @Test
     fun dropsOversizedRepliesInsteadOfReturningTheValidPrefix() {
         val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
         DatagramSocket(0, loopback).use { peer ->

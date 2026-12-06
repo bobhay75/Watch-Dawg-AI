@@ -3,11 +3,12 @@ package com.bobsome1.watchdawg.sensor
 import java.net.Inet6Address
 import java.net.InetAddress
 
-/** Parses literals without performing DNS lookups. */
+/** Parses unicast flow endpoints without performing DNS lookups. */
 internal object NetGuardIpLiteral {
-    fun parse(address: String, ipVersion: Int): InetAddress? = when (ipVersion) {
+    fun parse(address: String, ipVersion: Int): InetAddress? = (when (ipVersion) {
         4 -> ipv4Octets(address)?.let { octets ->
-            InetAddress.getByAddress(ByteArray(4) { octets[it].toByte() })
+            if (octets.all { it == 255 }) null
+            else InetAddress.getByAddress(ByteArray(4) { octets[it].toByte() })
         }
         6 -> ipv6Words(address)?.let { words ->
             val bytes = ByteArray(16)
@@ -18,7 +19,7 @@ internal object NetGuardIpLiteral {
             if (isIpv4Mapped(bytes, 0)) null else Inet6Address.getByAddress(null, bytes, -1)
         }
         else -> null
-    }
+    })?.takeUnless { it.isAnyLocalAddress || it.isMulticastAddress }
 
     // A mapped literal can select an IPv4 socket path despite its IPv6 representation.
     fun isIpv4Mapped(bytes: ByteArray, offset: Int): Boolean =
