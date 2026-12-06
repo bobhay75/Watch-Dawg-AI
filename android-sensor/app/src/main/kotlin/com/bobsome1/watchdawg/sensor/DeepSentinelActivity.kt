@@ -14,6 +14,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -26,6 +27,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
+import android.os.UserManager
 import android.provider.Settings
 import android.provider.Telephony
 import android.service.notification.NotificationListenerService
@@ -439,6 +441,31 @@ class DeepSentinelActivity : Activity() {
             content.line("Android administrator camera policy · " + reportAdminRestriction {
                 getSystemService(DevicePolicyManager::class.java).getCameraDisabled(null)
             })
+            content.heading("Android location settings")
+            val location = if (Build.VERSION.SDK_INT >= 28) {
+                observe {
+                    val manager = getSystemService(LocationManager::class.java)
+                    when (manager?.isLocationEnabled) {
+                        true -> "Monitoring only · Android reports location enabled"
+                        false -> "Monitoring only · Android reports location disabled"
+                        null -> "Unverified · Android did not report the location service"
+                    }
+                }
+            } else {
+                "Unsupported · Location status requires Android 9 or newer"
+            }
+            content.line(location)
+            content.line("Location sharing restriction · " + observe {
+                val restrictions = getSystemService(UserManager::class.java)
+                when (restrictions?.hasUserRestriction(UserManager.DISALLOW_SHARE_LOCATION)) {
+                    true -> "Monitoring only · Android reports restricted"
+                    false -> "Monitoring only · Android reports no user restriction"
+                    null -> "Unverified · Android did not report user restrictions"
+                }
+            })
+            content.button("Review location in Android Settings") {
+                openSettings(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+            }
             for ((label, result) in grants) {
                 content.heading(label)
                 content.line(result)

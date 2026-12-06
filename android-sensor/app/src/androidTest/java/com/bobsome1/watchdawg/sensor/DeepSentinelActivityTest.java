@@ -128,6 +128,10 @@ public final class DeepSentinelActivityTest
                 return current > 0 && current < initialSeconds;
             });
             tapDashboardButton(activity, "Return to dashboard");
+            tapDashboardButton(activity, "Review sensor permissions");
+            awaitDashboardText(activity, "Android location settings");
+            assertTrue(dashboardHasTextContaining(activity, "Location sharing restriction · "));
+            tapDashboardButton(activity, "Return to dashboard");
             tapDashboardButton(activity, "Review remote-access posture");
             awaitDashboardText(activity, "Android screen protection settings");
             tapDashboardButton(activity, "Return to dashboard");
