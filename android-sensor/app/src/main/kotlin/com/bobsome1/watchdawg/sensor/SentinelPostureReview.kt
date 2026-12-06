@@ -8,8 +8,10 @@ internal object SentinelPostureReview {
         if (records.size < 2) return false
         val before = records[records.lastIndex - 1]
         val after = records.last()
-        return before.recordedAtMillis > 0 && after.recordedAtMillis > before.recordedAtMillis &&
-            after.recordedAtMillis - before.recordedAtMillis <= REVIEW_WINDOW_MILLIS &&
+        val beforeClock = before.captureClock ?: return false
+        val afterClock = after.captureClock ?: return false
+        return beforeClock.bootCount == afterClock.bootCount &&
+            afterClock.elapsedMillis - beforeClock.elapsedMillis in 1..REVIEW_WINDOW_MILLIS &&
             after.posture.accessibilityServices > before.posture.accessibilityServices &&
             after.posture.deviceAdmins > before.posture.deviceAdmins
     }

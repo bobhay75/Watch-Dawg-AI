@@ -49,6 +49,8 @@ public final class DeepSentinelEvidenceDeviceTest extends InstrumentationTestCas
             // Recreate the prior encrypted array format with the already-installed journal key.
             JSONObject exported = new JSONObject(new String(Base64.decode(envelope.getString("signed_payload"),
                     Base64.NO_WRAP), java.nio.charset.StandardCharsets.UTF_8));
+            assertFalse(exported.getJSONArray("records").getJSONObject(0).has("boot_count"));
+            assertFalse(exported.getJSONArray("records").getJSONObject(0).has("elapsed_ms"));
             KeyStore keys = KeyStore.getInstance("AndroidKeyStore");
             keys.load(null);
             Cipher legacyCipher = Cipher.getInstance("AES/GCM/NoPadding");

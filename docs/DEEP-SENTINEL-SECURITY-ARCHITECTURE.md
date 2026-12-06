@@ -22,7 +22,7 @@ Every capability is labeled Enforced, Monitoring only, Disabled, Unsupported, Un
 4. **BlackBox evidence** stores owner-triggered posture observations in the app's no-backup data directory. AES-GCM uses a non-exportable Android Keystore key; the bounded journal contains sequence, device wall-clock timestamp, policy version, credential-presence state, and accessibility/device-admin counts. A SHA-256 predecessor chain is checked on read. Signed export uses a separate installation-generated Android Keystore signing key, not the APK signing certificate, and writes only to the owner-selected file provider.
 5. **Capability matrix** reports the implementation boundary and its limits from runtime state. It does not assert continuous monitoring where the app only reads settings on demand.
 
-The evidence schema excludes credentials, verification codes, messages, sensor recordings, photographs, screen contents, and arbitrary free text. Recording is not continuous and requires an owner action.
+The evidence schema excludes credentials, verification codes, messages, sensor recordings, photographs, screen contents, and arbitrary free text. Recording is not continuous and requires an owner action. For local posture comparisons, the encrypted journal can attach the Android boot count and elapsed time. The signed export contains the wall-clock observation timestamps. Comparisons that require timing use elapsed time from the same boot.
 
 ## Network research and test fixtures
 

@@ -1,6 +1,8 @@
 package com.bobsome1.watchdawg.sensor
 
 import android.content.Context
+import android.os.SystemClock
+import android.provider.Settings
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -31,12 +33,21 @@ internal object DeepSentinelEvidence {
         }
     }
 
+    data class CaptureClock(val bootCount: Int, val elapsedMillis: Long) {
+        init {
+            require(bootCount >= 0 && elapsedMillis >= 0)
+        }
+
+        fun fields() = mapOf("boot_count" to bootCount, "elapsed_ms" to elapsedMillis)
+    }
+
     data class Record(
         val sequence: Long,
         val recordedAtMillis: Long,
         val policyVersion: Int,
         val posture: Posture,
         val previousHash: String,
+        val captureClock: CaptureClock? = null,
     ) {
         fun fields() = mapOf(
             "sequence" to sequence,
@@ -60,12 +71,16 @@ internal object DeepSentinelEvidence {
         val last = records.lastOrNull()
         val recordedAt = System.currentTimeMillis()
         check(recordedAt > 0) { "Device clock unavailable" }
+        val bootCount = runCatching {
+            Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
+        }.getOrDefault(-1)
         val record = Record(
             Math.addExact(last?.sequence ?: 0, 1),
             recordedAt,
             1,
             posture,
             last?.hash() ?: "0".repeat(64),
+            if (bootCount >= 0) CaptureClock(bootCount, SystemClock.elapsedRealtime()) else null,
         )
         write(file(context), journal.copy(records = (records + record).takeLast(journal.retention)))
         return record
@@ -154,6 +169,9 @@ internal object DeepSentinelEvidence {
                 json.getInt("device_admins"),
             ),
             json.getString("previous_hash"),
+            if (json.has("boot_count") || json.has("elapsed_ms")) {
+                CaptureClock(json.getInt("boot_count"), json.getLong("elapsed_ms"))
+            } else null,
         )
         require(record.hash() == json.getString("hash"))
         return record
@@ -178,7 +196,9 @@ internal object DeepSentinelEvidence {
         val payload = CanonicalJson.encode(
             mapOf(
                 "retention" to journal.retention,
-                "records" to journal.records.map { it.fields() + ("hash" to it.hash()) },
+                "records" to journal.records.map { record ->
+                    record.fields() + ("hash" to record.hash()) + record.captureClock?.fields().orEmpty()
+                },
             ),
         ).toByteArray()
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
