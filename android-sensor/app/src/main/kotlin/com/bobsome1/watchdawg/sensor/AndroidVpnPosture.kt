@@ -13,8 +13,10 @@ internal enum class AndroidVpnPosture(val description: String) {
         @JvmStatic
         fun read(connectivity: ConnectivityManager): AndroidVpnPosture {
             val network = connectivity.activeNetwork ?: return UNAVAILABLE
-            val capabilities = connectivity.getNetworkCapabilities(network) ?: return UNAVAILABLE
-            return if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) VPN else NON_VPN
+            return fromCapabilities(connectivity.getNetworkCapabilities(network) ?: return UNAVAILABLE)
         }
+
+        fun fromCapabilities(capabilities: NetworkCapabilities): AndroidVpnPosture =
+            if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) VPN else NON_VPN
     }
 }

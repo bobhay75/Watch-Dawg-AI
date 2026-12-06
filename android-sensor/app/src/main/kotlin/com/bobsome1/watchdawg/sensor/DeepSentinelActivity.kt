@@ -13,6 +13,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -46,6 +48,7 @@ class DeepSentinelActivity : Activity() {
         }
     }
     private var dashboardTaskInProgress = false
+    private var defaultNetworkCallback: ConnectivityManager.NetworkCallback? = null
     private var credentialRequest: CredentialRequest? = null
     private var pendingExport: PendingExport? = null
     private var evidenceDialog: AlertDialog? = null
@@ -74,6 +77,7 @@ class DeepSentinelActivity : Activity() {
     }
 
     override fun onDestroy() {
+        stopDefaultNetworkObservation()
         unregisterReceiver(screenOff)
         gateKeeper.revokeAll()
         discardPendingExport()
@@ -150,6 +154,7 @@ class DeepSentinelActivity : Activity() {
     }
 
     private fun screen(): LinearLayout {
+        stopDefaultNetworkObservation()
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(24), dp(20), dp(24))
@@ -186,9 +191,7 @@ class DeepSentinelActivity : Activity() {
         content.line("Active device administrators · " + observe {
             "Monitoring only · ${adminCount()} reported"
         })
-        content.line("Default network · " + observe {
-            AndroidVpnPosture.read(getSystemService(ConnectivityManager::class.java)).description
-        })
+        observeDefaultNetwork(content)
         content.button("Review sensor permissions") { showSensorPermissions() }
         content.button("Review remote-access posture") { showRemoteAccessPosture() }
         content.button("Review communication posture") { showCommunicationPosture() }
@@ -257,6 +260,49 @@ class DeepSentinelActivity : Activity() {
                 }
             }
         }
+    }
+
+    private fun observeDefaultNetwork(content: LinearLayout) {
+        val connectivity = getSystemService(ConnectivityManager::class.java)
+        val status = content.line("Default network · " + observe {
+            AndroidVpnPosture.read(connectivity).description
+        })
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            private var current: Network? = null
+
+            override fun onAvailable(network: Network) {
+                current = network
+                showStatus(AndroidVpnPosture.UNAVAILABLE)
+            }
+
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                if (current == network) showStatus(AndroidVpnPosture.fromCapabilities(capabilities))
+            }
+
+            override fun onLost(network: Network) {
+                if (current != network) return
+                current = null
+                showStatus(AndroidVpnPosture.UNAVAILABLE)
+            }
+
+            private fun showStatus(posture: AndroidVpnPosture) {
+                if (defaultNetworkCallback === this && isUnlocked()) {
+                    status.text = "Default network · ${posture.description}"
+                }
+            }
+        }
+        try {
+            connectivity.registerDefaultNetworkCallback(callback, handler)
+            defaultNetworkCallback = callback
+        } catch (_: RuntimeException) {
+            status.text = "Default network · Error · Android could not watch this network"
+        }
+    }
+
+    private fun stopDefaultNetworkObservation() {
+        val callback = defaultNetworkCallback ?: return
+        defaultNetworkCallback = null
+        getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(callback)
     }
 
     private fun showSensorPermissions() {
@@ -536,11 +582,11 @@ class DeepSentinelActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
     })
 
-    private fun LinearLayout.line(label: String) = addView(TextView(this@DeepSentinelActivity).apply {
+    private fun LinearLayout.line(label: String) = TextView(this@DeepSentinelActivity).apply {
         text = label
         textSize = 16f
         setPadding(0, 0, 0, dp(12))
-    })
+    }.also { addView(it) }
 
     private fun LinearLayout.button(label: String, action: () -> Unit) =
         Button(this@DeepSentinelActivity).apply {
