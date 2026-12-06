@@ -286,25 +286,40 @@ class DeepSentinelActivity : Activity() {
         })
         val callback = object : ConnectivityManager.NetworkCallback() {
             private var current: Network? = null
+            private var posture = AndroidVpnPosture.UNAVAILABLE
+            private var blocked = false
 
             override fun onAvailable(network: Network) {
                 current = network
-                showStatus(AndroidVpnPosture.UNAVAILABLE)
+                posture = AndroidVpnPosture.UNAVAILABLE
+                blocked = false
+                showStatus()
             }
 
             override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-                if (current == network) showStatus(AndroidVpnPosture.fromCapabilities(capabilities))
+                if (current != network) return
+                posture = AndroidVpnPosture.fromCapabilities(capabilities)
+                showStatus()
+            }
+
+            override fun onBlockedStatusChanged(network: Network, blocked: Boolean) {
+                if (current != network) return
+                this.blocked = blocked
+                showStatus()
             }
 
             override fun onLost(network: Network) {
                 if (current != network) return
                 current = null
-                showStatus(AndroidVpnPosture.UNAVAILABLE)
+                posture = AndroidVpnPosture.UNAVAILABLE
+                blocked = false
+                showStatus()
             }
 
-            private fun showStatus(posture: AndroidVpnPosture) {
+            private fun showStatus() {
                 if (defaultNetworkCallback === this && isUnlocked()) {
-                    status.text = "Default network · ${posture.description}"
+                    val visible = if (blocked) AndroidVpnPosture.BLOCKED else posture
+                    status.text = "Default network · ${visible.description}"
                 }
             }
         }

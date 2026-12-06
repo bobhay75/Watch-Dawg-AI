@@ -7,6 +7,7 @@ import android.net.NetworkCapabilities
 internal enum class AndroidVpnPosture(val description: String) {
     VPN("Android reports a VPN on this app’s default network"),
     NON_VPN("Android reports no VPN on this app’s default network"),
+    BLOCKED("Monitoring only · Android reports this app is blocked on the default network"),
     UNAVAILABLE("Unverified · Android did not report an active default network");
 
     companion object {
