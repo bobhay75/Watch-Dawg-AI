@@ -1,14 +1,25 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# -ne 4 || ! $3 =~ ^[[:xdigit:]]{64}$ || ! $4 =~ ^[[:xdigit:]]{64}$ ]]; then
-  echo "Usage: APKSIGNER=/path/to/apksigner bash $0 APK AAB APK_CERT_SHA256 AAB_CERT_SHA256" >&2
+if [[ $# -ne 6 || ! $3 =~ ^[[:xdigit:]]{64}$ || ! $4 =~ ^[[:xdigit:]]{64}$ ||
+      ! $5 =~ ^[1-9][0-9]*$ || ! $6 =~ ^[A-Za-z0-9._+-]+$ ]]; then
+  echo "Usage: BUNDLETOOL_JAR=/path/to/bundletool.jar bash $0 APK AAB APK_CERT_SHA256 AAB_CERT_SHA256 VERSION_CODE VERSION_NAME" >&2
   exit 2
 fi
 export LC_ALL=C
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 apk_pin=${3,,}
 bundle_pin=${4,,}
+version_code=$5
+version_name=$6
+application_id=com.bobsome1.watchdawg.sensor
+java="${JAVA_HOME:+$JAVA_HOME/bin/}java"
+bundletool=${BUNDLETOOL_JAR:?Set BUNDLETOOL_JAR to the verified bundletool-all-1.17.1.jar}
+bundletool_digest=$(sha256sum -- "$bundletool")
+if [[ ${bundletool_digest%% *} != 45881ead13388872d82c4255b195488b7fc33f2cac5a9a977b0afc5e92367592 ]]; then
+  echo 'Bundletool digest does not match the pinned release.' >&2
+  exit 1
+fi
 
 signer_report=$("${APKSIGNER:-apksigner}" verify --min-sdk-version 26 --print-certs "$1")
 actual_pin=$(awk -F ': ' '/^Signer #[0-9]+ certificate SHA-256 digest: / { print tolower($2) }' <<< "$signer_report")
@@ -18,5 +29,20 @@ if [[ "$actual_pin" != "$apk_pin" ]]; then
 fi
 echo 'APK signature matches the approved certificate'
 
-"${JAVA_HOME:+$JAVA_HOME/bin/}java" "$script_dir/VerifyBundleSigner.java" "$2" "$bundle_pin"
+"$java" "$script_dir/VerifyBundleSigner.java" "$2" "$bundle_pin"
+apk_manifest=$("${AAPT:-aapt}" dump badging "$1")
+if [[ "$apk_manifest" != "package: name='$application_id' versionCode='$version_code' versionName='$version_name' "* ]]; then
+  echo 'APK package or version does not match the expected release.' >&2
+  exit 1
+fi
+"$java" -jar "$bundletool" validate --bundle="$2"
+bundle_package=$("$java" -jar "$bundletool" dump manifest --bundle="$2" --xpath=/manifest/@package)
+bundle_code=$("$java" -jar "$bundletool" dump manifest --bundle="$2" --xpath=/manifest/@android:versionCode)
+bundle_version=$("$java" -jar "$bundletool" dump manifest --bundle="$2" --xpath=/manifest/@android:versionName)
+if [[ "$bundle_package" != "$application_id" || "$bundle_code" != "$version_code" ||
+      "$bundle_version" != "$version_name" ]]; then
+  echo 'App Bundle package or version does not match the expected release.' >&2
+  exit 1
+fi
+echo 'APK and App Bundle match the expected Watch-Dawg package and version'
 python3 "$script_dir/check-release-vpn-exclusion.py" "$1" "$2"
