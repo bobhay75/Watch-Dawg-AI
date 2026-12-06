@@ -111,7 +111,9 @@ internal class AndroidNetGuardIdentitySource(
         val names = packages.getPackagesForUid(uid).orEmpty().distinct()
         if (names.size != 1) return null
         val info = packages.getPackageInfo(names.single(), SensorPackageIdentity.flags())
-        if (info.applicationInfo?.uid != uid) return null
+        // Package visibility can hide peers that share the UID. The visible package's
+        // shared-user declaration therefore invalidates attribution even for a singleton result.
+        if (info.applicationInfo?.uid != uid || info.sharedUserId != null) return null
         val fingerprints = SensorPackageIdentity.currentFingerprints(info)
         if (fingerprints.size != 1) return null
         return NetGuardAppIdentity(uid, info.packageName, fingerprints.single())
