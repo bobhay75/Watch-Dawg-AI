@@ -104,11 +104,29 @@ jobs:
             --db-repository ghcr.io/aquasecurity/trivy-db:2 --ignorefile "" \
             --disable-telemetry --skip-version-check --cache-dir "$scan_dir/cache" \
             --no-progress android-sensor/app/build/reports/deep-sentinel/release-sbom.json
+      - name: Record unsigned release build integrity evidence
+        working-directory: android-sensor/app/build
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence_dir=reports/deep-sentinel
+          {
+            printf 'source_commit=%s\n' "$(git rev-parse HEAD)"
+            printf 'artifact_status=unsigned-build-validation\n'
+          } > "$evidence_dir/BUILD-ORIGIN"
+          sha256sum \
+            outputs/apk/release/app-release-unsigned.apk \
+            outputs/bundle/release/app-release.aab \
+            "$evidence_dir/release-sbom.json" > "$evidence_dir/RELEASE-BUILD-SHA256SUMS"
+          sha256sum -c "$evidence_dir/RELEASE-BUILD-SHA256SUMS"
       - name: Upload Android release dependency inventory
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: deep-sentinel-release-sbom
-          path: android-sensor/app/build/reports/deep-sentinel/release-sbom.json
+          path: |
+            android-sensor/app/build/reports/deep-sentinel/release-sbom.json
+            android-sensor/app/build/reports/deep-sentinel/BUILD-ORIGIN
+            android-sensor/app/build/reports/deep-sentinel/RELEASE-BUILD-SHA256SUMS
           if-no-files-found: error
       - name: Enable hardware acceleration for the Android emulator
         run: |
