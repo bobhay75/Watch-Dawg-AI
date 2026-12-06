@@ -1,20 +1,26 @@
 package com.bobsome1.watchdawg.sensor;
 
 import android.Manifest;
+import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.Activity;
 import android.app.KeyguardManager;
 import android.app.UiAutomation;
 import android.content.Context;
 import android.content.pm.PackageInfo;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
 import android.os.Process;
 import android.os.SystemClock;
 import android.test.ActivityInstrumentationTestCase2;
 import android.util.Log;
+import android.view.KeyCharacterMap;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
 import android.widget.TextView;
 
 import java.io.BufferedReader;
@@ -26,6 +32,7 @@ import java.util.function.BooleanSupplier;
 public final class DeepSentinelActivityTest
         extends ActivityInstrumentationTestCase2<DeepSentinelActivity> {
     private static final String CREDENTIAL_TEST_TAG = "SentinelCredentialTest";
+    private static final String FIXTURE_PIN = "1937";
 
     public DeepSentinelActivityTest() {
         super(DeepSentinelActivity.class);
@@ -61,10 +68,14 @@ public final class DeepSentinelActivityTest
         assertFalse("The emulator must have no credential before the test", keyguard.isDeviceSecure());
         Log.i(CREDENTIAL_TEST_TAG, "Connecting Android UI automation");
         UiAutomation ui = getInstrumentation().getUiAutomation();
+        AccessibilityServiceInfo info = ui.getServiceInfo();
+        info.flags |= AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+                | AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+        ui.setServiceInfo(info);
         // A synthetic test PIN on an initially uncredentialed, disposable emulator.
         try {
             Log.i(CREDENTIAL_TEST_TAG, "Configuring disposable emulator credential");
-            runShell(ui, "locksettings set-pin 1937");
+            runShell(ui, "locksettings set-pin " + FIXTURE_PIN);
             assertTrue("Android must configure the fixture credential", keyguard.isDeviceSecure());
             authenticateDashboard(activity, ui);
             Log.i(CREDENTIAL_TEST_TAG, "Checking lock on communications view");
@@ -87,16 +98,48 @@ public final class DeepSentinelActivityTest
             assertFalse(dashboardHasText(activity, "Android security posture"));
         } finally {
             Log.i(CREDENTIAL_TEST_TAG, "Removing disposable emulator credential");
-            runShell(ui, "locksettings clear --old 1937");
+            runShell(ui, "locksettings clear --old " + FIXTURE_PIN);
             assertFalse("The fixture credential must be removed", keyguard.isDeviceSecure());
         }
     }
 
     private void authenticateDashboard(DeepSentinelActivity activity, UiAutomation ui) throws Exception {
         openCredentialPrompt(activity, ui);
-        runShell(ui, "input text 1937 && input keyevent KEYCODE_ENTER");
+        AccessibilityNodeInfo field = awaitCredentialField(ui);
+        Bundle text = new Bundle();
+        text.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, FIXTURE_PIN);
+        if (!field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, text)) {
+            KeyEvent[] digits = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD)
+                    .getEvents(FIXTURE_PIN.toCharArray());
+            assertNotNull("The test PIN must be representable as keyboard input", digits);
+            for (KeyEvent digit : digits) {
+                assertTrue("Android must receive each credential key", ui.injectInputEvent(digit, true));
+            }
+        }
+        long now = SystemClock.uptimeMillis();
+        assertTrue(ui.injectInputEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN,
+                KeyEvent.KEYCODE_ENTER, 0), true));
+        assertTrue(ui.injectInputEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP,
+                KeyEvent.KEYCODE_ENTER, 0), true));
         awaitDashboardText(activity, "Android security posture");
         Log.i(CREDENTIAL_TEST_TAG, "Authenticated dashboard reached");
+    }
+
+    private static AccessibilityNodeInfo awaitCredentialField(UiAutomation ui) {
+        long deadline = SystemClock.elapsedRealtime() + 7000;
+        do {
+            for (AccessibilityWindowInfo window : ui.getWindows()) {
+                if (!window.isFocused()) continue;
+                AccessibilityNodeInfo root = window.getRoot();
+                if (root == null || !"com.android.systemui".contentEquals(root.getPackageName())) continue;
+                for (AccessibilityNodeInfo node
+                        : root.findAccessibilityNodeInfosByViewId("com.android.systemui:id/lockPassword")) {
+                    if (node.isFocused() && node.isPassword() && node.isEditable()) return node;
+                }
+            }
+            SystemClock.sleep(100);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        throw new AssertionError("Android SystemUI credential field must be focused");
     }
 
     private void openCredentialPrompt(DeepSentinelActivity activity, UiAutomation ui) throws Exception {
