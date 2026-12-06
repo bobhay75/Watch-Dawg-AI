@@ -150,6 +150,7 @@ class NetGuardProbeService : VpnService() {
             synchronized(relayLock) {
                 relayEnabled = true
                 relaySent = false
+                relayStage = "ready"
                 relayOutboundPayloadBytes = 0
                 relayOversizedReplyDropped = false
                 relayMismatchedDnsReplyDropped = false
@@ -292,18 +293,25 @@ class NetGuardProbeService : VpnService() {
             if (!relayEnabled || gate.inspect(frame, length).flow != flow) return
             val peer = if (ipv6) relayIpv6Peer else relayDestination
             // The IPv6 observer runs on device loopback. Only the host relay needs an Android upstream.
-            val upstream = if (ipv6) null else relayIpv4Upstreams.firstOrNull() ?: return
+            val upstream = if (ipv6) null else relayIpv4Upstreams.firstOrNull() ?: run {
+                relayStage = "no upstream route"
+                return
+            }
             val isAuthorized = { gate.inspect(frame, length).flow == flow &&
                 (upstream == null || upstream in relayIpv4Upstreams) }
             val protectedSocket = try {
                 outbound.acquire(flow) {
+                    relayStage = "opening protected socket"
                     if (upstream == null) NetGuardUdpTransport.open(peer, 350, isAuthorized, ::protect)
                     else NetGuardUdpTransport.open(peer, 350, isAuthorized, ::protect) { candidate ->
+                        relayStage = "binding upstream"
                         upstream.bindSocket(candidate)
+                        relayStage = "upstream bound"
                         true
                     }
                 }
-            } catch (_: IOException) {
+            } catch (failure: IOException) {
+                relayStage = "open failed: ${failure.javaClass.simpleName}"
                 null
             } ?: return
             val sent = try {
@@ -312,11 +320,13 @@ class NetGuardProbeService : VpnService() {
                 false
             }
             if (!sent) {
+                relayStage = "send denied or failed"
                 outbound.retireWhere { it == flow }
                 return
             }
             relayOutboundPayloadBytes += payloadLength
             relaySent = true
+            relayStage = "sent"
             protectedSocket
         }
         val expectedReply = when {
@@ -332,8 +342,10 @@ class NetGuardProbeService : VpnService() {
                 return
             }
         } catch (_: SocketTimeoutException) {
+            relayStage = "upstream reply timeout"
             return
         } catch (_: IOException) {
+            relayStage = "upstream socket closed"
             synchronized(relayLock) {
                 if (outbound.isCurrent(flow, socket)) outbound.retireWhere { it == flow }
             }
@@ -355,10 +367,14 @@ class NetGuardProbeService : VpnService() {
                 expireRelayIfNeeded()
                 if (!relayEnabled || tunnel !== descriptor || !outbound.isCurrent(flow, socket) ||
                     gate.inspect(frame, length).flow != flow
-                ) return
+                ) {
+                    relayStage = "reply authorization ended"
+                    return
+                }
                 val response = NetGuardUdpPacket.reply(flow.tuple, reply, RELAY_MTU) ?: return
                 try {
                     AndroidNetGuardTun.writeFrame(descriptor.fileDescriptor, response, RELAY_MTU)
+                    relayStage = "reply reinjected"
                 } finally {
                     response.fill(0)
                 }
@@ -404,6 +420,7 @@ class NetGuardProbeService : VpnService() {
         }
         if (!relayUsesLease) probePolicy.revokeAllTemporaryAuthorizations()
         relaySent = false
+        relayStage = "lease requested"
         relayExpired = false
         relayUpstreamLeaseRevoked = false
         relayIdleFlowRetired = false
@@ -572,6 +589,7 @@ class NetGuardProbeService : VpnService() {
         @JvmField @Volatile var relayOversizedReplyDropped = false
         @JvmField @Volatile var relayMismatchedDnsReplyDropped = false
         @JvmField @Volatile var relaySent = false
+        @JvmField @Volatile var relayStage = "inactive"
         @JvmField @Volatile var relayOutboundPayloadBytes = 0L
         @JvmField @Volatile var relayRevoked = false
         @JvmField @Volatile var relayPolicyUpdateRejected = false

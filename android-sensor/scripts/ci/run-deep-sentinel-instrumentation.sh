@@ -34,6 +34,11 @@ timeout --kill-after=20s 8m gradle --no-daemon --stacktrace "-PnetGuardFixtureAa
   -PdeepSentinelExcludeCredentialFixture \
   :netguard-fixture:installCompetitor :netguard-fixture:assembleManagedVpn :app:connectedDebugAndroidTest :netguard-fixture:connectedDebugAndroidTest
 result=$?
+for phase in forwarded dns-ipv4 leased leased-peer survivor tcp-host-forwarded tcp-host-closed; do
+  observed=no
+  [ ! -f "$fixture_dir/$phase" ] || observed=yes
+  printf '%s %s\n' "$phase" "$observed"
+done > "$results_dir/netguard-host-observations.txt"
 if [ ! -f "$fixture_dir/tcp-host-forwarded" ] || [ ! -f "$fixture_dir/tcp-host-closed" ]; then
   echo "The TCP host observer did not verify the bound exchange and stream closure." >&2
   result=1

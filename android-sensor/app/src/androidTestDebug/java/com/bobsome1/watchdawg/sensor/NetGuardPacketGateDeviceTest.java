@@ -395,6 +395,7 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
         do {
             sender.send(new DatagramPacket(probe, probe.length));
             try {
+                reply.setLength(reply.getData().length);
                 sender.receive(reply);
                 if (!Arrays.equals(expectedReply, Arrays.copyOf(reply.getData(), reply.getLength()))) continue;
                 assertTrue("Allowed flow must send through a protected socket", NetGuardProbeService.relaySent);
@@ -403,7 +404,11 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
                 // Wait for the emulator's VPN route and protected socket to be usable.
             }
         } while (SystemClock.elapsedRealtime() < deadline);
-        fail("The reply must return through the debug VPN to the client for " + marker);
+        fail("The reply must return through the debug VPN to the client for " + marker
+                + " (policy " + NetGuardProbeService.lastDecision
+                + ", relay " + NetGuardProbeService.relayStage
+                + ", lease active " + NetGuardProbeService.relayLeaseStarted
+                + ", upstream revoked " + NetGuardProbeService.relayUpstreamLeaseRevoked + ")");
     }
 
     private static void assertRelayDenied(DatagramSocket sender, String marker) throws Exception {
