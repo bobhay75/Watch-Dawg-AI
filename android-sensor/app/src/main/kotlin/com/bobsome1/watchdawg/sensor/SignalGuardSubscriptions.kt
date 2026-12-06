@@ -12,7 +12,8 @@ internal data class SignalGuardSubscriptions(
 
     fun changeSince(previous: SignalGuardSubscriptions?): Change? = when {
         previous == null -> null
-        active != previous.active || embedded != previous.embedded -> Change.COUNTS
+        active != previous.active -> Change.COUNTS
+        embedded != null && previous.embedded != null && embedded != previous.embedded -> Change.COUNTS
         assignments != null && previous.assignments != null && assignments != previous.assignments -> Change.ASSIGNMENT
         else -> null
     }

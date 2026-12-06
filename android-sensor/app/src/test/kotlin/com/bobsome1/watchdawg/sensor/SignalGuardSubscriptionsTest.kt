@@ -2,6 +2,7 @@ package com.bobsome1.watchdawg.sensor
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -29,5 +30,15 @@ class SignalGuardSubscriptionsTest {
         assertEquals(expected, SignalGuardSubscriptions(2, 1, setOf(second, first)).describe(previous))
         assertEquals(expected, SignalGuardSubscriptions(2, 1, null).describe(previous))
         assertTrue(SignalGuardSubscriptions(1, 1, setOf(second)).describe(previous).contains("different counts"))
+    }
+
+    @Test
+    fun missingEsimCountIsNotEvidenceOfAChange() {
+        val known = SignalGuardSubscriptions(2, 1, setOf(first, second))
+        val missing = known.copy(embedded = null)
+        assertNull(missing.changeSince(known))
+        assertNull(known.changeSince(missing))
+        assertEquals(SignalGuardSubscriptions.Change.COUNTS, known.copy(embedded = 0).changeSince(known))
+        assertEquals(SignalGuardSubscriptions.Change.COUNTS, missing.copy(active = 1).changeSince(known))
     }
 }
