@@ -23,3 +23,5 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as listener:
             (result_dir / phase).touch()
             if phase in {"before", "active", "after"}:
                 listener.sendto(packet, peer)
+            elif phase == "forwarded":
+                listener.sendto(b"NETGUARD-RETURN", peer)

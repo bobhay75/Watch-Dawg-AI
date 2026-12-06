@@ -15,7 +15,9 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 
 @SuppressWarnings("deprecation")
 public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationTestCase2<DeepSentinelActivity> {
@@ -69,12 +71,24 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
             vpn.bindSocket(sender);
             sender.connect(target, NetGuardProbeService.RELAY_PORT);
             byte[] allowed = "NETGUARD-FORWARDED".getBytes(StandardCharsets.US_ASCII);
+            byte[] expectedReply = "NETGUARD-RETURN".getBytes(StandardCharsets.US_ASCII);
+            DatagramPacket reply = new DatagramPacket(new byte[64], 64);
+            sender.setSoTimeout(450);
+            boolean gotReply = false;
             long deadline = SystemClock.elapsedRealtime() + 5000;
             do {
                 sender.send(new DatagramPacket(allowed, allowed.length));
-                SystemClock.sleep(100);
-            } while (!NetGuardProbeService.relaySent && SystemClock.elapsedRealtime() < deadline);
+                try {
+                    sender.receive(reply);
+                    assertTrue("The client must receive the synthetic host reply",
+                            Arrays.equals(expectedReply, Arrays.copyOf(reply.getData(), reply.getLength())));
+                    gotReply = true;
+                } catch (SocketTimeoutException expectedTimeout) {
+                    // Wait for the emulator's VPN route and protected socket to be usable.
+                }
+            } while (!gotReply && SystemClock.elapsedRealtime() < deadline);
             assertTrue("Allowed flow must send through a protected socket", NetGuardProbeService.relaySent);
+            assertTrue("The reply must return through the debug VPN to the client", gotReply);
 
             getInstrumentation().runOnMainSync(() -> activity.startService(
                     new Intent(service).setAction(NetGuardProbeService.REVOKE_RELAY)));
