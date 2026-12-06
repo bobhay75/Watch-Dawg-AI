@@ -118,10 +118,16 @@ jobs:
             printf 'branch_commit=%s\n' "$BRANCH_COMMIT"
             printf 'artifact_status=unsigned-build-validation\n'
           } > "$evidence_dir/BUILD-ORIGIN"
+          git -C "$(git rev-parse --show-toplevel)" -c tar.umask=0022 \
+            archive --format=tar --prefix=watch-dawg-deep-sentinel/ HEAD \
+            | gzip -n -9 > "$evidence_dir/watch-dawg-deep-sentinel-source.tar.gz"
+          tar -tzf "$evidence_dir/watch-dawg-deep-sentinel-source.tar.gz" \
+            | grep -Fx 'watch-dawg-deep-sentinel/android-sensor/app/build.gradle.kts' >/dev/null
           sha256sum \
             outputs/apk/release/app-release-unsigned.apk \
             outputs/bundle/release/app-release.aab \
-            "$evidence_dir/release-sbom.json" > "$evidence_dir/RELEASE-BUILD-SHA256SUMS"
+            "$evidence_dir/release-sbom.json" \
+            "$evidence_dir/watch-dawg-deep-sentinel-source.tar.gz" > "$evidence_dir/RELEASE-BUILD-SHA256SUMS"
           sha256sum -c "$evidence_dir/RELEASE-BUILD-SHA256SUMS"
       - name: Upload Android release dependency inventory
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
