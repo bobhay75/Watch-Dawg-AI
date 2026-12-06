@@ -49,3 +49,16 @@ Managed restrictions must be implemented and verified one API at a time under An
 ## Reporting and release
 
 Report vulnerabilities through the repository's [security policy](https://github.com/bobhay75/Watch-Dawg-AI/security/policy). The current preview page is noindex and no production site or release artifact is published by this implementation. Release requires a reviewed threat model, privacy disclosures, signed APK/AAB, SBOM, checksums, versioned source, tested rollback, physical-device acceptance and verified staged deployment. Current gate status is maintained in [the execution ledger](DEEP-SENTINEL-EXECUTION.md).
+
+## Android artifact signature verification
+
+Run the release signature verifier against the exact APK and App Bundle intended for distribution. Supply both expected signing certificate SHA-256 fingerprints from an independently approved source. Separate pins support a different App Bundle upload certificate. Verify before publishing checksums or uploading the release artifacts.
+
+```sh
+APKSIGNER=/path/to/android-sdk/build-tools/35.0.0/apksigner \
+  bash android-sensor/scripts/ci/verify-signed-release.sh \
+  /path/to/release.apk /path/to/release.aab \
+  "$APK_CERT_SHA256" "$AAB_CERT_SHA256"
+```
+
+The verifier uses Android's APK verifier, checks that every App Bundle payload entry has the pinned signer, and checks both archives for fixture code. It requires JDK 17 or newer and Python 3. The verifier reads public certificates and artifacts only.
