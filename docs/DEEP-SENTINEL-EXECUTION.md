@@ -17,6 +17,8 @@
 - First implementation milestone is published to the PR branch as `126628e8c211b6d39f02009b7eb8b7914b48704b`. Local Git push was unavailable because no CLI credential is configured; the same tree was published with the connected GitHub Git-data API after verifying the expected branch head.
 - On that commit, GitHub Actions `reference-tests`, `node`, `python`, `evidence`, and repository `test` checks completed successfully. Repository `operations-recovery` and `backend-integration` checks were still running at the last check. These are repository-wide checks, not Android enforcement validation.
 - The follow-up workflow job reported a failure in the existing operations-recovery image scan: the pinned TLS proxy base still contained `busybox`/`ssl_client` 1.37.0-r31 and `libcrypto3`/`libssl3` 3.5.9-r0 even though the scanner reported fixes at 1.37.0-r32 and 3.5.10-r0. The proxy Dockerfile now requests those exact scanner-reported fixed versions; this remediation is awaiting a Docker build and rescan in CI.
+- The Android regression job completed successfully on `e4b70a0d9502451d75b497ca12082b15db4285b9`: Android unit tests, lint, and debug APK assembly all passed for the existing `android-sensor` app. This does not validate Deep Sentinel Android code, which has not yet been added.
+- The same repository-wide run failed the backend container scan. Trivy reported fixed-version findings for Debian `libssl3t64`, `openssl`, `openssl-provider-legacy`, and `libzstd1`; the backend Dockerfile now requests the scanner-reported fixed versions, awaiting CI build and rescan. The scan also reported unfixed high findings, so that gate may remain blocked after the fixed-version updates.
 
 ## Completed in this work session
 
@@ -32,6 +34,8 @@
 10. Published the validated files to PR #38 at commit `126628e8c211b6d39f02009b7eb8b7914b48704b`; the PR remains open and draft.
 11. Added an Android regression job to the Deep Sentinel workflow. It will run existing Android unit tests, lint, and debug assembly on the next PR commit; no Android checks have run yet.
 12. Investigated the CI failure to its TLS proxy image scan and pinned the listed vulnerable Alpine packages to the fixed versions reported in the workflow log. Docker build and scan verification are pending CI.
+13. Confirmed the existing Android app passes CI unit tests, lint, and debug assembly; this is only a baseline check.
+14. Investigated the backend image scan failure and added updates/version assertions for the fixed Debian packages reported by Trivy. CI validation is pending; additional unfixed high findings remain in the report.
 
 The new correlation tests and CI workflow passed GitHub Actions reference tests at commit `126628e8c211b6d39f02009b7eb8b7914b48704b`. The new Android regression job has not run yet. No native capability is implemented by these reference modules.
 
@@ -59,7 +63,7 @@ The new correlation tests and CI workflow passed GitHub Actions reference tests 
 
 ## Next action
 
-Publish the proxy package fix and inspect both Android regression and operations-recovery scan results. If those pass, add a separate native capability/status layer that reports only what Android APIs actually enforce. Do not merge or publish a product release until native build, security, device, and release gates pass.
+Publish the proxy and backend package fixes and inspect the rescan results. If checks pass, add a separate native capability/status layer that reports only what Android APIs actually enforce. Investigate any remaining unfixed high findings before release. Do not merge or publish a product release until native build, security, device, and release gates pass.
 
 ## Release gates not yet passed
 
