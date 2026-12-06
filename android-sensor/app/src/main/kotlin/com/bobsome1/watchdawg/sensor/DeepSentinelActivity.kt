@@ -14,6 +14,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.provider.Telephony
+import android.telecom.TelecomManager
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityManager
 import android.widget.Button
@@ -132,6 +134,8 @@ class DeepSentinelActivity : Activity() {
         content.line("Active device administrators · " + observe {
             "Monitoring only · ${adminCount()} reported"
         })
+        content.button("Review remote-access posture") { showRemoteAccessPosture() }
+        content.button("Review default communication apps") { showCommunicationPosture() }
         content.button("Refresh security posture") { showDashboard() }
         content.button("Lock dashboard") { lockDashboard() }
         content.button("Open Android accessibility settings") {
@@ -172,19 +176,75 @@ class DeepSentinelActivity : Activity() {
         content.line("MicLock · Unsupported\nMicrophone access control is unavailable.")
         content.line("MirrorLock · Unverified\nThis screen requests Android secure-window protection. " +
             "System-wide capture detection is unsupported.")
-        content.line("GhostWatch · Monitoring only\nPosture counts above show Android-reported configuration. " +
-            "An enabled service or administrator can be legitimate.")
-        content.line("SignalGuard · Unsupported\nSIM and call-forwarding monitoring are unavailable.")
+        content.line("GhostWatch · Monitoring only\nReview accessibility, administrator and debugging posture.")
+        content.line("SignalGuard · Monitoring only\nReview default phone and messaging apps. " +
+            "SIM and call-forwarding monitoring are unavailable.")
         content.line("NetGuard · Disabled\nThis build has no local VPN firewall.")
         content.line("GeoLock · Unsupported\nLocation access control is unavailable.")
         content.line("BlackBox · Unverified\nOwner-triggered posture evidence. Device validation is pending.")
         content.line("Deadbolt · Disabled\nEmergency lockdown is unavailable.")
     }
 
-    private fun accessibilityCount() = getSystemService(AccessibilityManager::class.java)
-        .getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK).size
+    private fun showRemoteAccessPosture() {
+        if (!isUnlocked()) return
+        val content = screen()
+        content.heading("Remote-access posture")
+        content.line("Monitoring only. Android reports these settings for the current user. " +
+            "Services and administrators can support legitimate accessibility or management.")
+        content.heading("Enabled accessibility services")
+        content.line(observe {
+            enabledAccessibilityServices().sortedBy { it.id }.joinToString("\n\n") { service ->
+                val capabilities = mutableListOf<String>()
+                if (service.capabilities and AccessibilityServiceInfo.CAPABILITY_CAN_RETRIEVE_WINDOW_CONTENT != 0) {
+                    capabilities.add("Can retrieve window content")
+                }
+                if (service.capabilities and AccessibilityServiceInfo.CAPABILITY_CAN_PERFORM_GESTURES != 0) {
+                    capabilities.add("Can perform gestures")
+                }
+                listOf(service.id).plus(capabilities).joinToString("\n")
+            }.ifEmpty { "Android reports no enabled services." }
+        })
+        content.heading("Active device administrators")
+        content.line(observe {
+            activeAdmins().map { it.flattenToShortString() }.sorted().joinToString("\n")
+                .ifEmpty { "Android reports no active administrators." }
+        })
+        content.heading("Debugging settings")
+        content.line("Developer options · " + readGlobalToggle(Settings.Global.DEVELOPMENT_SETTINGS_ENABLED))
+        content.line("ADB debugging setting · " + readGlobalToggle(Settings.Global.ADB_ENABLED))
+        content.button("Return to dashboard") { showDashboard() }
+    }
 
-    private fun adminCount() = getSystemService(DevicePolicyManager::class.java).activeAdmins.orEmpty().size
+    private fun showCommunicationPosture() {
+        if (!isUnlocked()) return
+        val content = screen()
+        content.heading("Default communication apps")
+        content.line("Monitoring only. Default app assignments come from Android for this user. " +
+            "This review reads no calls or messages.")
+        content.line("Phone app · " + observe {
+            getSystemService(TelecomManager::class.java)?.defaultDialerPackage ?: "Unverified · Not reported"
+        })
+        content.line("Messaging app · " + observe { Telephony.Sms.getDefaultSmsPackage(this) ?: "Unverified · Not reported" })
+        content.line("Carrier forwarding, linked devices and independent modem activity · Unsupported")
+        content.button("Return to dashboard") { showDashboard() }
+    }
+
+    private fun readGlobalToggle(setting: String) = observe {
+        when (Settings.Global.getString(contentResolver, setting)) {
+            "1" -> "Enabled"
+            "0" -> "Disabled"
+            else -> "Unverified · Not reported"
+        }
+    }
+
+    private fun enabledAccessibilityServices() = getSystemService(AccessibilityManager::class.java)
+        .getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+
+    private fun activeAdmins() = getSystemService(DevicePolicyManager::class.java).activeAdmins.orEmpty()
+
+    private fun accessibilityCount() = enabledAccessibilityServices().size
+
+    private fun adminCount() = activeAdmins().size
 
     private fun readPosture() = DeepSentinelEvidence.Posture(
         getSystemService(KeyguardManager::class.java).isDeviceSecure,
