@@ -192,8 +192,11 @@ and license paths in that source tree.
 | YAML | `0c82efd10dc67b9e7f159d2c7f5d1dc3c1b5bc11` | `third-part/yaml/LICENSE` |
 
 The Android makefile provides the source dependency inventory. The AAR's
-checksum identifies the prebuilt archive used in testing. Reproducing its
-native binaries from the pinned source remains a separate verification step.
+checksum identifies the prebuilt archive used in testing. Two local builds
+using Android NDK r27d produced all four ABIs. The local binaries matched
+one another and the AAR binaries byte for byte outside their 20-byte GNU
+build IDs. Exact binary reproducibility and physical load testing remain
+unverified.
 
 The pinned source contains MIT terms for the tunnel, its core, the task
 system, and the YAML library, plus BSD three-clause terms for lwIP.
