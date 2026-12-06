@@ -21,7 +21,9 @@ import android.util.Log
 import com.bobsome1.watchdawg.sensor.NetGuardVpnStartRequest.Status
 import com.bobsome1.watchdawg.netguard.AndroidUpstreamRoute
 import java.io.IOException
+import java.net.DatagramSocket
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 
@@ -88,22 +90,20 @@ class NetGuardOwnerVpnService : VpnService() {
             NetGuardVpnStartRequest.resetTraffic()
             tunnel = descriptor
             observeUpstream(descriptor, upstream)
-            NetGuardVpnStartRequest.probeTarget = policy.previewProbeDestination(packageName)?.let {
-                NetGuardVpnStartRequest.ProbeTarget(it)
+            val vpnReady = {
+                tunnel === descriptor && generation == NetGuardPolicyTrust.policyChangeGeneration &&
+                    AndroidVpnPosture.read(connectivity) == AndroidVpnPosture.VPN
+            }
+            NetGuardVpnStartRequest.probeTarget = policy.previewProbeRule(packageName)?.let { rule ->
+                val authorizer: ((DatagramSocket, () -> Boolean) -> AutoCloseable?)? =
+                    if (rule.requireUdpLease) { socket, ownerStillAuthorized ->
+                        authorizeProbeSocket(socket, rule, policy, identity, vpnReady, ownerStillAuthorized)
+                    } else null
+                NetGuardVpnStartRequest.ProbeTarget(rule.destination, authorizer)
             }
             report(Status.OPEN)
             val gate = NetGuardPacketGate(identity, policy,
-                isVpnReady = {
-                    tunnel === descriptor && generation == NetGuardPolicyTrust.policyChangeGeneration &&
-                        AndroidVpnPosture.read(connectivity) == AndroidVpnPosture.VPN
-                },
-                isDeviceUnlocked = ::ownerAvailable,
-                isForeground = {
-                    val state = ActivityManager.RunningAppProcessInfo()
-                    ActivityManager.getMyMemoryState(state)
-                    state.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
-                },
-            )
+                isVpnReady = vpnReady, isDeviceUnlocked = ::ownerAvailable, isForeground = { appIsForeground() })
             Thread({ runTunnel(descriptor, upstream, gate, generation) }, "NetGuard-preview").start()
         } catch (error: Exception) {
             closeTunnel()
@@ -140,6 +140,43 @@ class NetGuardOwnerVpnService : VpnService() {
         getSystemService(PowerManager::class.java).isInteractive &&
             !getSystemService(KeyguardManager::class.java).isDeviceLocked &&
             !DeepSentinelActivity.deadboltActive(this)
+
+    private fun appIsForeground(): Boolean {
+        val state = ActivityManager.RunningAppProcessInfo()
+        ActivityManager.getMyMemoryState(state)
+        return state.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+    }
+
+    private fun authorizeProbeSocket(
+        socket: DatagramSocket,
+        rule: NetGuardRule,
+        policy: NetGuardPolicy,
+        identity: AndroidNetGuardIdentitySource,
+        vpnReady: () -> Boolean,
+        ownerStillAuthorized: () -> Boolean,
+    ): AutoCloseable? = synchronized(lock) {
+        val local = socket.localSocketAddress as? InetSocketAddress ?: return null
+        val remote = socket.remoteSocketAddress as? InetSocketAddress ?: return null
+        val destination = rule.destination
+        val expectedAddress = NetGuardIpLiteral.parse(destination.address, destination.ipVersion) ?: return null
+        val localAddress = local.address.hostAddress ?: return null
+        val endpoint = NetGuardLocalEndpoint(localAddress, local.port)
+        if (remote.address != expectedAddress || remote.port != destination.port) return null
+        val uid = identity.ownerUid(NetGuardSocketTuple(destination.protocolNumber, local, remote))
+        if (uid != rule.app.uid || identity.hasAmbiguousUid(uid) || identity.identityForUid(uid) != rule.app) return null
+        if (!policy.authorizeTemporarily(rule.app, destination, PROBE_LEASE_MILLIS,
+                ownerAuthenticated = ownerStillAuthorized(), deviceUnlocked = ownerAvailable(),
+                appForeground = appIsForeground(), vpnReady = vpnReady(), localEndpoint = endpoint)
+        ) return null
+        AutoCloseable {
+            synchronized(lock) {
+                policy.revokeTemporaryFlow(rule.app, destination, endpoint)
+                activeSockets.entries.firstOrNull { (flow, _) ->
+                    flow.app == rule.app && flow.tuple.local == endpoint && flow.tuple.remote == destination
+                }?.value?.socket?.close()
+            }
+        }
+    }
 
     private fun runTunnel(descriptor: ParcelFileDescriptor, upstream: Network, gate: NetGuardPacketGate,
         generation: Long) {
@@ -352,6 +389,7 @@ class NetGuardOwnerVpnService : VpnService() {
         const val NOTIFICATION_ID = 2
         const val MAX_PARALLEL_EXCHANGES = 2
         const val UPSTREAM_TIMEOUT_MILLIS = 350
+        const val PROBE_LEASE_MILLIS = 3_000L
         const val MTU = 1500
     }
 }

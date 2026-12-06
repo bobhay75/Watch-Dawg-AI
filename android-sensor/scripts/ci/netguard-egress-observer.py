@@ -129,9 +129,15 @@ with (
             36: "owner-vpn-upstream-lost",
             37: "owner-vpn-upstream-restored",
             40: "owner-vpn-capacity-leak",
+            41: "owner-vpn-before-lease",
+            42: "owner-vpn-after-lease",
         }.get(len(packet))
         if len(packet) == 32 and packet.startswith(b"WATCHDAWG-UDP-1:"):
             (result_dir / "owner-vpn-dashboard-probe").touch()
+            listener.sendto(packet, peer)
+            continue
+        if len(packet) == 32 and packet.startswith(b"WATCHDAWG-LEASE:"):
+            (result_dir / "owner-vpn-leased-probe").touch()
             listener.sendto(packet, peer)
             continue
         if binary_phase and packet[0] == 0:

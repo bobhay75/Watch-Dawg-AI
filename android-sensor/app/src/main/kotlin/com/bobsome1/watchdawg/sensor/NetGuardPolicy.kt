@@ -104,16 +104,14 @@ internal class NetGuardPolicy(
         }.toSet())
     }
 
-    /** A preview can offer a probe when one exact approved non-DNS UDP peer is unambiguous. */
+    /** A preview can offer a probe when one exact signed non-DNS UDP peer is unambiguous. */
     @Synchronized
-    fun previewProbeDestination(packageName: String): NetGuardDestination? {
+    fun previewProbeRule(packageName: String): NetGuardRule? {
         if (signedRevision == 0L) return null
-        return rules.mapNotNull { rule ->
-            rule.destination.takeIf {
-                rule.app.packageName == packageName && it.protocolNumber == UDP &&
-                    !it.requiresDnsPolicy() && !rule.requireUdpLease
-            }
-        }.distinct().singleOrNull()
+        return rules.singleOrNull { rule ->
+            rule.app.packageName == packageName && rule.destination.protocolNumber == UDP &&
+                !rule.destination.requiresDnsPolicy()
+        }
     }
 
     init {

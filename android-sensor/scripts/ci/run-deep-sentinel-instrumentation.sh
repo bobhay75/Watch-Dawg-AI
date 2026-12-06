@@ -229,6 +229,14 @@ if [ "$result" -eq 0 ]; then
       printf 'Approved and mismatched-reply DNS fixtures reached the host. Denied-name DNS absent.\n' \
         >> "$results_dir/netguard-owner-host.txt"
     fi
+    if [ ! -f "$fixture_dir/owner-vpn-leased-probe" ] || [ -f "$fixture_dir/owner-vpn-before-lease" ] ||
+       [ -f "$fixture_dir/owner-vpn-after-lease" ]; then
+      echo "The host did not observe the expected socket-specific VPN lease behavior." >&2
+      result=1
+    else
+      printf 'The host observed the owner-authorized UDP probe and neither unleased attempt.\n' \
+        >> "$results_dir/netguard-owner-host.txt"
+    fi
     if ! timeout 30s adb shell pm revoke --user 0 com.bobsome1.watchdawg.sensor android.permission.READ_PHONE_STATE; then
       echo "Could not revoke the disposable SIM review grant." >&2
       result=1

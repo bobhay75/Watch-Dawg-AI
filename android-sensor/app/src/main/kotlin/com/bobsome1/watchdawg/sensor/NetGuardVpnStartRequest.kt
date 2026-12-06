@@ -1,6 +1,7 @@
 package com.bobsome1.watchdawg.sensor
 
 import android.os.SystemClock
+import java.net.DatagramSocket
 import java.util.UUID
 
 /** Process-local handoff from the authenticated dashboard to the private preview service. */
@@ -29,7 +30,10 @@ internal object NetGuardVpnStartRequest {
         val busyDrops: Long = 0,
     )
 
-    class ProbeTarget(val destination: NetGuardDestination) {
+    class ProbeTarget(
+        val destination: NetGuardDestination,
+        val requestLease: ((DatagramSocket, () -> Boolean) -> AutoCloseable?)? = null,
+    ) {
         // The target exists only when the policy has one non-DNS UDP peer for this app.
         val deniedPort = if (destination.port == 25183) 25184 else 25183
     }

@@ -646,7 +646,7 @@ public final class DeepSentinelActivityTest
             Long previousRevision = trust.stagedRevision();
             awaitDashboardText(activity, "Recover staged VPN policy");
             tapDashboardButton(activity, "Recover staged VPN policy");
-            setPolicyField(activity, "New minimum policy revision", "44");
+            setPolicyField(activity, "New minimum policy revision", "45");
             tapDashboardButton(activity, "Review policy recovery");
             clickDialogButton(ui, "Cancel");
             assertEquals(previousRevision, trust.stagedRevision());
@@ -777,6 +777,7 @@ public final class DeepSentinelActivityTest
                                     == NetGuardVpnStartRequest.Status.CLOSED;
                         });
             }
+            verifyLeasedOwnerProbe(activity, ui, connectivity, keys, owner);
         } finally {
             if (NetGuardVpnStartRequest.INSTANCE.getStatus().getTunnelOpened()) {
                 getInstrumentation().runOnMainSync(() -> activity.startService(
@@ -784,6 +785,55 @@ public final class DeepSentinelActivityTest
             }
             runShell(ui, "cmd appops set --user 0 " + activity.getPackageName() + " ACTIVATE_VPN default");
         }
+    }
+
+    private void verifyLeasedOwnerProbe(DeepSentinelActivity activity, UiAutomation ui,
+            ConnectivityManager connectivity, KeyPair keys, NetGuardAppIdentity owner) throws Exception {
+        await("Android must restore a physical network after the first preview stops",
+                () -> AndroidVpnPosture.read(connectivity) == AndroidVpnPosture.NON_VPN);
+        tapDashboardButton(activity, "Return to network activity");
+        tapDashboardButton(activity, "Review NetGuard policy signer");
+        awaitDashboardText(activity, "Disabled · VPN preview tunnel is closed");
+        NetGuardRule leased = new NetGuardRule(owner, new NetGuardDestination(4, "10.0.2.2", 17, 51883),
+                false, java.util.Collections.emptySet(), false, true);
+        byte[] payload = NetGuardPolicy.Companion.signedPayload(44L, java.util.Collections.singletonList(leased));
+        tapDashboardButton(activity, "Import signed NetGuard rules");
+        setPolicyField(activity, "Signed policy JSON", new String(payload, StandardCharsets.UTF_8));
+        setPolicyField(activity, "Base64 signature",
+                java.util.Base64.getEncoder().encodeToString(signPolicyBytes(keys, payload)));
+        tapDashboardButton(activity, "Review policy import");
+        clickDialogButton(ui, "Import policy");
+        awaitDashboardText(activity, "Verified staged policy revision 44");
+        assertNull("Android consent should remain in effect until the fixture revokes it", VpnService.prepare(activity));
+        tapDashboardButton(activity, "Review limited VPN preview");
+        clickDialogButton(ui, "Request VPN access");
+        await("The owner-authorized leased preview must activate",
+                () -> AndroidVpnPosture.read(connectivity) == AndroidVpnPosture.VPN);
+        Network vpn = connectivity.getActiveNetwork();
+        assertNotNull(vpn);
+        try (DatagramSocket unleased = new DatagramSocket()) {
+            vpn.bindSocket(unleased);
+            unleased.connect(InetAddress.getByName("10.0.2.2"), 51883);
+            long denied = NetGuardVpnStartRequest.INSTANCE.getTraffic().getPolicyDeniedFrames();
+            assertNoOwnerUdpReply(unleased, new byte[41]);
+            await("The unleased test flow must reach the policy and be denied",
+                    () -> NetGuardVpnStartRequest.INSTANCE.getTraffic().getPolicyDeniedFrames() > denied);
+            tapDashboardButton(activity, "Return to network activity");
+            awaitDashboardText(activity, "Authorize one VPN test datagram");
+            tapDashboardButton(activity, "Authorize one VPN test datagram");
+            clickDialogButton(ui, "Send test datagram");
+            awaitDashboardText(activity, "VPN test reply matched.");
+            assertEquals("Exactly the authorized socket must have forwarded a datagram",
+                    1L, NetGuardVpnStartRequest.INSTANCE.getTraffic().getForwardedDatagrams());
+            assertNoOwnerUdpReply(unleased, new byte[42]);
+            assertEquals("The unleased flow must still be denied after the approved test",
+                    1L, NetGuardVpnStartRequest.INSTANCE.getTraffic().getForwardedDatagrams());
+        }
+        tapDashboardButton(activity, "Review NetGuard policy signer");
+        awaitDashboardText(activity, "Verified staged policy revision 44");
+        tapDashboardButton(activity, "Stop VPN preview");
+        await("The leased preview must release its Android VPN",
+                () -> connectivity.getNetworkCapabilities(vpn) == null);
     }
 
     private void verifyParallelOwnerExchanges(Network vpn) throws Exception {
@@ -878,7 +928,7 @@ public final class DeepSentinelActivityTest
         try {
             client.send(new DatagramPacket(payload, payload.length));
             client.receive(new DatagramPacket(new byte[64], 64));
-            fail("A lost pinned upstream must prevent fallback and VPN reply");
+            fail("The unapproved datagram must not produce a VPN reply");
         } catch (SocketTimeoutException | SocketException expected) {
             // The independent host checks for leakage even if the bound client route is unavailable.
         }
