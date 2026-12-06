@@ -4,6 +4,7 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.SocketTimeoutException
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -130,6 +131,29 @@ class NetGuardUdpTransportTest {
                 assertArrayEquals(payload, inbound.data.copyOf(inbound.length))
                 peer.send(DatagramPacket(payload, payload.size, inbound.socketAddress))
                 assertArrayEquals(payload, NetGuardUdpTransport.receive(it, payload.size))
+            }
+        }
+    }
+
+    @Test
+    fun sendsOnlyTheAuthorizedSliceToTheExactConnectedPeer() {
+        val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+        DatagramSocket(0, loopback).use { observer ->
+            observer.soTimeout = 150
+            val target = destination.copy(port = observer.localPort)
+            val otherPort = if (target.port == 65535) target.port - 1 else target.port + 1
+            val bytes = byteArrayOf(99, 1, 2, 3, 88)
+            checkNotNull(NetGuardUdpTransport.open(target, 200, { true }) { true }).use { socket ->
+                assertFalse(NetGuardUdpTransport.send(socket, target, bytes, 1, 3) { false })
+                assertFalse(NetGuardUdpTransport.send(socket, target.copy(port = otherPort), bytes, 1, 3) { true })
+                assertFalse(NetGuardUdpTransport.send(socket, target, bytes, Int.MAX_VALUE, 3) { true })
+                val packet = DatagramPacket(ByteArray(16), 16)
+                val denied = runCatching { observer.receive(packet) }.exceptionOrNull()
+                assertTrue("The observer must receive no denied payload", denied is SocketTimeoutException)
+                assertTrue(NetGuardUdpTransport.send(socket, target, bytes, 1, 3) { true })
+                observer.soTimeout = 1_000
+                observer.receive(packet)
+                assertArrayEquals(byteArrayOf(1, 2, 3), packet.data.copyOf(packet.length))
             }
         }
     }

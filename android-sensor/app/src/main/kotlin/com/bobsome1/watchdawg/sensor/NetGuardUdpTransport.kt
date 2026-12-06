@@ -12,10 +12,9 @@ internal object NetGuardUdpTransport {
         isAuthorized: () -> Boolean,
         protect: (DatagramSocket) -> Boolean,
     ): DatagramSocket? {
-        if (destination.protocolNumber != 17 || destination.port !in 1..65535 || timeoutMillis <= 0) return null
-        val address = NetGuardIpLiteral.parse(destination.address, destination.ipVersion) ?: return null
+        if (timeoutMillis <= 0) return null
+        val peer = peerAddress(destination) ?: return null
         if (!isAuthorized()) return null
-        val peer = InetSocketAddress(address, destination.port)
         val socket = DatagramSocket(null)
         try {
             if (!protect(socket) || socket.isClosed || socket.isBound || socket.isConnected || !isAuthorized()) {
@@ -33,6 +32,23 @@ internal object NetGuardUdpTransport {
             socket.close()
             throw error
         }
+    }
+
+    /** The caller serializes this send with policy and socket revocation. */
+    fun send(socket: DatagramSocket, destination: NetGuardDestination, packet: ByteArray, offset: Int,
+        length: Int, isAuthorized: () -> Boolean): Boolean {
+        val maxPayload = if (destination.ipVersion == 4) 65507 else 65527
+        if (offset < 0 || length !in 0..maxPayload || offset > packet.size - length) return false
+        val peer = peerAddress(destination) ?: return false
+        if (socket.isClosed || !socket.isConnected || socket.remoteSocketAddress != peer || !isAuthorized()) return false
+        socket.send(DatagramPacket(packet, offset, length, peer))
+        return true
+    }
+
+    private fun peerAddress(destination: NetGuardDestination): InetSocketAddress? {
+        if (destination.protocolNumber != 17 || destination.port !in 1..65535) return null
+        val address = NetGuardIpLiteral.parse(destination.address, destination.ipVersion) ?: return null
+        return InetSocketAddress(address, destination.port)
     }
 
     /** Discards a datagram that cannot fit without truncation. */

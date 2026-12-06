@@ -27,7 +27,6 @@ import android.system.StructPollfd
 import android.util.AtomicFile
 import java.io.File
 import java.io.IOException
-import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.SocketTimeoutException
 import java.security.KeyPair
@@ -282,21 +281,22 @@ class NetGuardProbeService : VpnService() {
         val socket = synchronized(relayLock) {
             expireRelayIfNeeded()
             if (!relayEnabled || gate.inspect(frame, length).flow != flow) return
+            val peer = if (ipv6) relayIpv6Peer else relayDestination
             val protectedSocket = try {
                 outbound.acquire(flow) {
-                    val peer = if (ipv6) relayIpv6Peer else relayDestination
                     NetGuardUdpTransport.open(peer, 350, { gate.inspect(frame, length).flow == flow }, ::protect)
                 }
             } catch (_: IOException) {
                 null
             } ?: return
-            if (gate.inspect(frame, length).flow != flow) {
-                outbound.retireWhere { it == flow }
-                return
-            }
-            try {
-                protectedSocket.send(DatagramPacket(frame, udpPayloadOffset, payloadLength))
+            val sent = try {
+                NetGuardUdpTransport.send(protectedSocket, peer, frame, udpPayloadOffset, payloadLength) {
+                    gate.inspect(frame, length).flow == flow
+                }
             } catch (_: IOException) {
+                false
+            }
+            if (!sent) {
                 outbound.retireWhere { it == flow }
                 return
             }
