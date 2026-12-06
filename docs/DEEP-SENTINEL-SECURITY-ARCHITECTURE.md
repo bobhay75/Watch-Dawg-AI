@@ -82,3 +82,24 @@ The preflight records Android build and security patch information and the insta
 The separately built `managedPreview` variant has its own application ID and a test-only Android device administrator. After an authorized test device is provisioned with this app as device owner, an Android credential unlocks the dashboard. The **Review Managed preview policies** screen lets the owner explicitly apply or clear the camera and screen-capture policies. Watch-Dawg reads back its own settings from Android after each change. The controls appear only when Android reports the exact Watch-Dawg administrator as active and device owner.
 
 To recover, unlock the dashboard, open **Review Managed preview policies**, and clear the applicable restrictions. Android policy settings can persist across an app restart. Managed preview controls are for authorized test devices pending Managed acceptance. The Consumer release archives exclude the preview administrator.
+
+### TCP tunnel dependency review
+
+The isolated fixture uses HEV Socks5 Tunnel 2.20.0 at upstream commit
+`75dbc1e9ace6c70d3d1b94df7c283efe1de7effc`. Its pinned Android AAR has SHA-256
+`ae8a2e96b80b4eccccd037805a4bb4a278090c89dbcae8bc6fcb7634e9a255b9`.
+The AAR declares a minimum of API 29. The Consumer dashboard declares API
+26. Any production integration must preserve the existing dashboard's
+Android version support or document a separately distributed VPN edition.
+
+The four bundled Android ABIs have 16 KiB ELF load-segment alignment and
+list only Android's libc, libm, and libdl as dynamic dependencies. This is
+static binary evidence. Android loader and package alignment still require
+testing on a 16 KiB device.
+
+The pinned source contains MIT terms for the tunnel, its core, the task
+system, and the YAML library, plus BSD three-clause terms for lwIP.
+Android build files carry Apache 2.0 notices. The downloaded AAR contains no
+standalone license files. Before any production packaging, inventory the
+complete pinned source notices and static dependencies, include applicable
+notices in distribution, and account for the native components in the SBOM.
