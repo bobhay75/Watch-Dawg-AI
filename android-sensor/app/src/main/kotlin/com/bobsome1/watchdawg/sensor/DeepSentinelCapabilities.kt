@@ -38,9 +38,12 @@ internal object DeepSentinelCapabilities {
             ),
             SentinelCapability(
                 "EyeLock", CapabilityState.MONITORING_ONLY,
-                "$sensorDetail The dashboard can also read the Android administrator camera policy.",
+                "$sensorDetail While open, the sensor review can show camera availability counts and Android’s administrator camera policy.",
             ),
-            SentinelCapability("MicLock", CapabilityState.MONITORING_ONLY, sensorDetail),
+            SentinelCapability(
+                "MicLock", CapabilityState.MONITORING_ONLY,
+                "$sensorDetail While open, the sensor review can show Android-visible recording configuration counts without identifying client apps."
+            ),
             SentinelCapability(
                 "MirrorLock",
                 if (secureWindowVerified) CapabilityState.ENFORCED else CapabilityState.ERROR,
@@ -96,7 +99,7 @@ internal object DeepSentinelCapabilities {
             !enrolled -> CapabilityState.DISABLED to
                 "Enroll this test installation as Android device owner to access policy controls."
             else -> CapabilityState.UNVERIFIED to
-                "Android confirms device-owner enrollment. Review camera, screen capture, and location sharing policies. Physical-device validation is pending."
+                "Android confirms device-owner enrollment. Review camera, screen capture, location sharing, and eligible apps’ microphone policies. Physical-device validation is pending."
         }
         return SentinelCapability("Managed tier", state, detail)
     }
