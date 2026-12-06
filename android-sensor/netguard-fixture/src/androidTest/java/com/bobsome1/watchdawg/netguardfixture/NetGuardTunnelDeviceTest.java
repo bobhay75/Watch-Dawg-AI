@@ -1,6 +1,7 @@
 package com.bobsome1.watchdawg.netguardfixture;
 
 import android.os.ParcelFileDescriptor;
+import android.os.SystemClock;
 import android.system.Os;
 import android.system.OsConstants;
 import android.system.StructPollfd;
@@ -16,6 +17,7 @@ import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Arrays;
@@ -39,8 +41,11 @@ public final class NetGuardTunnelDeviceTest extends InstrumentationTestCase {
                     + "4e4701000001000000000000076669787475726507696e76616c69640000010001");
     private static final byte[] DNS_NXDOMAIN = hex(
             "4e4781830001000000000000076669787475726507696e76616c69640000010001");
+    private static final int TCP_PORT = 5301;
+    private static final byte[] TCP_REQUEST = "fixture-tcp-request".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] TCP_REPLY = "fixture-tcp-response".getBytes(StandardCharsets.US_ASCII);
 
-    public void testDualStackUdpInAndroidProcess() throws Exception {
+    public void testDualStackTrafficInAndroidProcess() throws Exception {
         InetAddress loopback = InetAddress.getByAddress(new byte[] {127, 0, 0, 1});
         ExecutorService fixture = Executors.newSingleThreadExecutor();
         File config = File.createTempFile("netguard-fixture-", ".yml",
@@ -48,13 +53,15 @@ public final class NetGuardTunnelDeviceTest extends InstrumentationTestCase {
         FileDescriptor tunnel = new FileDescriptor();
         FileDescriptor peer = new FileDescriptor();
         Os.socketpair(OsConstants.AF_UNIX, OsConstants.SOCK_DGRAM, 0, tunnel, peer);
-        try (ServerSocket server = new ServerSocket(0, 3, loopback);
+        try (ServerSocket server = new ServerSocket(0, 5, loopback);
              ParcelFileDescriptor fd = ParcelFileDescriptor.dup(tunnel)) {
             server.setSoTimeout(TIMEOUT_MS);
             Future<?> socks = fixture.submit(() -> {
                 relay(server, loopback, IPV4_PACKET, 12, 16, 20, PAYLOAD);
                 relay(server, loopback, IPV6_PACKET, 8, 24, 40, PAYLOAD);
                 relay(server, loopback, DNS_QUERY_PACKET, 12, 16, 20, DNS_NXDOMAIN);
+                relayTcp(server, IPV4_PACKET, 16, 20);
+                relayTcp(server, IPV6_PACKET, 24, 40);
                 return null;
             });
             Files.write(config.toPath(), ("tunnel:\n  mtu: 1500\n  ipv4: 198.18.0.1\n"
@@ -66,6 +73,8 @@ public final class NetGuardTunnelDeviceTest extends InstrumentationTestCase {
                 roundTrip(peer, IPV4_PACKET, 12, 16, 20, PAYLOAD);
                 roundTrip(peer, IPV6_PACKET, 8, 24, 40, PAYLOAD);
                 roundTrip(peer, DNS_QUERY_PACKET, 12, 16, 20, DNS_NXDOMAIN);
+                roundTripTcp(peer, IPV4_PACKET, 20, 30011);
+                roundTripTcp(peer, IPV6_PACKET, 40, 30012);
                 socks.get(TIMEOUT_MS, TimeUnit.MILLISECONDS);
             } finally {
                 assertTrue(TProxyService.TProxyStopService());
@@ -85,11 +94,7 @@ public final class NetGuardTunnelDeviceTest extends InstrumentationTestCase {
             control.setSoTimeout(TIMEOUT_MS);
             relay.setSoTimeout(TIMEOUT_MS);
             DataInputStream input = new DataInputStream(control.getInputStream());
-            assertEquals(5, input.readUnsignedByte());
-            byte[] methods = new byte[input.readUnsignedByte()];
-            input.readFully(methods);
-            assertTrue("fixture client supports no-auth SOCKS", containsZero(methods));
-            control.getOutputStream().write(new byte[] {5, 0});
+            negotiate(control, input);
             assertEquals(5, input.readUnsignedByte());
             assertEquals(3, input.readUnsignedByte());
             assertEquals(0, input.readUnsignedByte());
@@ -119,6 +124,122 @@ public final class NetGuardTunnelDeviceTest extends InstrumentationTestCase {
             System.arraycopy(reply, 0, response, payloadOffset, reply.length);
             relay.send(new DatagramPacket(response, response.length, datagram.getSocketAddress()));
         }
+    }
+
+    private static void negotiate(Socket control, DataInputStream input) throws Exception {
+        assertEquals(5, input.readUnsignedByte());
+        byte[] methods = new byte[input.readUnsignedByte()];
+        input.readFully(methods);
+        assertTrue("fixture client supports no-auth SOCKS", containsZero(methods));
+        control.getOutputStream().write(new byte[] {5, 0});
+    }
+
+    private static void relayTcp(ServerSocket server, byte[] template, int destination, int transport)
+            throws Exception {
+        try (Socket control = server.accept()) {
+            control.setSoTimeout(TIMEOUT_MS);
+            DataInputStream input = new DataInputStream(control.getInputStream());
+            negotiate(control, input);
+            assertEquals(5, input.readUnsignedByte());
+            assertEquals(1, input.readUnsignedByte());
+            assertEquals(0, input.readUnsignedByte());
+            assertEquals(transport == 20 ? 1 : 4, input.readUnsignedByte());
+            byte[] address = new byte[transport - destination];
+            input.readFully(address);
+            assertArrayEquals(Arrays.copyOfRange(template, destination, transport), address);
+            assertEquals(TCP_PORT, input.readUnsignedShort());
+            control.getOutputStream().write(new byte[] {5, 0, 0, 1, 127, 0, 0, 1, 0, 0});
+            byte[] request = new byte[TCP_REQUEST.length];
+            input.readFully(request);
+            assertArrayEquals(TCP_REQUEST, request);
+            control.getOutputStream().write(TCP_REPLY);
+        }
+    }
+
+    private static void roundTripTcp(FileDescriptor peer, byte[] template, int ipSize, int port)
+            throws Exception {
+        sendTcp(peer, template, ipSize, port, 1000, 0, 0x02, new byte[0]);
+        long deadline = SystemClock.elapsedRealtime() + TIMEOUT_MS;
+        ByteBuffer synAck = readTcp(peer, template, ipSize, port, deadline);
+        assertEquals(0x12, synAck.get(13) & 0x12);
+        assertEquals(1001, synAck.getInt(8));
+        int remoteSequence = synAck.getInt(4) + 1;
+        sendTcp(peer, template, ipSize, port, 1001, remoteSequence, 0x10, new byte[0]);
+        sendTcp(peer, template, ipSize, port, 1001, remoteSequence, 0x18, TCP_REQUEST);
+        ByteBuffer reply = ByteBuffer.allocate(TCP_REPLY.length);
+        while (reply.hasRemaining()) {
+            ByteBuffer segment = readTcp(peer, template, ipSize, port, deadline);
+            segment.position((Byte.toUnsignedInt(segment.get(12)) >>> 4) * 4);
+            if (segment.hasRemaining()) {
+                assertEquals(remoteSequence + reply.position(), segment.getInt(4));
+                reply.put(segment);
+                sendTcp(peer, template, ipSize, port, 1001 + TCP_REQUEST.length,
+                        remoteSequence + reply.position(), 0x10, new byte[0]);
+            }
+        }
+        assertArrayEquals(TCP_REPLY, reply.array());
+    }
+
+    private static ByteBuffer readTcp(FileDescriptor peer, byte[] template, int ipSize, int port,
+            long deadline) throws Exception {
+        int addressSize = ipSize == 20 ? 4 : 16;
+        int sourceOffset = ipSize - 2 * addressSize;
+        int destOffset = ipSize - addressSize;
+        byte[] packet = new byte[1500];
+        StructPollfd poll = new StructPollfd();
+        poll.fd = peer;
+        poll.events = (short) OsConstants.POLLIN;
+        long remaining;
+        byte[] sourceAddress = Arrays.copyOfRange(template, sourceOffset, destOffset);
+        byte[] destinationAddress = Arrays.copyOfRange(template, destOffset, ipSize);
+        while ((remaining = deadline - SystemClock.elapsedRealtime()) > 0
+                && Os.poll(new StructPollfd[] {poll}, (int) remaining) > 0) {
+            int length = Os.read(peer, packet, 0, packet.length);
+            if (length < ipSize + 20 || (packet[0] & 0xf0) != (template[0] & 0xf0)
+                    || packet[ipSize == 20 ? 9 : 6] != OsConstants.IPPROTO_TCP
+                    || !Arrays.equals(Arrays.copyOfRange(packet, sourceOffset, destOffset), destinationAddress)
+                    || !Arrays.equals(Arrays.copyOfRange(packet, destOffset, ipSize), sourceAddress)) {
+                continue;
+            }
+            ByteBuffer segment = ByteBuffer.wrap(packet, ipSize, length - ipSize).slice();
+            if (Short.toUnsignedInt(segment.getShort(0)) == TCP_PORT
+                    && Short.toUnsignedInt(segment.getShort(2)) == port) {
+                return segment;
+            }
+        }
+        throw new AssertionError("No matching TCP segment before the fixture deadline");
+    }
+
+    private static void sendTcp(FileDescriptor peer, byte[] template, int ipSize, int port,
+            int sequence, int acknowledgment, int flags, byte[] payload) throws Exception {
+        int tcpSize = 20 + payload.length;
+        ByteBuffer packet = ByteBuffer.allocate(ipSize + tcpSize);
+        packet.put(template, 0, ipSize);
+        packet.putShort((short) port).putShort((short) TCP_PORT).putInt(sequence).putInt(acknowledgment)
+                .put((byte) 0x50).put((byte) flags).putShort((short) 8192)
+                .putShort((short) 0).putShort((short) 0).put(payload);
+        if (ipSize == 20) {
+            packet.putShort(2, (short) packet.capacity()).put(9, (byte) 6).putShort(10, (short) 0);
+            packet.putShort(10, (short) checksum(packet.array(), 0, ipSize, 0));
+        } else {
+            packet.putShort(4, (short) tcpSize).put(6, (byte) 6);
+        }
+        int addressSize = ipSize == 20 ? 8 : 32;
+        int addressSum = ~checksum(packet.array(), ipSize - addressSize, addressSize, tcpSize + 6) & 0xffff;
+        packet.putShort(ipSize + 16, (short) checksum(packet.array(), ipSize, tcpSize, addressSum));
+        assertEquals(packet.capacity(), Os.write(peer, packet.array(), 0, packet.capacity()));
+    }
+
+    private static int checksum(byte[] bytes, int offset, int length, int sum) {
+        for (int i = 0; i < length; i++) {
+            sum += Byte.toUnsignedInt(bytes[offset + i]) << (i % 2 == 0 ? 8 : 0);
+        }
+        while (sum >>> 16 != 0) sum = (sum & 0xffff) + (sum >>> 16);
+        return ~sum & 0xffff;
+    }
+
+    private static void assertArrayEquals(byte[] expected, byte[] actual) {
+        assertTrue(Arrays.equals(expected, actual));
     }
 
     private static void roundTrip(FileDescriptor peer, byte[] packet, int source,
