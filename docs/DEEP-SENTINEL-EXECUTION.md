@@ -320,3 +320,10 @@ The API 35 fixture verifies active-VpnService UID attribution, explicit VPN tear
 - The bidirectional change passed local JVM tests, instrumentation APK assembly and debug lint. The next action is to check hosted API 35 delivery and revocation from both the device report and host observer.
 - Hosted API 35 run 47629288811 passed the one-way protected relay and host-side revocation checks. Run 47629479560 at `5c5887b16fdb839ce57e12cbecdb746fadb8c905` passed the round-trip test, all seven instrumentation cases, release exclusion and all PR checks. The client received the synthetic reply through TUN before revocation, then the same bound socket produced a default-deny decision. The host reported the authorized probe and no post-revocation probe.
 - Next action is to move beyond the single debug transport tuple by validating expiry and simultaneous flows, then extend transport to the remaining protocol/address families and validate independent leak boundaries. Consumer NetGuard remains unsupported. No signed release or physical Pixel 7 Pro result exists.
+
+## Live expiry of the protected relay socket
+
+- Extended the emulator-only IPv4 UDP relay to reopen the same client tuple under a four-second temporary policy lease after explicit revocation. The test supplies the synthetic authentication result in the debug-only service. Android supplies the foreground process state, device-lock state, VPN readiness, and socket owner.
+- The relay checks for expiration even when idle, closes the socket after the engine drops the lease, and continues denying packets on that tuple. The test waits without sending traffic until closure, then retries the same bound client socket. The host observer requires the leased probe and rejects any probe sent after expiry. Local host-observer and shell syntax checks passed.
+- Next action is hosted API 35 execution and comparison of the device and host evidence. This exercises one debug relay socket. Concurrent flow revocation, bidirectional production transport, and physical Pixel 7 Pro acceptance remain open.
+- Local Android JVM tests, instrumentation APK assembly and debug lint passed for the lease-expiry fixture.

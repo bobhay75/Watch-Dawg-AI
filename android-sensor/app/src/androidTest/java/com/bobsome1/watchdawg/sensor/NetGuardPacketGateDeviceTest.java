@@ -18,6 +18,7 @@ import java.net.InetAddress;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.function.BooleanSupplier;
 
 @SuppressWarnings("deprecation")
 public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationTestCase2<DeepSentinelActivity> {
@@ -55,7 +56,7 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
                 assertDecision(vpn, destination, NetGuardProbeService.ALLOWED_PORT, "ALLOWED_BY_RULE");
                 assertDecision(vpn, destination, NetGuardProbeService.ALLOWED_PORT + 1, "DEFAULT_DENY");
             }
-            assertRelayRevokedOnExistingFlow(activity, service, vpn);
+            assertRelayLifecycle(activity, service, vpn);
             assertDecision(vpn, NetGuardProbeService.IPV4, NetGuardProbeService.ALLOWED_PORT, "ALLOWED_BY_RULE");
         } finally {
             getInstrumentation().runOnMainSync(() ->
@@ -64,51 +65,71 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
         }
     }
 
-    private void assertRelayRevokedOnExistingFlow(DeepSentinelActivity activity, Intent service, Network vpn)
+    private void assertRelayLifecycle(DeepSentinelActivity activity, Intent service, Network vpn)
             throws Exception {
         InetAddress target = InetAddress.getByName(NetGuardProbeService.RELAY_HOST);
         try (DatagramSocket sender = new DatagramSocket()) {
             vpn.bindSocket(sender);
             sender.connect(target, NetGuardProbeService.RELAY_PORT);
-            byte[] allowed = "NETGUARD-FORWARDED".getBytes(StandardCharsets.US_ASCII);
-            byte[] expectedReply = "NETGUARD-RETURN".getBytes(StandardCharsets.US_ASCII);
-            DatagramPacket reply = new DatagramPacket(new byte[64], 64);
             sender.setSoTimeout(450);
-            boolean gotReply = false;
-            long deadline = SystemClock.elapsedRealtime() + 5000;
-            do {
-                sender.send(new DatagramPacket(allowed, allowed.length));
-                try {
-                    sender.receive(reply);
-                    assertTrue("The client must receive the synthetic host reply",
-                            Arrays.equals(expectedReply, Arrays.copyOf(reply.getData(), reply.getLength())));
-                    gotReply = true;
-                } catch (SocketTimeoutException expectedTimeout) {
-                    // Wait for the emulator's VPN route and protected socket to be usable.
-                }
-            } while (!gotReply && SystemClock.elapsedRealtime() < deadline);
-            assertTrue("Allowed flow must send through a protected socket", NetGuardProbeService.relaySent);
-            assertTrue("The reply must return through the debug VPN to the client", gotReply);
+            assertReply(sender, "NETGUARD-FORWARDED", "NETGUARD-RETURN");
 
             getInstrumentation().runOnMainSync(() -> activity.startService(
                     new Intent(service).setAction(NetGuardProbeService.REVOKE_RELAY)));
-            deadline = SystemClock.elapsedRealtime() + 5000;
-            while (!NetGuardProbeService.relayRevoked && SystemClock.elapsedRealtime() < deadline) {
-                SystemClock.sleep(100);
-            }
-            assertTrue("The service must acknowledge revocation", NetGuardProbeService.relayRevoked);
+            awaitRelayState("The service must close the revoked relay", () -> NetGuardProbeService.relayRevoked);
+            assertRelayDenied(sender, "NETGUARD-REVOKED");
 
-            NetGuardProbeService.lastDecision = null;
-            byte[] revoked = "NETGUARD-REVOKED".getBytes(StandardCharsets.US_ASCII);
-            deadline = SystemClock.elapsedRealtime() + 5000;
-            do {
-                sender.send(new DatagramPacket(revoked, revoked.length));
-                SystemClock.sleep(100);
-            } while (!"DEFAULT_DENY".equals(NetGuardProbeService.lastDecision)
-                    && SystemClock.elapsedRealtime() < deadline);
-            assertEquals("The same client flow must be denied after revocation",
-                    "DEFAULT_DENY", NetGuardProbeService.lastDecision);
+            getInstrumentation().runOnMainSync(() -> activity.startService(
+                    new Intent(service).setAction(NetGuardProbeService.START_RELAY_LEASE)));
+            awaitRelayState("The foreground fixture must acquire a temporary lease",
+                    () -> NetGuardProbeService.relayLeaseStarted);
+            assertReply(sender, "NETGUARD-LEASE", "NETGUARD-LEASE-RETURN");
+
+            // Send no packets until the service independently observes expiry and closes the socket.
+            awaitRelayState("The service must close the expired relay while idle",
+                    () -> NetGuardProbeService.relayExpired);
+            assertRelayDenied(sender, "NETGUARD-EXPIRED");
         }
+    }
+
+    private static void awaitRelayState(String message, BooleanSupplier condition) {
+        long deadline = SystemClock.elapsedRealtime() + 7000;
+        while (!condition.getAsBoolean() && SystemClock.elapsedRealtime() < deadline) {
+            SystemClock.sleep(100);
+        }
+        assertTrue(message, condition.getAsBoolean());
+    }
+
+    private static void assertReply(DatagramSocket sender, String marker, String response) throws Exception {
+        byte[] probe = marker.getBytes(StandardCharsets.US_ASCII);
+        byte[] expectedReply = response.getBytes(StandardCharsets.US_ASCII);
+        DatagramPacket reply = new DatagramPacket(new byte[64], 64);
+        long deadline = SystemClock.elapsedRealtime() + 5000;
+        do {
+            sender.send(new DatagramPacket(probe, probe.length));
+            try {
+                sender.receive(reply);
+                if (!Arrays.equals(expectedReply, Arrays.copyOf(reply.getData(), reply.getLength()))) continue;
+                assertTrue("Allowed flow must send through a protected socket", NetGuardProbeService.relaySent);
+                return;
+            } catch (SocketTimeoutException expectedTimeout) {
+                // Wait for the emulator's VPN route and protected socket to be usable.
+            }
+        } while (SystemClock.elapsedRealtime() < deadline);
+        fail("The reply must return through the debug VPN to the client for " + marker);
+    }
+
+    private static void assertRelayDenied(DatagramSocket sender, String marker) throws Exception {
+        NetGuardProbeService.lastDecision = null;
+        byte[] probe = marker.getBytes(StandardCharsets.US_ASCII);
+        long deadline = SystemClock.elapsedRealtime() + 5000;
+        do {
+            sender.send(new DatagramPacket(probe, probe.length));
+            SystemClock.sleep(100);
+        } while (!"DEFAULT_DENY".equals(NetGuardProbeService.lastDecision)
+                && SystemClock.elapsedRealtime() < deadline);
+        assertEquals("The same client flow must be denied for " + marker,
+                "DEFAULT_DENY", NetGuardProbeService.lastDecision);
     }
 
     private static void approve(UiAutomation ui) {

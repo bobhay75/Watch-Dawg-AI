@@ -40,8 +40,12 @@ if [ -f "$fixture_dir/revoked" ]; then
   echo "The host received a probe after the relay was revoked" >&2
   result=1
 fi
-if [ "$result" -eq 0 ] && [ ! -f "$fixture_dir/forwarded" ]; then
-  echo "The host did not receive the authorized relay probe" >&2
+if [ -f "$fixture_dir/expired" ]; then
+  echo "The host received a probe after the relay lease expired" >&2
+  result=1
+fi
+if [ "$result" -eq 0 ] && { [ ! -f "$fixture_dir/forwarded" ] || [ ! -f "$fixture_dir/leased" ]; }; then
+  echo "The host did not receive both authorized relay probes" >&2
   result=1
 fi
 if [ "$result" -eq 0 ] && { [ ! -f "$fixture_dir/before" ] || [ ! -f "$fixture_dir/after" ]; }; then
@@ -51,6 +55,7 @@ fi
 if [ "$result" -eq 0 ]; then
   echo "The host observed direct controls before and after the VPN and no protected probe."
   echo "The host observed the authorized relay probe and no probe after revocation."
+  echo "The host observed a leased relay probe and no probe after expiry."
 fi
 if [ "$result" -ne 0 ]; then
   adb logcat -b crash -d -v threadtime | tee "$results_dir/instrumentation-crash-log.txt" || true

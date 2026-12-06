@@ -1,5 +1,6 @@
 package com.bobsome1.watchdawg.sensor
 
+import android.app.ActivityManager
 import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
@@ -30,6 +31,7 @@ class NetGuardProbeService : VpnService() {
     private var decisionOnlyRules = emptyList<NetGuardRule>()
     private val relayLock = Any()
     private var relayEnabled = false
+    private var relayUsesLease = false
     private var outbound: DatagramSocket? = null
     private var flow: Pair<String, Int>? = null
 
@@ -41,6 +43,10 @@ class NetGuardProbeService : VpnService() {
         }
         if (intent?.action == REVOKE_RELAY) {
             closeRelay()
+            return START_NOT_STICKY
+        }
+        if (intent?.action == START_RELAY_LEASE) {
+            startFixtureLease()
             return START_NOT_STICKY
         }
         if (tunnel != null) return START_NOT_STICKY
@@ -81,6 +87,8 @@ class NetGuardProbeService : VpnService() {
                 relayEnabled = true
                 relaySent = false
                 relayRevoked = false
+                relayLeaseStarted = false
+                relayExpired = false
             }
             val gate = NetGuardPacketGate(identity, policy,
                 isVpnReady = {
@@ -89,7 +97,7 @@ class NetGuardProbeService : VpnService() {
                         connectivity.getNetworkCapabilities(active)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
                 },
                 isDeviceUnlocked = { !keyguard.isDeviceLocked },
-                isForeground = { false }, // The test rule explicitly permits background traffic.
+                isForeground = { it.uid == Process.myUid() && isOwnAppForeground() },
             )
             reader = Thread({ readPackets(descriptor, gate) }, "netguard-authorization-test").also { it.start() }
         } catch (_: Exception) {
@@ -107,7 +115,9 @@ class NetGuardProbeService : VpnService() {
         }
         try {
             while (tunnel === descriptor) {
-                if (Os.poll(arrayOf(poll), 250) == 0) continue
+                val available = Os.poll(arrayOf(poll), 250)
+                synchronized(relayLock) { expireRelayIfNeeded() }
+                if (available == 0) continue
                 if (tunnel !== descriptor) return
                 if (poll.revents.toInt() and OsConstants.POLLIN == 0) break
                 val length = Os.read(poll.fd, frame, 0, frame.size)
@@ -131,8 +141,9 @@ class NetGuardProbeService : VpnService() {
         ) return
         val local = packet.sourceAddress to (packet.sourcePort ?: return)
         val payload = frame.copyOfRange(28, length)
-        if (!payload.contentEquals(ALLOWED_PROBE) && !payload.contentEquals(REVOKED_PROBE)) return
+        if (RELAY_PROBES.none { payload.contentEquals(it) }) return
         val socket = synchronized(relayLock) {
+            expireRelayIfNeeded()
             if (!relayEnabled || (flow != null && flow != local)) return
             val protectedSocket = outbound ?: DatagramSocket().also {
                 try {
@@ -159,15 +170,52 @@ class NetGuardProbeService : VpnService() {
             if (socket.isClosed) return
             throw error
         }
-        if (!RETURN_PROBE.contentEquals(reply.data.copyOf(reply.length))) return
+        val expectedReply = if (payload.contentEquals(LEASE_PROBE)) LEASE_RETURN_PROBE else RETURN_PROBE
+        if (!expectedReply.contentEquals(reply.data.copyOf(reply.length))) return
 
         synchronized(relayLock) {
+            expireRelayIfNeeded()
             if (!relayEnabled || tunnel !== descriptor || outbound !== socket ||
                 !gate.inspect(frame, length).allowed
             ) return
-            val response = buildIpv4Reply(frame, RETURN_PROBE)
+            val response = buildIpv4Reply(frame, expectedReply)
             check(Os.write(descriptor.fileDescriptor, response, 0, response.size) == response.size)
         }
+    }
+
+    private fun isOwnAppForeground(): Boolean {
+        val state = ActivityManager.RunningAppProcessInfo()
+        ActivityManager.getMyMemoryState(state)
+        return state.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+    }
+
+    private fun startFixtureLease() = synchronized(relayLock) {
+        val probePolicy = policy ?: return@synchronized
+        if (relayEnabled || tunnel == null) return@synchronized
+        val connectivity = getSystemService(ConnectivityManager::class.java)
+        val active = connectivity.activeNetwork ?: return@synchronized
+        val vpnReady = connectivity.getNetworkCapabilities(active)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+        val identity = AndroidNetGuardIdentitySource(connectivity, packageManager)
+            .identityForUid(Process.myUid()) ?: return@synchronized
+        // The debug test supplies the authentication decision. The production owner gate is separate.
+        relayUsesLease = probePolicy.authorizeTemporarily(
+            identity, NetGuardDestination(4, RELAY_HOST, 17, RELAY_PORT), LEASE_MILLIS,
+            ownerAuthenticated = true,
+            deviceUnlocked = !getSystemService(KeyguardManager::class.java).isDeviceLocked,
+            appForeground = isOwnAppForeground(),
+            vpnReady = vpnReady,
+        )
+        relaySent = false
+        relayExpired = false
+        relayEnabled = relayUsesLease
+        relayLeaseStarted = relayUsesLease
+    }
+
+    /** Caller holds relayLock, so socket closure and test sends cannot overlap. */
+    private fun expireRelayIfNeeded() {
+        if (!relayUsesLease || policy?.activeTemporaryAuthorizationCount() != 0) return
+        closeRelaySocket()
+        relayExpired = true
     }
 
     private fun buildIpv4Reply(request: ByteArray, payload: ByteArray): ByteArray {
@@ -196,13 +244,18 @@ class NetGuardProbeService : VpnService() {
 
     private fun closeRelay() {
         synchronized(relayLock) {
-            relayEnabled = false
             policy?.replaceRules(decisionOnlyRules)
-            outbound?.close()
-            outbound = null
-            flow = null
+            closeRelaySocket()
             relayRevoked = true
         }
+    }
+
+    private fun closeRelaySocket() {
+        relayEnabled = false
+        relayUsesLease = false
+        outbound?.close()
+        outbound = null
+        flow = null
     }
 
     private fun stopProbe() {
@@ -235,17 +288,25 @@ class NetGuardProbeService : VpnService() {
     companion object {
         const val STOP = "com.bobsome1.watchdawg.sensor.STOP_NETGUARD_PROBE"
         const val REVOKE_RELAY = "com.bobsome1.watchdawg.sensor.REVOKE_NETGUARD_RELAY"
+        const val START_RELAY_LEASE = "com.bobsome1.watchdawg.sensor.START_NETGUARD_RELAY_LEASE"
         const val IPV4 = "198.51.100.7"
         const val IPV6 = "2001:db8::7"
         const val ALLOWED_PORT = 5300
         const val RELAY_HOST = "10.0.2.2"
         const val RELAY_PORT = 51883
         private const val CHANNEL = "netguard-authorization-test"
+        private const val LEASE_MILLIS = 4000L
         private val ALLOWED_PROBE = "NETGUARD-FORWARDED".encodeToByteArray()
         private val REVOKED_PROBE = "NETGUARD-REVOKED".encodeToByteArray()
         private val RETURN_PROBE = "NETGUARD-RETURN".encodeToByteArray()
+        private val LEASE_PROBE = "NETGUARD-LEASE".encodeToByteArray()
+        private val LEASE_RETURN_PROBE = "NETGUARD-LEASE-RETURN".encodeToByteArray()
+        private val RELAY_PROBES = listOf(ALLOWED_PROBE, REVOKED_PROBE,
+            LEASE_PROBE, "NETGUARD-EXPIRED".encodeToByteArray())
         @JvmField @Volatile var lastDecision: String? = null
         @JvmField @Volatile var relaySent = false
         @JvmField @Volatile var relayRevoked = false
+        @JvmField @Volatile var relayLeaseStarted = false
+        @JvmField @Volatile var relayExpired = false
     }
 }

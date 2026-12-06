@@ -12,6 +12,8 @@ probes = {
     b"NETGUARD-AFTER": "after",
     b"NETGUARD-FORWARDED": "forwarded",
     b"NETGUARD-REVOKED": "revoked",
+    b"NETGUARD-LEASE": "leased",
+    b"NETGUARD-EXPIRED": "expired",
 }
 with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as listener:
     listener.bind(("127.0.0.1", 51883))
@@ -25,3 +27,5 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as listener:
                 listener.sendto(packet, peer)
             elif phase == "forwarded":
                 listener.sendto(b"NETGUARD-RETURN", peer)
+            elif phase == "leased":
+                listener.sendto(b"NETGUARD-LEASE-RETURN", peer)
