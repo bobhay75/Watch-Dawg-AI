@@ -48,6 +48,24 @@ class NetGuardDnsPolicyTest {
     private fun permits(bytes: ByteArray) = NetGuardDnsPolicy.permitsQuery(bytes, 0, bytes.size, approved)
 
     @Test
+    fun dnsNamesMustBeAuthorizedForTheExactApplicationAndResolver() {
+        val owner = NetGuardAppIdentity(10_123, "org.example.dns", "a".repeat(64))
+        val endpoint = NetGuardDestination(4, "192.0.2.53", 17, 53)
+        val flow = NetGuardFlowKey(owner, NetGuardTransportTuple(NetGuardLocalEndpoint("192.0.2.1", 50001), endpoint))
+        val policy = NetGuardPolicy({ 0L })
+        val rule = NetGuardRule(owner, endpoint, dnsNames = approved)
+        val query = question("fixture", 28)
+        policy.replaceRules(listOf(rule))
+        assertTrue(policy.permitsDnsQuery(flow, query, 0, query.size))
+        assertFalse(policy.permitsDnsQuery(flow.copy(app = owner.copy(uid = owner.uid + 1)), query, 0, query.size))
+        assertFalse(policy.permitsDnsQuery(flow.copy(tuple = flow.tuple.copy(remote = endpoint.copy(address = "192.0.2.54"))),
+            query, 0, query.size))
+        policy.replaceRules(listOf(rule, rule.copy(dnsNames = setOf("other.invalid"))))
+        assertFalse(policy.permitsDnsQuery(flow, query, 0, query.size))
+        assertFalse(policy.authorizeTemporarily(owner, endpoint, 1_000L, true, true, true, true))
+    }
+
+    @Test
     fun positiveResponseRequiresCompleteDirectAnswersForTheApprovedQuestion() {
         val query = question("fixture", 1)
         val response = query.copyOf().apply { this[2] = 0x81.toByte(); this[3] = 0x80.toByte(); this[7] = 1 }

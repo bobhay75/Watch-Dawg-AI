@@ -44,8 +44,10 @@ The separate `netguard-fixture` application obtains ordinary Android VPN consent
 
 Before the Consumer NetGuard capability can leave Unsupported, the product must integrate the active VPN service with OS-derived app attribution, exact identity/rule checks, temporary monotonic authorization, default-deny forwarding, existing-flow termination, and safe error handling. Tests must cover TCP, UDP, DNS, IPv4, IPv6, fragmentation, process death, service revocation, VPN conflict/failure, reboot, network transitions, leakage, emergency communication and recovery on supported emulators and an authorized Pixel 7 Pro. Do not retain packet payloads or install a TLS interception certificate.
 
-The debug relay's DNS path recognizes exact allowed names in plain UDP A and
-AAAA queries. It validates direct address replies or empty NXDOMAIN against
+The NetGuard packet gate requires exact names from the application and resolver
+rule for plain UDP A and AAAA queries to port 53. The signed rules bind those
+names to the permitted resolver and Android signing identity. The debug relay
+validates direct address replies or empty NXDOMAIN against
 the original transaction and question before tunnel reinjection. Alias
 resolution, extra sections, DNS over TCP or encrypted transports, and DNSSEC
 validation remain outside the fixture's coverage.

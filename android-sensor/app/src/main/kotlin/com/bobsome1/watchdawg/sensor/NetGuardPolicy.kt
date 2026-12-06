@@ -27,6 +27,7 @@ internal data class NetGuardRule(
     val app: NetGuardAppIdentity,
     val destination: NetGuardDestination,
     val allowInBackground: Boolean = false,
+    val dnsNames: Set<String> = emptySet(),
 )
 
 internal enum class NetGuardDecisionReason {
@@ -38,6 +39,7 @@ internal enum class NetGuardDecisionReason {
     MALFORMED_PACKET,
     UNATTRIBUTED_APPLICATION,
     BACKGROUND_NOT_ALLOWED,
+    DNS_QUERY_DENIED,
     DEFAULT_DENY,
 }
 
@@ -85,9 +87,10 @@ internal class NetGuardPolicy(
     fun installSignedRules(revision: Long, newRules: List<NetGuardRule>, signature: ByteArray): Boolean {
         val key = trustedPolicyKey ?: return false
         if (newRules.size > 512 || signature.size !in 1..MAX_SIGNATURE_BYTES) return false
-        val supplied = newRules.toList()
+        val supplied = newRules.map { it.copy(dnsNames = it.dnsNames.toSet()) }
         val normalized = prepareSignedRules(revision, supplied) ?: return false
-        if (!verifies(key, signedPayload(revision, supplied), signature)) return false
+        val payload = signedPayload(revision, supplied)
+        if (payload.size > MAX_SIGNED_PAYLOAD_BYTES || !verifies(key, payload, signature)) return false
         installRules(normalized)
         signedRevision = revision
         return true
@@ -110,11 +113,14 @@ internal class NetGuardPolicy(
             if (entries.length() > 512) return false
             val rules = List(entries.length()) { index ->
                 val rule = entries.getJSONObject(index)
+                val names = rule.optJSONArray("dns_names")
+                if (names != null && names.length() !in 1..MAX_DNS_NAMES) return false
                 NetGuardRule(
                     NetGuardAppIdentity(rule.getInt("uid"), rule.getString("package"), rule.getString("signer_sha256")),
                     NetGuardDestination(rule.getInt("ip_version"), rule.getString("address"),
                         rule.getInt("protocol"), rule.getInt("port")),
                     rule.getBoolean("allow_in_background"),
+                    if (names == null) emptySet() else (0 until names.length()).map { names.getString(it) }.toSet(),
                 )
             }
             revision to rules
@@ -147,18 +153,31 @@ internal class NetGuardPolicy(
 
     private fun normalizeRule(rule: NetGuardRule): NetGuardRule? {
         val destination = rule.destination.normalizedOrNull() ?: return null
-        return rule.takeIf { it.app.isWellFormed() }?.copy(destination = destination)
+        val names = rule.dnsNames
+        if (names.size > MAX_DNS_NAMES || names.isNotEmpty() && !destination.requiresDnsPolicy() ||
+            names.any { name -> name.length > 253 || !DNS_NAME.matches(name) }
+        ) return null
+        return rule.takeIf { it.app.isWellFormed() }?.copy(destination = destination, dnsNames = names.toSet())
     }
 
     private fun installRules(normalized: List<NetGuardRule>) {
         // Conflicting entries must require foreground regardless of their input order.
         val replacement = normalized.groupBy { it.app to it.destination }.values.map { matching ->
-            matching.first().copy(allowInBackground = matching.all { it.allowInBackground })
+            val first = matching.first()
+            first.copy(allowInBackground = matching.all { it.allowInBackground },
+                dnsNames = matching.drop(1).fold(first.dnsNames) { names, rule -> names intersect rule.dnsNames })
         }
         rules.clear()
         rules.addAll(replacement)
         // A trust-policy change invalidates any temporary exception bound to the old rules.
         leases.clear()
+    }
+
+    @Synchronized
+    fun permitsDnsQuery(flow: NetGuardFlowKey, packet: ByteArray, offset: Int, length: Int): Boolean {
+        val destination = flow.tuple.remote.normalizedOrNull() ?: return false
+        val rule = rules.firstOrNull { it.app == flow.app && it.destination == destination } ?: return false
+        return NetGuardDnsPolicy.permitsQuery(packet, offset, length, rule.dnsNames)
     }
 
     /** Issues one exact application/destination lease after a trusted owner-authentication gate. */
@@ -180,6 +199,7 @@ internal class NetGuardPolicy(
             durationMillis !in 1..maximumLeaseMillis
         ) return false
         val normalizedDestination = destination.normalizedOrNull() ?: return false
+        if (normalizedDestination.requiresDnsPolicy()) return false
         val local = localEndpoint?.let { it.normalizedOrNull(destination.ipVersion) ?: return false }
         if (rules.any { it.app == app && it.destination == normalizedDestination }) return false
         if (now > Long.MAX_VALUE - durationMillis) return false
@@ -328,6 +348,8 @@ internal class NetGuardPolicy(
         const val MAX_ACTIVE_TEMPORARY_AUTHORIZATIONS = 128
         private const val TCP = 6
         private const val UDP = 17
+        private const val MAX_DNS_NAMES = 16
+        private val DNS_NAME = Regex("[a-z0-9-]{1,63}(\\.[a-z0-9-]{1,63})*")
         const val MAX_SIGNED_PAYLOAD_BYTES = 320 * 1024
         const val MAX_SIGNATURE_BYTES = 144
         private val SIGNED_PACKAGE = Regex("[A-Za-z0-9_.]{1,255}")
@@ -336,17 +358,22 @@ internal class NetGuardPolicy(
             "format" to "watch-dawg.netguard.rules.v1",
             "revision" to revision,
             "rules" to rules.map { rule ->
-                mapOf(
-                    "uid" to rule.app.uid,
-                    "package" to rule.app.packageName,
-                    "signer_sha256" to rule.app.signerSha256,
-                    "ip_version" to rule.destination.ipVersion,
-                    "address" to rule.destination.address,
-                    "protocol" to rule.destination.protocolNumber,
-                    "port" to rule.destination.port,
-                    "allow_in_background" to rule.allowInBackground,
-                )
+                buildMap<String, Any> {
+                    putAll(mapOf(
+                        "uid" to rule.app.uid,
+                        "package" to rule.app.packageName,
+                        "signer_sha256" to rule.app.signerSha256,
+                        "ip_version" to rule.destination.ipVersion,
+                        "address" to rule.destination.address,
+                        "protocol" to rule.destination.protocolNumber,
+                        "port" to rule.destination.port,
+                        "allow_in_background" to rule.allowInBackground,
+                    ))
+                    if (rule.dnsNames.isNotEmpty()) put("dns_names", rule.dnsNames.sorted())
+                }
             },
         )).toByteArray(Charsets.UTF_8)
     }
 }
+
+internal fun NetGuardDestination.requiresDnsPolicy(): Boolean = protocolNumber == 17 && port == 53

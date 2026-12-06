@@ -32,6 +32,12 @@ internal class NetGuardPacketGate(
         // Android lookups can outlast a lock or a VPN state transition.
         val decision = policy.decide(metadata, app, foreground, isUnlocked(), isReady())
         val flow = if (decision.allowed && app != null && tuple != null) NetGuardFlowKey(app, tuple) else null
+        if (flow != null && flow.tuple.remote.requiresDnsPolicy()) {
+            val payloadOffset = metadata?.udpPayloadOffset
+            if (payloadOffset == null || !policy.permitsDnsQuery(flow, packet, payloadOffset, frameLength - payloadOffset)) {
+                return NetGuardPacketAssessment(NetGuardDecision(false, NetGuardDecisionReason.DNS_QUERY_DENIED), tuple)
+            }
+        }
         return NetGuardPacketAssessment(decision, tuple, flow, if (flow != null) metadata?.udpPayloadOffset else null)
     }
 

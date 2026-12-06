@@ -126,7 +126,8 @@ class NetGuardProbeService : VpnService() {
             check(installFixtureRules(decisionOnlyRules +
                 listOf(
                     NetGuardRule(ownApp, relayDestination, allowInBackground = true),
-                    NetGuardRule(ownApp, NetGuardDestination(6, RELAY_IPV6, 17, DNS_PORT), allowInBackground = true),
+                    NetGuardRule(ownApp, NetGuardDestination(6, RELAY_IPV6, 17, DNS_PORT),
+                        allowInBackground = true, dnsNames = setOf("fixture.invalid")),
                 ),
             ))
             fixturePolicyReady = true
@@ -258,10 +259,6 @@ class NetGuardProbeService : VpnService() {
             remote.port != (if (ipv6) DNS_PORT else RELAY_PORT)
         ) return
         val payloadLength = length - udpPayloadOffset
-        if (ipv6 && !NetGuardDnsPolicy.permitsQuery(frame, udpPayloadOffset, payloadLength, DNS_NAMES)) {
-            lastDecision = "DNS_QUERY_DENIED"
-            return
-        }
         val probe = (if (ipv6) IPV6_DNS_PROBES else RELAY_PROBES).firstOrNull { expected ->
             expected.size == payloadLength && expected.indices.all { frame[udpPayloadOffset + it] == expected[it] }
         } ?: return
@@ -506,7 +503,6 @@ class NetGuardProbeService : VpnService() {
         private val PEER_RETURN_PROBE = "NETGUARD-PEER-RETURN".encodeToByteArray()
         private val SURVIVOR_PROBE = "NETGUARD-SURVIVOR".encodeToByteArray()
         private val SURVIVOR_RETURN_PROBE = "NETGUARD-SURVIVOR-RETURN".encodeToByteArray()
-        private val DNS_NAMES = setOf("fixture.invalid")
         private val DNS_QUERY = byteArrayOf(0x4e, 0x47, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 7) +
             "fixture".encodeToByteArray() + byteArrayOf(7) + "invalid".encodeToByteArray() + byteArrayOf(0, 0, 28, 0, 1)
         private val IPV6_DNS_PROBES = listOf(DNS_QUERY, DNS_QUERY.copyOf().apply { this[1] = 0x48 })
