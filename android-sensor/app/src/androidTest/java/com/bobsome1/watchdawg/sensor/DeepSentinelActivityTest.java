@@ -11,6 +11,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.VpnService;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
@@ -43,6 +46,10 @@ import java.io.FileDescriptor;
 import java.io.FileOutputStream;
 import java.io.InputStreamReader;
 import java.io.RandomAccessFile;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.InetAddress;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
@@ -575,11 +582,109 @@ public final class DeepSentinelActivityTest
             awaitDashboardText(activity,
                     "VPN scope unavailable · Check Android support, installed app identities and destination rules.");
             assertEquals(Long.valueOf(42L), trust.stagedRevision());
+            if (activity.getPackageManager().resolveService(ownerVpnService(activity), 0) != null) {
+                verifyOwnerVpnPreview(activity, ui, keys);
+            }
             tapDashboardButton(activity, "Return to network activity");
         } finally {
             new android.util.AtomicFile(rulesFile).delete();
             new android.util.AtomicFile(enrollmentFile).delete();
         }
+    }
+
+    private Intent ownerVpnService(DeepSentinelActivity activity) {
+        return new Intent().setClassName(activity,
+                "com.bobsome1.watchdawg.sensor.NetGuardOwnerVpnService");
+    }
+
+    private void verifyOwnerVpnPreview(DeepSentinelActivity activity, UiAutomation ui, KeyPair keys)
+            throws Exception {
+        ConnectivityManager connectivity = activity.getSystemService(ConnectivityManager.class);
+        assertEquals(AndroidVpnPosture.NON_VPN, AndroidVpnPosture.read(connectivity));
+        NetGuardAppIdentity owner = new AndroidNetGuardIdentitySource(
+                connectivity, activity.getPackageManager(), Build.VERSION.SDK_INT).identityForUid(Process.myUid());
+        assertNotNull("The package manager must verify the installed Watch-Dawg signer", owner);
+        NetGuardRule rule = new NetGuardRule(owner,
+                new NetGuardDestination(4, "10.0.2.2", 17, 51883), true, java.util.Collections.emptySet(), false);
+        byte[] payload = NetGuardPolicy.Companion.signedPayload(43L, java.util.Collections.singletonList(rule));
+        tapDashboardButton(activity, "Import signed NetGuard rules");
+        setPolicyField(activity, "Signed policy JSON", new String(payload, StandardCharsets.UTF_8));
+        setPolicyField(activity, "Base64 signature",
+                java.util.Base64.getEncoder().encodeToString(signPolicyBytes(keys, payload)));
+        tapDashboardButton(activity, "Review policy import");
+        clickDialogButton(ui, "Import policy");
+        awaitDashboardText(activity, "Verified staged policy revision 43");
+        runShell(ui, "cmd appops set --user 0 " + activity.getPackageName() + " ACTIVATE_VPN default");
+        assertNotNull("The disposable emulator must require platform consent", VpnService.prepare(activity));
+        try {
+            tapDashboardButton(activity, "Review limited VPN preview");
+            clickDialogButton(ui, "Request VPN access");
+            clickVpnConsent(ui, "android:id/button2");
+            await("The dashboard must regain focus after refusing VPN consent", () -> dashboardHasFocus(activity));
+            assertEquals(AndroidVpnPosture.NON_VPN, AndroidVpnPosture.read(connectivity));
+            authenticateDashboard(activity, ui);
+            openVpnPolicyScreen(activity);
+            tapDashboardButton(activity, "Review limited VPN preview");
+            clickDialogButton(ui, "Request VPN access");
+            clickVpnConsent(ui, "android:id/button1");
+            await("Android must activate the owner-authorized preview",
+                    () -> AndroidVpnPosture.read(connectivity) == AndroidVpnPosture.VPN);
+            Network vpn = connectivity.getActiveNetwork();
+            assertNotNull(vpn);
+            try (DatagramSocket client = new DatagramSocket()) {
+                vpn.bindSocket(client);
+                client.connect(InetAddress.getByName("10.0.2.2"), 51883);
+                client.setSoTimeout(3000);
+                byte[] request = new byte[33];
+                new java.security.SecureRandom().nextBytes(request);
+                request[0] = 0;
+                client.send(new DatagramPacket(request, request.length));
+                DatagramPacket reply = new DatagramPacket(new byte[64], 64);
+                client.receive(reply);
+                assertTrue("The independent UDP observer must echo exactly the authorized datagram",
+                        Arrays.equals(request, Arrays.copyOf(reply.getData(), reply.getLength())));
+
+                await("The dashboard must regain focus after granting VPN consent",
+                        () -> dashboardHasFocus(activity));
+                authenticateDashboard(activity, ui);
+                openVpnPolicyScreen(activity);
+                awaitDashboardText(activity, "Tunnel opened · limited UDP preview");
+                tapDashboardButton(activity, "Engage Deadbolt");
+                awaitDashboardText(activity, "Deadbolt is active");
+                byte[] blocked = Arrays.copyOf(request, 34);
+                client.send(new DatagramPacket(blocked, blocked.length));
+                client.setSoTimeout(600);
+                try {
+                    client.receive(reply);
+                    fail("Deadbolt must prevent the routed datagram from reaching the host");
+                } catch (SocketTimeoutException expected) {
+                    // The host separately asserts that it received no blocked datagram.
+                }
+                authenticateDashboard(activity, ui);
+                openVpnPolicyScreen(activity);
+                tapDashboardButton(activity, "Stop VPN preview");
+                await("The stop control must remove the preview tunnel",
+                        () -> AndroidVpnPosture.read(connectivity) == AndroidVpnPosture.NON_VPN);
+            }
+        } finally {
+            getInstrumentation().runOnMainSync(() -> activity.stopService(ownerVpnService(activity)));
+            runShell(ui, "cmd appops set --user 0 " + activity.getPackageName() + " ACTIVATE_VPN default");
+        }
+    }
+
+    private void openVpnPolicyScreen(DeepSentinelActivity activity) {
+        tapDashboardButton(activity, "Review network activity");
+        tapDashboardButton(activity, "Review NetGuard policy signer");
+        awaitDashboardText(activity, "Verified staged policy revision 43");
+    }
+
+    private static void clickVpnConsent(UiAutomation ui, String buttonId) {
+        await("Expected Android VPN consent control " + buttonId, () -> {
+            AccessibilityNodeInfo root = ui.getRootInActiveWindow();
+            if (root == null || !"com.android.vpndialogs".contentEquals(root.getPackageName())) return false;
+            return root.findAccessibilityNodeInfosByViewId(buttonId).stream()
+                    .anyMatch(button -> button.performAction(AccessibilityNodeInfo.ACTION_CLICK));
+        });
     }
 
     private void setPolicyField(DeepSentinelActivity activity, String hint, String value) {

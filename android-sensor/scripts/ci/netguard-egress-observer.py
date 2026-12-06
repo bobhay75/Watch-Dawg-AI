@@ -71,8 +71,9 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as listener, socket.socket
     (result_dir / "ready").touch()
     while True:
         packet, peer = listener.recvfrom(65)
-        if len(packet) == 32 and packet[0] == 0:
-            (result_dir / "binary-udp").touch()
+        binary_phase = {32: "binary-udp", 33: "owner-vpn-udp", 34: "owner-vpn-deadbolt"}.get(len(packet))
+        if binary_phase and packet[0] == 0:
+            (result_dir / binary_phase).touch()
             listener.sendto(packet, peer)
             continue
         phase = probes.get(packet)

@@ -180,12 +180,18 @@ if [ "$result" -eq 0 ]; then
   if timeout 60s adb install -r -t netguard-fixture/build/outputs/apk/debug/netguard-fixture-debug.apk &&
      timeout 60s adb install -r -t app/build/outputs/apk/debug/app-debug.apk &&
      timeout 60s adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk; then
-    timeout --kill-after=10s 90s adb shell am instrument -w -e class "$dashboard_test#testDashboardLockRequiresFreshDeviceCredential" \
+    timeout --kill-after=10s 135s adb shell am instrument -w -e class "$dashboard_test#testDashboardLockRequiresFreshDeviceCredential" \
       com.bobsome1.watchdawg.sensor.test/android.test.InstrumentationTestRunner | tee "$credential_result"
     credential_status=${PIPESTATUS[0]}
     if [ "$credential_status" -ne 0 ] || ! grep -Eq '^OK \(1 test\)[[:space:]]*$' "$credential_result"; then
       echo "The required device credential fixture did not pass." >&2
       result=1
+    fi
+    if [ ! -f "$fixture_dir/owner-vpn-udp" ] || [ -f "$fixture_dir/owner-vpn-deadbolt" ]; then
+      echo "The host did not observe the expected owner VPN and Deadbolt behavior." >&2
+      result=1
+    else
+      printf 'Owner VPN UDP observed. Deadbolt UDP absent.\n' > "$results_dir/netguard-owner-host.txt"
     fi
     if ! timeout 30s adb shell pm revoke --user 0 com.bobsome1.watchdawg.sensor android.permission.READ_PHONE_STATE; then
       echo "Could not revoke the disposable SIM review grant." >&2
@@ -209,7 +215,7 @@ if [ "$result" -eq 0 ]; then
       result=1
       break
     fi
-    timeout --kill-after=10s 90s adb shell am instrument -w -e class "$dashboard_test#$phase" \
+    timeout --kill-after=10s 135s adb shell am instrument -w -e class "$dashboard_test#$phase" \
       com.bobsome1.watchdawg.sensor.test/android.test.InstrumentationTestRunner | tee "$deadbolt_result"
     deadbolt_status=${PIPESTATUS[0]}
     if [ "$deadbolt_status" -ne 0 ] || ! grep -Eq '^OK \(1 test\)[[:space:]]*$' "$deadbolt_result"; then
