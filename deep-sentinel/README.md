@@ -210,6 +210,12 @@ bash scripts/ci/run-deep-sentinel-instrumentation.sh
 
 ### Release manifest
 
+The Android CI run preserves a `deep-sentinel-source-validation` artifact
+with the reproducible source archive, a filename-relative checksum, and the
+checked-out commit and tree. For pull requests this identifies GitHub's
+tested merge commit. Generate the public source archive from the actual
+release tag after the production gates pass.
+
 After the release gates pass and the authorized release tag exists, run
 `android-sensor/scripts/ci/write-release-manifest.py --help` with Python 3.11
 or newer from the repository. Supply the signed APK and App Bundle, approved

@@ -129,6 +129,11 @@ jobs:
             "$evidence_dir/release-sbom.json" \
             "$evidence_dir/watch-dawg-deep-sentinel-source.tar.gz" > "$evidence_dir/RELEASE-BUILD-SHA256SUMS"
           sha256sum -c "$evidence_dir/RELEASE-BUILD-SHA256SUMS"
+          (
+            cd "$evidence_dir"
+            sha256sum watch-dawg-deep-sentinel-source.tar.gz > SOURCE-SHA256SUMS
+            sha256sum -c SOURCE-SHA256SUMS
+          )
       - name: Upload Android release dependency inventory
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -138,6 +143,16 @@ jobs:
             android-sensor/app/build/reports/deep-sentinel/BUILD-ORIGIN
             android-sensor/app/build/reports/deep-sentinel/RELEASE-BUILD-SHA256SUMS
           if-no-files-found: error
+      - name: Upload reproducible source validation archive
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: deep-sentinel-source-validation
+          path: |
+            android-sensor/app/build/reports/deep-sentinel/watch-dawg-deep-sentinel-source.tar.gz
+            android-sensor/app/build/reports/deep-sentinel/SOURCE-SHA256SUMS
+            android-sensor/app/build/reports/deep-sentinel/BUILD-ORIGIN
+          if-no-files-found: error
+          compression-level: 0
       - name: Enable hardware acceleration for the Android emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
