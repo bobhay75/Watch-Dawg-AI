@@ -115,6 +115,8 @@ Record actual outcomes on the authorized Pixel. Keep attachments beside the repo
 | `vpn_upstream_loss`, `vpn_stop_and_service_revocation`, `vpn_process_termination`, `vpn_leakage_boundary` | For the VPN preview, observe Wi-Fi loss and replacement, explicit and platform shutdown, process loss, and independent packet presence or absence on the documented routes. |
 | `managed_camera`, `managed_screen_capture`, `managed_location`, `managed_microphone`, `managed_policy_recovery` | For the Managed preview, record both observed restrictions and recovery, with essential services available. |
 
+For the lease countdown and manual revocation trial, run `netguard-echo-check.py` on the authorized host and the exact UDP address and port in the signed policy. Use `--lease` to echo the approved probe and `--hold-lease` in a separate trial to observe the probe while leaving its reply pending for owner revocation. Keep the JSON result with the dashboard observation. The host helper records only a match and whether it replied. Use an independent host observation window for before- and after-lease traffic checks.
+
 The report has schema `watchdawg.pixel-acceptance.v1`, the tested `edition`, the exact preflight file's `preflight_sha256`, and a `cases` object. Each entry in `cases` contains its actual `status`, an `observed` description and an `evidence` list of objects with a relative `path` and lowercase `sha256`. Use `passed` only for executed, successful cases.
 
 ```sh

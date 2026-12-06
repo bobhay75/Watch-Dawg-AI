@@ -15,7 +15,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("address", type=ipaddress.ip_address, help="local unicast address on the authorized test host")
     parser.add_argument("port", type=int, help="UDP port permitted by the signed policy")
-    parser.add_argument("--expect-absent", action="store_true", help="check for a leaked denied-port probe")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--expect-absent", action="store_true", help="check for a leaked denied-port probe")
+    mode.add_argument("--lease", action="store_true", help="echo an owner-approved synthetic VPN lease probe")
+    mode.add_argument("--hold-lease", action="store_true", help="observe a lease probe without replying")
     parser.add_argument("--timeout", type=int, default=120, help="seconds to wait for the test")
     args = parser.parse_args()
     address = args.address
@@ -26,6 +29,9 @@ def main():
 
     family = socket.AF_INET6 if address.version == 6 else socket.AF_INET
     prefix = b"WATCHDAWG-DROP1:" if args.expect_absent else PREFIX
+    if args.lease or args.hold_lease:
+        prefix = b"WATCHDAWG-LEASE:"
+    respond = not (args.expect_absent or args.hold_lease)
     deadline = time.monotonic() + args.timeout
     with socket.socket(family, socket.SOCK_DGRAM) as listener:
         listener.bind((str(address), args.port))
@@ -36,10 +42,10 @@ def main():
             except TimeoutError:
                 break
             if len(probe) == PROBE_SIZE and probe.startswith(prefix):
-                if not args.expect_absent:
+                if respond:
                     listener.sendto(probe, sender)
                 print(json.dumps({
-                    "observed": True, "responded": not args.expect_absent, "synthetic_payload_bytes": PROBE_SIZE,
+                    "observed": True, "responded": respond, "synthetic_payload_bytes": PROBE_SIZE,
                 }))
                 return 1 if args.expect_absent else 0
     print(json.dumps({"observed": False, "responded": False, "observation_seconds": args.timeout}))
