@@ -1,0 +1,134 @@
+"""Regression tests for local policy signing and release evidence checks."""
+
+import base64
+from contextlib import redirect_stdout
+import hashlib
+import importlib.util
+import io
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def load_tool(path, name):
+    spec = importlib.util.spec_from_file_location(name, ROOT / path)
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    return tool
+
+
+signer = load_tool("deep-sentinel/tools/sign-netguard-policy.py", "netguard_signer")
+preflight = load_tool("android-sensor/scripts/ci/record-pixel-build.py", "pixel_preflight")
+acceptance = load_tool("android-sensor/scripts/ci/verify-pixel-acceptance.py", "pixel_acceptance")
+
+
+class NetGuardSigningTest(unittest.TestCase):
+    def test_canonical_ipv6_policy_and_signature(self):
+        rule = {
+            "uid": 10123, "package": "org.example.udp", "signer_sha256": "a" * 64,
+            "ip_version": 6, "address": "2001:db8::53", "protocol": 17, "port": 53,
+            "allow_in_background": False, "dns_names": ["z.example", "a.example"], "require_dns_lease": True,
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            local = Path(directory)
+            config = local / "input.json"
+            key = local / "temporary.pem"
+            config.write_text(json.dumps({"revision": 7, "rules": [rule]}), encoding="ascii")
+            subprocess.run(["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt",
+                            "ec_paramgen_curve:P-256", "-out", str(key)], check=True)
+            payload = signer.read_policy(config)
+            expected = (
+                '{"format":"watch-dawg.netguard.rules.v1","revision":7,"rules":['
+                '{"address":"2001:db8::53","allow_in_background":false,'
+                '"dns_names":["a.example","z.example"],"ip_version":6,"package":"org.example.udp",'
+                '"port":53,"protocol":17,"require_dns_lease":true,'
+                f'"signer_sha256":"{"a" * 64}","uid":10123}}]}}'
+            ).encode("ascii")
+            self.assertEqual(payload, expected)
+            receipt = signer.sign_policy(key, payload)
+            self.assertEqual(receipt["policy_sha256"], hashlib.sha256(expected).hexdigest())
+            self.assertEqual(receipt["policy_json"].encode("ascii"), expected)
+            public = local / "public.der"
+            signature = local / "signature.der"
+            public.write_bytes(base64.b64decode(receipt["signer_public_key"], validate=True))
+            signature.write_bytes(base64.b64decode(receipt["signature"], validate=True))
+            verify = ["openssl", "dgst", "-sha256", "-verify", str(public), "-keyform", "DER",
+                      "-signature", str(signature)]
+            subprocess.run(verify, input=expected, capture_output=True, check=True)
+            rejected = subprocess.run(verify, input=expected.replace(b'"revision":7', b'"revision":8'),
+                                      capture_output=True, check=False)
+            self.assertNotEqual(rejected.returncode, 0)
+
+    def test_duplicate_policy_field_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "input.json"
+            config.write_text('{"revision":1,"revision":2,"rules":[]}', encoding="ascii")
+            with self.assertRaisesRegex(ValueError, "Duplicate"):
+                signer.read_policy(config)
+
+
+class PixelEvidenceTest(unittest.TestCase):
+    def test_report_is_bound_to_the_isolated_apk_and_required_attachments(self):
+        edition = "consumer-vpn-preview"
+        package = "com.bobsome1.watchdawg.sensor.vpnpreview"
+        installed = "/data/app/example/base.apk"
+        with tempfile.TemporaryDirectory() as directory:
+            local = Path(directory)
+            apk = local / "synthetic.apk"
+            apk.write_bytes(b"synthetic verifier input")
+            observation = local / "synthetic-observation.txt"
+            observation.write_text("Synthetic test input for the evidence checker.", encoding="ascii")
+            preflight_record = local / "preflight.json"
+            report = local / "report.json"
+            arguments = ["record-pixel-build", "--serial", "mock-target", "--apk", str(apk),
+                         "--expected-sha256", acceptance.digest(apk), "--edition", edition]
+            properties = {"ro.product.model": "Pixel 7 Pro", "ro.product.device": "cheetah"}
+
+            def mock_adb(serial, *args):
+                self.assertEqual(serial, "mock-target")
+                if args[:3] == ("shell", "pm", "path"):
+                    self.assertEqual(args[-1], package)
+                    return f"package:{installed}"
+                if args[0] == "pull":
+                    self.assertEqual(args[1], installed)
+                    Path(args[2]).write_bytes(apk.read_bytes())
+                    return ""
+                if args[:2] == ("shell", "getprop"):
+                    return properties.get(args[2], "")
+                return ""
+
+            output = io.StringIO()
+            with patch.object(preflight, "adb", side_effect=mock_adb), patch("sys.argv", arguments), redirect_stdout(output):
+                preflight.main()
+            self.assertNotIn("mock-target", output.getvalue())
+            preflight_record.write_text(output.getvalue(), encoding="utf-8")
+            attachment = {"path": observation.name, "sha256": acceptance.digest(observation)}
+            cases = {name: {"status": "passed", "observed": "Synthetic", "evidence": [attachment]}
+                     for name in acceptance.COMMON_CASES + acceptance.EDITION_CASES[edition]}
+            results = {"schema": "watchdawg.pixel-acceptance.v1", "edition": edition,
+                       "preflight_sha256": acceptance.digest(preflight_record), "cases": cases}
+            report.write_text(json.dumps(results), encoding="ascii")
+            verified = acceptance.verify(preflight_record, report, apk, edition)
+            self.assertEqual(set(verified["required_cases_bound"]), set(cases))
+            cases["vpn_dns"]["status"] = "unverified"
+            report.write_text(json.dumps(results), encoding="ascii")
+            with self.assertRaisesRegex(ValueError, "has not passed: vpn_dns"):
+                acceptance.verify(preflight_record, report, apk, edition)
+            cases["vpn_dns"]["status"] = "passed"
+            report.write_text(json.dumps(results), encoding="ascii")
+            observation.write_text("changed", encoding="ascii")
+            with self.assertRaisesRegex(ValueError, "attachment checksum mismatch"):
+                acceptance.verify(preflight_record, report, apk, edition)
+            apk.write_bytes(b"wrong artifact")
+            with self.assertRaisesRegex(ValueError, "Preflight must bind"):
+                acceptance.verify(preflight_record, report, apk, edition)
+
+
+if __name__ == "__main__":
+    unittest.main()

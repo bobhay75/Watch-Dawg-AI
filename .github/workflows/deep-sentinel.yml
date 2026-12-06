@@ -27,8 +27,10 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "24"
-      - name: Run Deep Sentinel reference tests
-        run: node --test deep-sentinel/*.test.mjs
+      - name: Run Deep Sentinel reference and release support tests
+        run: |
+          node --test deep-sentinel/*.test.mjs
+          python3 deep-sentinel/tools/test-release-support.py
 
   android-regression:
     runs-on: ubuntu-24.04
