@@ -482,6 +482,19 @@ public final class DeepSentinelActivityTest
             tapDashboardButton(activity, "Return to dashboard");
             verifyAppBaselineUi(activity, ui);
             tapDashboardButton(activity, "Review sensor permissions");
+            if (activity.getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) {
+                android.hardware.camera2.CameraManager cameras =
+                        activity.getSystemService(android.hardware.camera2.CameraManager.class);
+                assertNotNull(cameras);
+                if (cameras.getCameraIdList().length > 0) {
+                    await("Android must report camera availability when the emulator has a visible camera",
+                            () -> dashboardHasTextContaining(activity, "Camera availability · Monitoring only"));
+                } else {
+                    awaitDashboardText(activity, "Camera availability · Unverified · Waiting for Android");
+                }
+            } else {
+                awaitDashboardText(activity, "Camera availability · Unsupported on this device");
+            }
             awaitDashboardText(activity, "Android location settings");
             assertTrue(dashboardHasTextContaining(activity, "Location sharing restriction · "));
             assertTrue(dashboardHasText(activity, "Location grant changes are compared when you reopen this review."));
