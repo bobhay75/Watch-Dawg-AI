@@ -108,6 +108,7 @@
         <li>An independent verifier checked the Android signing key fingerprint, confirmed that a retained BlackBox export continued from a saved checkpoint, and rejected a replay. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47666481236">Signed export verification run</a></li>
         <li>On a disposable Android 15 emulator, the Managed fixture revoked a previously granted microphone permission for a test app and confirmed the permission was denied. The test did not open the microphone. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47667058958">Managed microphone permission run</a></li>
         <li>The Managed test dashboard preserved a microphone grant when the owner cancelled, revoked it when the owner confirmed, and cleared the policy without regranting permission. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47668525372">Managed dashboard run</a></li>
+        <li>The Managed dashboard withheld microphone denial for a test app that declared a disabled Android Telecom service. The app kept its microphone grant. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47669312995">Telecom exclusion run</a></li>
         <li>In the NetGuard debug fixture, the independent host received a synthetic IPv4 DNS query during its lease. The host received neither probe sent outside that lease. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47663081258">NetGuard DNS run</a></li>
       </ul>
     </section>

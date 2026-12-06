@@ -30,7 +30,7 @@ done
 adb logcat -c
 
 dashboard_test=com.bobsome1.watchdawg.sensor.DeepSentinelActivityTest
-timeout --kill-after=20s 8m gradle --no-daemon --stacktrace "-PnetGuardFixtureAar=$fixture_aar" \
+timeout --kill-after=20s 8m gradle --no-daemon --stacktrace --continue "-PnetGuardFixtureAar=$fixture_aar" \
   -PdeepSentinelExcludeCredentialFixture \
   :netguard-fixture:installCompetitor :netguard-fixture:assembleManagedVpn :app:connectedDebugAndroidTest :netguard-fixture:connectedDebugAndroidTest
 result=$?
