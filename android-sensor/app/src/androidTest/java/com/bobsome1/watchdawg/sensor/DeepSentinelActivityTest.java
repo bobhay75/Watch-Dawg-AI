@@ -3,6 +3,7 @@ package com.bobsome1.watchdawg.sensor;
 import android.Manifest;
 import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.Activity;
+import android.app.Instrumentation;
 import android.app.KeyguardManager;
 import android.app.UiAutomation;
 import android.app.admin.DevicePolicyManager;
@@ -277,8 +278,16 @@ public final class DeepSentinelActivityTest
                     DeepSentinelActivity.CONFIRM_CREDENTIAL, Activity.RESULT_OK, null));
             assertTrue(dashboardHasText(activity, "Deadbolt is active"));
             assertEquals(0, remainingDashboardSeconds(activity));
-            authenticateDashboard(activity, ui);
-            assertFalse(dashboardHasText(activity, "Deadbolt is active"));
+            DeepSentinelActivity recreated = recreateDashboard(activity);
+            awaitDashboardText(recreated, "Deadbolt is active");
+            assertFalse(dashboardHasText(recreated, "Android security posture"));
+            assertEquals(0, remainingDashboardSeconds(recreated));
+            authenticateDashboard(recreated, ui);
+            assertFalse(dashboardHasText(recreated, "Deadbolt is active"));
+            DeepSentinelActivity afterRecovery = recreateDashboard(recreated);
+            awaitDashboardText(afterRecovery, "Unlock with Android screen lock");
+            assertFalse(dashboardHasText(afterRecovery, "Deadbolt is active"));
+            getInstrumentation().runOnMainSync(afterRecovery::finish);
         } finally {
             Log.i(CREDENTIAL_TEST_TAG, "Removing disposable emulator credential");
             runShell(ui, "locksettings clear --old " + FIXTURE_PIN);
@@ -330,6 +339,20 @@ public final class DeepSentinelActivityTest
         } finally {
             runShell(ui, "locksettings clear --old " + FIXTURE_PIN);
             assertFalse(keyguard.isDeviceSecure());
+        }
+    }
+
+    private DeepSentinelActivity recreateDashboard(DeepSentinelActivity activity) {
+        Instrumentation instrumentation = getInstrumentation();
+        Instrumentation.ActivityMonitor monitor = instrumentation.addMonitor(
+                DeepSentinelActivity.class.getName(), null, false);
+        try {
+            instrumentation.runOnMainSync(activity::recreate);
+            Activity replacement = monitor.waitForActivityWithTimeout(7000);
+            assertTrue("Android must create a fresh dashboard instance", replacement != null && replacement != activity);
+            return (DeepSentinelActivity) replacement;
+        } finally {
+            instrumentation.removeMonitor(monitor);
         }
     }
 

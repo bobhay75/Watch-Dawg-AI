@@ -151,6 +151,11 @@ Deadbolt with Android screen lock**, then complete Android's credential prompt.
 Emergency calling and device-wide network or sensor settings are outside this
 dashboard control.
 
+On the authorized Pixel, verify recovery after stopping and reopening the app
+and after reboot. Cancel the first recovery prompt and confirm the dashboard
+stays locked. After a successful recovery, reopen the app and check that the
+normal credential prompt returns and prior BlackBox records remain available.
+
 ### BlackBox posture evidence
 
 Choose **Record current posture** while the dashboard is unlocked. The record
