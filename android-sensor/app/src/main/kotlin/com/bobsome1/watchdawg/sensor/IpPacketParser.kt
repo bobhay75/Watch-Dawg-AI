@@ -14,6 +14,7 @@ internal object IpPacketParser {
         val fragmented: Boolean,
         val nonInitialFragment: Boolean,
         val packetLength: Int,
+        val udpPayloadOffset: Int? = null,
     )
 
     fun parse(packet: ByteArray, frameLength: Int = packet.size, strict: Boolean = false): Metadata? {
@@ -49,6 +50,7 @@ internal object IpPacketParser {
             fragmented = moreFragments || fragmentOffset != 0,
             nonInitialFragment = fragmentOffset != 0,
             packetLength = totalLength,
+            udpPayloadOffset = if (strict && protocol == UDP) headerLength + UDP_HEADER_LENGTH else null,
         )
     }
 
@@ -104,13 +106,14 @@ internal object IpPacketParser {
             fragmented = fragmented,
             nonInitialFragment = nonInitialFragment,
             packetLength = totalLength,
+            udpPayloadOffset = if (strict && nextHeader == UDP) offset + UDP_HEADER_LENGTH else null,
         )
     }
 
     private fun validTransport(packet: ByteArray, offset: Int, end: Int, protocol: Int): Boolean {
         val length = end - offset
         val validHeader = when (protocol) {
-            UDP -> length >= 8 && u16(packet, offset + 4) == length
+            UDP -> length >= UDP_HEADER_LENGTH && u16(packet, offset + 4) == length
             TCP -> length >= 20 && ((packet[offset + 12].toInt() and 0xf0) ushr 2) in 20..length
             else -> false
         }
@@ -141,5 +144,6 @@ internal object IpPacketParser {
     private const val MAX_IPV6_EXTENSION_HEADERS = 8
     private const val TCP = 6
     private const val UDP = 17
+    private const val UDP_HEADER_LENGTH = 8
     private val IPV6_EXTENSION_HEADERS = setOf(0, 43, 44, 51, 60, 135, 139, 140)
 }

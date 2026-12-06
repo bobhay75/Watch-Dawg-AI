@@ -4,6 +4,7 @@ internal data class NetGuardPacketAssessment(
     val decision: NetGuardDecision,
     val tuple: NetGuardTransportTuple? = null,
     val flow: NetGuardFlowKey? = null,
+    val udpPayloadOffset: Int? = null,
 )
 
 /** An active VPN may pass its reusable read buffer here without retaining packet data. */
@@ -31,7 +32,7 @@ internal class NetGuardPacketGate(
         // Android lookups can outlast a lock or a VPN state transition.
         val decision = policy.decide(metadata, app, foreground, isUnlocked(), isReady())
         val flow = if (decision.allowed && app != null && tuple != null) NetGuardFlowKey(app, tuple) else null
-        return NetGuardPacketAssessment(decision, tuple, flow)
+        return NetGuardPacketAssessment(decision, tuple, flow, if (flow != null) metadata?.udpPayloadOffset else null)
     }
 
     fun mayKeepFlows(): Boolean {

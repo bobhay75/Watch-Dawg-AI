@@ -167,13 +167,18 @@ class NetGuardProbeService : VpnService() {
                 if (poll.revents.toInt() and OsConstants.POLLIN == 0) break
                 val length = Os.read(poll.fd, frame, 0, frame.size)
                 if (length <= 0) continue
-                val assessment = gate.inspect(frame, length)
-                lastDecision = assessment.decision.reason.name
-                val flow = assessment.flow
-                if (flow != null) {
-                    relayProbe(descriptor, gate, frame, length, flow)
-                } else if (assessment.tuple != null) {
-                    synchronized(relayLock) { outbound.retireWhere { it.tuple == assessment.tuple } }
+                try {
+                    val assessment = gate.inspect(frame, length)
+                    lastDecision = assessment.decision.reason.name
+                    val flow = assessment.flow
+                    val offset = assessment.udpPayloadOffset
+                    if (flow != null && offset != null) {
+                        relayProbe(descriptor, gate, frame, length, flow, offset)
+                    } else if (flow == null && assessment.tuple != null) {
+                        synchronized(relayLock) { outbound.retireWhere { it.tuple == assessment.tuple } }
+                    }
+                } finally {
+                    frame.fill(0, 0, length)
                 }
             }
         } catch (_: Exception) {
@@ -185,20 +190,21 @@ class NetGuardProbeService : VpnService() {
     }
 
     private fun relayProbe(descriptor: ParcelFileDescriptor, gate: NetGuardPacketGate, frame: ByteArray, length: Int,
-        flow: NetGuardFlowKey) {
+        flow: NetGuardFlowKey, udpPayloadOffset: Int) {
         val remote = flow.tuple.remote
         if (remote.protocolNumber != 17) return
         val ipv6 = remote.ipVersion == 6
         if (remote.address != (if (ipv6) relayIpv6HostAddress else RELAY_HOST) ||
             remote.port != (if (ipv6) DNS_PORT else RELAY_PORT)
         ) return
-        val udpPayloadOffset = if (ipv6) 48 else 28
-        if (ipv6 && !NetGuardDnsPolicy.permitsQuery(frame, udpPayloadOffset, length - udpPayloadOffset, DNS_NAMES)) {
+        val payloadLength = length - udpPayloadOffset
+        if (ipv6 && !NetGuardDnsPolicy.permitsQuery(frame, udpPayloadOffset, payloadLength, DNS_NAMES)) {
             lastDecision = "DNS_QUERY_DENIED"
             return
         }
-        val payload = frame.copyOfRange(udpPayloadOffset, length)
-        if ((if (ipv6) IPV6_DNS_PROBES else RELAY_PROBES).none { payload.contentEquals(it) }) return
+        val probe = (if (ipv6) IPV6_DNS_PROBES else RELAY_PROBES).firstOrNull { expected ->
+            expected.size == payloadLength && expected.indices.all { frame[udpPayloadOffset + it] == expected[it] }
+        } ?: return
         val socket = synchronized(relayLock) {
             expireRelayIfNeeded()
             if (!relayEnabled || gate.inspect(frame, length).flow != flow) return
@@ -215,7 +221,7 @@ class NetGuardProbeService : VpnService() {
                 return
             }
             try {
-                protectedSocket.send(DatagramPacket(payload, payload.size))
+                protectedSocket.send(DatagramPacket(frame, udpPayloadOffset, payloadLength))
             } catch (_: IOException) {
                 outbound.retireWhere { it == flow }
                 return
@@ -225,9 +231,9 @@ class NetGuardProbeService : VpnService() {
         }
         val expectedReply = when {
             ipv6 -> DNS_RESPONSE
-            payload.contentEquals(LEASE_PROBE) -> LEASE_RETURN_PROBE
-            payload.contentEquals(PEER_PROBE) -> PEER_RETURN_PROBE
-            payload.contentEquals(SURVIVOR_PROBE) -> SURVIVOR_RETURN_PROBE
+            probe === LEASE_PROBE -> LEASE_RETURN_PROBE
+            probe === PEER_PROBE -> PEER_RETURN_PROBE
+            probe === SURVIVOR_PROBE -> SURVIVOR_RETURN_PROBE
             else -> RETURN_PROBE
         }
         val reply = try {

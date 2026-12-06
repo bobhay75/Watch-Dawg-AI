@@ -103,6 +103,18 @@ class IpPacketParserTest {
     }
 
     @Test
+    fun onlyStrictUdpParsingReportsPayloadBoundsInBothAddressFamilies() {
+        val udp = byteArrayOf(0x14, 0xe9.toByte(), 0, 53, 0, 9, 0, 0, 0x42)
+        val packets = listOf(ipv4(protocol = UDP, transport = udp) to 28, ipv6(UDP, udp) to 48)
+        for ((frame, expectedOffset) in packets) {
+            val metadata = checkNotNull(IpPacketParser.parse(frame, strict = true))
+            assertEquals(expectedOffset, metadata.udpPayloadOffset)
+            assertEquals(1, metadata.packetLength - expectedOffset)
+            assertNull(IpPacketParser.parse(frame)?.udpPayloadOffset)
+        }
+    }
+
+    @Test
     fun strictTcpRejectsIncompleteHeaderAndUnsupportedIpv6Extensions() {
         val tcp = ByteArray(20).also { ports(4321, 443).copyInto(it); it[12] = 0x50 }
         assertEquals(443, IpPacketParser.parse(ipv4(protocol = TCP, transport = tcp), strict = true)?.destinationPort)
