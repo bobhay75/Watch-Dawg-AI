@@ -99,9 +99,14 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
             getInstrumentation().runOnMainSync(() -> activity.startService(
                     new Intent(service).setAction(NetGuardProbeService.REVOKE_RELAY)));
             awaitRelayState("The service must close the revoked relay", () -> NetGuardProbeService.relayRevoked);
+            long outboundBeforeDenied = NetGuardProbeService.relayOutboundPayloadBytes;
+            assertTrue("Successful relay payloads must contribute to the outbound count",
+                    outboundBeforeDenied >= "NETGUARD-FORWARDED".length() + dnsQuery("fixture", 0x47).length);
             assertRelayDenied(sender, "NETGUARD-REVOKED");
             assertRelayDenied(ipv6, dnsQuery("fixture", 0x48), "DEFAULT_DENY");
             assertObserverSawNoRevokedIpv6(observer);
+            assertEquals("Revoked flows must add no relay bytes",
+                    outboundBeforeDenied, NetGuardProbeService.relayOutboundPayloadBytes);
 
             startLeases(activity, service, sender, peer);
             assertReply(sender, "NETGUARD-LEASE", "NETGUARD-LEASE-RETURN");

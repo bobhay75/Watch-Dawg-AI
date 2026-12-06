@@ -120,6 +120,7 @@ class NetGuardProbeService : VpnService() {
             synchronized(relayLock) {
                 relayEnabled = true
                 relaySent = false
+                relayOutboundPayloadBytes = 0
                 relayOversizedReplyDropped = false
                 relayMismatchedDnsReplyDropped = false
                 relayRevoked = false
@@ -227,6 +228,7 @@ class NetGuardProbeService : VpnService() {
                 outbound.retireWhere { it == flow }
                 return
             }
+            relayOutboundPayloadBytes += payloadLength
             relaySent = true
             protectedSocket
         }
@@ -418,6 +420,7 @@ class NetGuardProbeService : VpnService() {
         @JvmField @Volatile var relayOversizedReplyDropped = false
         @JvmField @Volatile var relayMismatchedDnsReplyDropped = false
         @JvmField @Volatile var relaySent = false
+        @JvmField @Volatile var relayOutboundPayloadBytes = 0L
         @JvmField @Volatile var relayRevoked = false
         @JvmField @Volatile var relayLeaseStarted = false
         @JvmField @Volatile var relayExpired = false
