@@ -8,6 +8,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.net.ConnectivityManager
+import android.net.LinkAddress
 import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -32,7 +33,12 @@ import java.util.concurrent.RejectedExecutionException
 class NetGuardOwnerVpnService : VpnService() {
     private val lock = Any()
     @Volatile private var tunnel: ParcelFileDescriptor? = null
-    private data class UpstreamRouteSnapshot(val peer: InetAddress, val routes: Set<RouteInfo>)
+    private data class UpstreamRouteSnapshot(
+        val peer: InetAddress,
+        val routes: Set<RouteInfo>,
+        val interfaceName: String?,
+        val addresses: Set<LinkAddress>,
+    )
     private data class UpstreamExchange(
         val socket: NetGuardUdpTransport.ProtectedSocket,
         val route: UpstreamRouteSnapshot,
@@ -268,7 +274,7 @@ class NetGuardOwnerVpnService : VpnService() {
                 synchronized(lock) {
                     if (network != upstream || tunnel !== descriptor) return
                     for (active in activeSockets.values) {
-                        if (AndroidUpstreamRoute.matchingRoutes(links, active.route.peer) != active.route.routes) {
+                        if (routeSnapshot(links, active.route.peer) != active.route) {
                             active.socket.close()
                         }
                     }
@@ -286,6 +292,16 @@ class NetGuardOwnerVpnService : VpnService() {
     private fun upstreamAvailable(upstream: Network): Boolean = !upstreamLost && !upstreamBlocked &&
         AndroidUpstreamRoute.isUsableNetwork(connectivity.getNetworkCapabilities(upstream))
 
+    private fun routeSnapshot(links: LinkProperties?, peer: InetAddress): UpstreamRouteSnapshot? {
+        if (links == null) return null
+        val routes = AndroidUpstreamRoute.matchingRoutes(links, peer)
+        if (routes.isEmpty()) return null
+        val addresses = links.linkAddresses.filterTo(mutableSetOf()) {
+            it.address.address.size == peer.address.size
+        }
+        return UpstreamRouteSnapshot(peer, routes, links.interfaceName, addresses)
+    }
+
     private fun queueExchange(descriptor: ParcelFileDescriptor, upstream: Network, gate: NetGuardPacketGate,
         frame: ByteArray, length: Int, flow: NetGuardFlowKey, payloadOffset: Int) {
         synchronized(lock) {
@@ -296,9 +312,7 @@ class NetGuardOwnerVpnService : VpnService() {
             }
             val destination = flow.tuple.remote
             val peer = NetGuardIpLiteral.parse(destination.address, destination.ipVersion) ?: return
-            val routes = AndroidUpstreamRoute.matchingRoutes(connectivity.getLinkProperties(upstream), peer)
-            if (routes.isEmpty()) return
-            val route = UpstreamRouteSnapshot(peer, routes)
+            val route = routeSnapshot(connectivity.getLinkProperties(upstream), peer) ?: return
             pendingFlows.add(flow)
             val workFrame = frame.copyOf(length)
             try {
@@ -325,7 +339,7 @@ class NetGuardOwnerVpnService : VpnService() {
         val remote = flow.tuple.remote
         val authorized = {
             tunnel === descriptor && gate.inspect(frame, length).flow == flow && upstreamAvailable(upstream) &&
-                AndroidUpstreamRoute.matchingRoutes(connectivity.getLinkProperties(upstream), route.peer) == route.routes
+                routeSnapshot(connectivity.getLinkProperties(upstream), route.peer) == route
         }
         val current = synchronized(lock) {
             try {
