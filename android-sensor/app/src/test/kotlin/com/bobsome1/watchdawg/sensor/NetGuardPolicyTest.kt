@@ -10,6 +10,21 @@ class NetGuardPolicyTest {
     private val policy = NetGuardPolicy({ now })
 
     @Test
+    fun destinationLeaseSurvivesIdleCheckAndFlowRevocationClearsIt() {
+        val policy = NetGuardPolicy({ 0L })
+        val first = NetGuardLocalEndpoint("192.0.2.1", 45001)
+        val second = first.copy(port = 45002)
+        assertTrue(policy.authorizeTemporarily(app, destination, 1000, true, true, true, true))
+        assertTrue(policy.hasTemporaryFlowAuthorization(app, destination, first))
+        assertTrue(policy.hasTemporaryFlowAuthorization(app, destination, second))
+        assertTrue(policy.revokeTemporaryFlow(app, destination, first))
+        assertFalse(policy.hasTemporaryFlowAuthorization(app, destination, first))
+        assertFalse(policy.hasTemporaryFlowAuthorization(app, destination, second))
+        policy.replaceRules(listOf(NetGuardRule(app, destination)))
+        assertFalse(policy.authorizeTemporarily(app, destination, 1000, true, true, true, true))
+    }
+
+    @Test
     fun deniesByDefaultAndRequiresReadyVpnUnlockedOwnerAndAttribution() {
         val metadata = metadata()
         assertEquals(NetGuardDecisionReason.VPN_NOT_READY,

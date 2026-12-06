@@ -99,7 +99,7 @@ internal class NetGuardPolicy(
         ) return false
         val normalizedDestination = destination.normalizedOrNull() ?: return false
         val local = localEndpoint?.let { it.normalizedOrNull(destination.ipVersion) ?: return false }
-        if (local != null && rules.any { it.app == app && it.destination == normalizedDestination }) return false
+        if (rules.any { it.app == app && it.destination == normalizedDestination }) return false
         if (now > Long.MAX_VALUE - durationMillis) return false
         val sameDestination = leases.filter { it.app == app && it.destination == normalizedDestination }
         // A broad lease would continue to authorize a flow after its narrower lease is removed.
@@ -189,7 +189,12 @@ internal class NetGuardPolicy(
         purgeExpired()
         val normalizedDestination = destination.normalizedOrNull() ?: return false
         val local = localEndpoint.normalizedOrNull(destination.ipVersion) ?: return false
-        return leases.removeAll { it.app == app && it.destination == normalizedDestination && it.localEndpoint == local }
+        // A destination-wide lease also authorizes this flow. Revoke the entire grant
+        // because it cannot exclude one local endpoint.
+        return leases.removeAll {
+            it.app == app && it.destination == normalizedDestination &&
+                (it.localEndpoint == null || it.localEndpoint == local)
+        }
     }
 
     @Synchronized
@@ -198,7 +203,10 @@ internal class NetGuardPolicy(
         purgeExpired()
         val normalizedDestination = destination.normalizedOrNull() ?: return false
         val local = localEndpoint.normalizedOrNull(destination.ipVersion) ?: return false
-        return leases.any { it.app == app && it.destination == normalizedDestination && it.localEndpoint == local }
+        return leases.any {
+            it.app == app && it.destination == normalizedDestination &&
+                (it.localEndpoint == null || it.localEndpoint == local)
+        }
     }
 
     private fun purgeExpired(): Long? {
