@@ -789,23 +789,22 @@ class DeepSentinelActivity : Activity() {
     }
 
     private fun showHistory(records: List<DeepSentinelEvidence.Record>) {
-        val lines = records.asReversed().take(10).joinToString("\n\n") { record ->
+        val visible = records.takeLast(10)
+        val reviews = SentinelPostureReview.accessReviews(visible)
+        val lines = visible.asReversed().joinToString("\n\n") { record ->
             val posture = record.posture
             val credential = if (posture.credentialConfigured) "configured" else "absent"
+            val review = reviews[record.sequence]?.let { previous ->
+                "\nReview suggested · Low severity. Android reported higher counts of both administrators " +
+                    "and accessibility services than in #$previous. Legitimate settings changes can explain this."
+            }.orEmpty()
             "#${record.sequence} · ${Instant.ofEpochMilli(record.recordedAtMillis)}\n" +
                 "Credential $credential · ${posture.accessibilityServices} accessibility services · " +
-                "${posture.deviceAdmins} administrators"
-        }
-        val review = if (SentinelPostureReview.accessReview(records)) {
-            "Review suggested · Low severity\nAndroid reported higher counts of both active device " +
-                "administrators and enabled accessibility services between the two latest snapshots. " +
-                "Legitimate app or settings changes can explain this.\n\n"
-        } else {
-            ""
+                "${posture.deviceAdmins} administrators" + review
         }
         val dialog = AlertDialog.Builder(this)
             .setTitle("Recent verified evidence")
-            .setMessage(review + lines.ifEmpty { "No posture records yet." })
+            .setMessage(lines.ifEmpty { "No posture records yet." })
             .setPositiveButton("Close", null)
             .setNeutralButton("Lock dashboard") { _, _ -> lockDashboard() }
             .create()

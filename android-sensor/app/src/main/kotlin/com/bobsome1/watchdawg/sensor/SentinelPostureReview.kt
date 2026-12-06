@@ -4,10 +4,15 @@ package com.bobsome1.watchdawg.sensor
 internal object SentinelPostureReview {
     private const val REVIEW_WINDOW_MILLIS = 5 * 60_000L
 
-    fun accessReview(records: List<DeepSentinelEvidence.Record>): Boolean {
-        if (records.size < 2) return false
-        val before = records[records.lastIndex - 1]
-        val after = records.last()
+    fun accessReviews(records: List<DeepSentinelEvidence.Record>): Map<Long, Long> =
+        records.zipWithNext().mapNotNull { (before, after) ->
+            if (matches(before, after)) after.sequence to before.sequence else null
+        }.toMap()
+
+    private fun matches(before: DeepSentinelEvidence.Record, after: DeepSentinelEvidence.Record): Boolean {
+        if (before.sequence <= 0L || after.sequence <= before.sequence || after.sequence - before.sequence != 1L) {
+            return false
+        }
         val beforeClock = before.captureClock ?: return false
         val afterClock = after.captureClock ?: return false
         return beforeClock.bootCount == afterClock.bootCount &&
