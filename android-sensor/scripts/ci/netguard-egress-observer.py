@@ -3,6 +3,7 @@
 import socket
 import sys
 from pathlib import Path
+from threading import Thread
 
 
 result_dir = Path(sys.argv[1])
@@ -38,8 +39,29 @@ probes = {
     b"NETGUARD-POLICY-REJECTED": "policy-rejected",
     b"NETGUARD-POLICY-RECOVERED-NO-LEASE": "policy-recovered-no-lease",
 }
-with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as listener:
+def observe_tcp(listener):
+    while True:
+        connection, _ = listener.accept()
+        with connection:
+            connection.settimeout(10)
+            try:
+                with connection.makefile("rb") as stream:
+                    if stream.read(len(b"NETGUARD-TCP")) != b"NETGUARD-TCP":
+                        continue
+                    (result_dir / "tcp-host-forwarded").touch()
+                    connection.sendall(b"NETGUARD-TCP-RETURN")
+                    if stream.read(1) == b"":
+                        (result_dir / "tcp-host-closed").touch()
+            except OSError:
+                continue
+
+
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as listener, socket.socket() as tcp_listener:
     listener.bind(("127.0.0.1", 51883))
+    tcp_listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    tcp_listener.bind(("127.0.0.1", 51884))
+    tcp_listener.listen(2)
+    Thread(target=observe_tcp, args=(tcp_listener,), daemon=True).start()
     (result_dir / "ready").touch()
     while True:
         packet, peer = listener.recvfrom(64)

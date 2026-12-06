@@ -34,6 +34,13 @@ timeout --kill-after=20s 8m gradle --no-daemon --stacktrace "-PnetGuardFixtureAa
   -PdeepSentinelExcludeCredentialFixture \
   :netguard-fixture:installCompetitor :netguard-fixture:assembleManagedVpn :app:connectedDebugAndroidTest :netguard-fixture:connectedDebugAndroidTest
 result=$?
+if [ ! -f "$fixture_dir/tcp-host-forwarded" ] || [ ! -f "$fixture_dir/tcp-host-closed" ]; then
+  echo "The TCP host observer did not verify the bound exchange and stream closure." >&2
+  result=1
+else
+  printf '%s\n' 'Observed the fixed IPv4 TCP request and end-of-stream on the emulator host.' \
+    | tee "$results_dir/netguard-tcp-host.txt"
+fi
 if [ "$result" -eq 124 ] || [ "$result" -eq 137 ]; then
   echo "Android instrumentation exceeded its time limit. Collecting emulator diagnostics." >&2
 fi

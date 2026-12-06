@@ -1,6 +1,9 @@
 package com.bobsome1.watchdawg.netguardfixture;
 
 import android.net.ConnectivityManager;
+import android.net.LinkProperties;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.VpnService;
 import android.os.ParcelFileDescriptor;
 import android.os.Process;
@@ -29,6 +32,7 @@ import java.util.function.BooleanSupplier;
 /** One approved TCP tuple, one fixed exchange, and no relay to external destinations. */
 final class FixtureTcpPath {
     static final int PORT = 5310;
+    static final int HOST_OBSERVER_PORT = 51884;
     static final byte[] REQUEST = "NETGUARD-TCP".getBytes(StandardCharsets.US_ASCII);
     static final byte[] REPLY = "NETGUARD-TCP-RETURN".getBytes(StandardCharsets.US_ASCII);
     private static final String TAG = "FixtureTcpPath";
@@ -159,9 +163,26 @@ final class FixtureTcpPath {
             InetSocketAddress admittedPeer = new InetSocketAddress(target, PORT);
             BooleanSupplier authorized = () -> isStillAuthorized(connectivity, admittedClient, admittedPeer);
             InetAddress loopback = InetAddress.getByName(ipv6 ? "::1" : "127.0.0.1");
-            InetSocketAddress observer = new InetSocketAddress(loopback, observerPort);
-            ProtectedTcpConnector.connect(upstream, new InetSocketAddress(loopback, 0),
-                    observer, 3000, authorized, service::protect);
+            InetSocketAddress observer;
+            if (ipv6) {
+                observer = new InetSocketAddress(loopback, observerPort);
+                ProtectedTcpConnector.connect(upstream, new InetSocketAddress(loopback, 0),
+                        observer, 3000, authorized, service::protect);
+            } else {
+                InetAddress host = InetAddress.getByAddress(new byte[] {10, 0, 2, 2});
+                Network network = findHostUpstream(connectivity, host);
+                if (network == null || observerPort != HOST_OBSERVER_PORT) return;
+                observer = new InetSocketAddress(host, HOST_OBSERVER_PORT);
+                ProtectedTcpConnector.connect(upstream, new InetSocketAddress(0),
+                        observer, 3000, authorized, service::protect, socket -> {
+                            try {
+                                network.bindSocket(socket);
+                                return true;
+                            } catch (IOException failure) {
+                                return false;
+                            }
+                        });
+            }
             upstream.setSoTimeout(5000);
             control.getOutputStream().write(new byte[] {5, 0, 0, (byte) (ipv6 ? 4 : 1)});
             control.getOutputStream().write(loopback.getAddress());
@@ -180,6 +201,20 @@ final class FixtureTcpPath {
                 if (!closed) Log.w(TAG, "Fixture TCP exchange ended", error);
             }
         }
+    }
+
+    @SuppressWarnings("deprecation")
+    private static Network findHostUpstream(ConnectivityManager connectivity, InetAddress host) {
+        for (Network network : connectivity.getAllNetworks()) {
+            NetworkCapabilities caps = connectivity.getNetworkCapabilities(network);
+            LinkProperties links = connectivity.getLinkProperties(network);
+            if (caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                    && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    && links != null && links.getRoutes().stream().anyMatch(route -> route.matches(host))) {
+                return network;
+            }
+        }
+        return null;
     }
 
     private boolean isStillAuthorized(ConnectivityManager connectivity, InetSocketAddress client,

@@ -108,8 +108,7 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
         InetAddress loopback = InetAddress.getByName(ipv6 ? "::1" : "127.0.0.1");
         InetAddress target = InetAddress.getByName(
                 ipv6 ? FixtureVpnService.IPV6_DESTINATION : FixtureVpnService.IPV4_DESTINATION);
-        try (ServerSocket observer = new ServerSocket(0, 1, loopback)) {
-            observer.setSoTimeout(7000);
+        try (ServerSocket observer = ipv6 ? new ServerSocket(0, 1, loopback) : null) {
             FutureTask<Void> endpoint = new FutureTask<>(() -> {
                 try (Socket connection = observer.accept()) {
                     assertTrue(connection.getInetAddress().isLoopbackAddress());
@@ -124,13 +123,17 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
                 }
                 return null;
             });
-            new Thread(endpoint, "netguard-tcp-loopback-observer").start();
+            if (observer != null) {
+                observer.setSoTimeout(7000);
+                new Thread(endpoint, "netguard-tcp-loopback-observer").start();
+            }
+            int observerPort = ipv6 ? observer.getLocalPort() : FixtureTcpPath.HOST_OBSERVER_PORT;
             getInstrumentation().runOnMainSync(() -> {
                 assertNull("Existing fixture consent is required", VpnService.prepare(activity));
                 activity.startForegroundService(new Intent(activity, FixtureVpnService.class)
                         .setAction(FixtureVpnService.ACTION_TCP_TEST)
                         .putExtra(FixtureVpnService.TCP_IPV6, ipv6)
-                        .putExtra(FixtureVpnService.OBSERVER_PORT, observer.getLocalPort()));
+                        .putExtra(FixtureVpnService.OBSERVER_PORT, observerPort));
             });
             assertTrue("Android did not activate the TCP fixture", awaitVpn(connectivity, true));
             Network vpn = connectivity.getActiveNetwork();
@@ -153,7 +156,7 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
                 }
                 getInstrumentation().runOnMainSync(() -> activity.startService(
                         new Intent(activity, FixtureVpnService.class).setAction(FixtureVpnService.ACTION_REVOKE_TCP)));
-                endpoint.get(7, TimeUnit.SECONDS);
+                if (ipv6) endpoint.get(7, TimeUnit.SECONDS);
                 assertEquals("Revocation must keep the scoped VPN route active", vpn, connectivity.getActiveNetwork());
                 click(activity, "Stop fixture VPN");
                 assertTrue("The TCP fixture did not stop", awaitVpn(connectivity, false));
