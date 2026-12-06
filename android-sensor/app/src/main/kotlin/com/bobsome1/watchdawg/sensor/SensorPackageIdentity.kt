@@ -14,21 +14,24 @@ internal object SensorPackageIdentity {
     }
 
     @Suppress("DEPRECATION")
-    fun describe(info: PackageInfo): String {
-        val uid = info.applicationInfo?.uid?.takeIf { it >= 0 }?.toString() ?: "unavailable"
+    fun currentFingerprints(info: PackageInfo): List<String> {
         val signers = if (Build.VERSION.SDK_INT >= 28) {
             info.signingInfo?.apkContentsSigners
         } else {
             info.signatures
         }
-        val fingerprints = signers.orEmpty().map { DeviceIdentity.sha256Hex(it.toByteArray()) }
+        return signers.orEmpty().map { DeviceIdentity.sha256Hex(it.toByteArray()) }
             .distinct().sorted()
+    }
+
+    fun describe(info: PackageInfo): String {
+        val uid = info.applicationInfo?.uid?.takeIf { it >= 0 }?.toString() ?: "unavailable"
         return buildString {
             append(info.packageName)
             append("\nUID: ")
             append(uid)
             append("\nSigner SHA-256: ")
-            append(fingerprints.joinToString("\n").ifEmpty { "unavailable" })
+            append(currentFingerprints(info).joinToString("\n").ifEmpty { "unavailable" })
         }
     }
 }

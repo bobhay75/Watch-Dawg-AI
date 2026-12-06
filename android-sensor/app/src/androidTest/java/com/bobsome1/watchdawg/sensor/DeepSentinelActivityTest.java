@@ -58,6 +58,28 @@ public final class DeepSentinelActivityTest
         super(DeepSentinelActivity.class);
     }
 
+    public void testOwnerAppBaselinePersistsTheInstalledSigningIdentity() {
+        assertTrue("Use only the disposable Android emulator",
+                "ranchu".equals(Build.HARDWARE) || "goldfish".equals(Build.HARDWARE));
+        DeepSentinelActivity activity = getActivity();
+        String name = activity.getPackageName();
+        OwnerAppBaseline store = new OwnerAppBaseline(activity);
+        OwnerAppBaseline.Review initial = store.read(name);
+        OwnerAppBaseline.Identity identity = initial.getIdentity();
+        assertNotNull(identity);
+        assertEquals(Process.myUid(), identity.getUid());
+        assertFalse(identity.getFingerprints().isEmpty());
+        assertTrue(identity.getUniqueUid());
+        assertNull(initial.getBaseline());
+        try {
+            store.save(initial);
+            assertEquals(identity.reference(), new OwnerAppBaseline(activity).read(name).getBaseline());
+        } finally {
+            store.remove(name);
+        }
+        assertNull(store.read(name).getBaseline());
+    }
+
     public void testSignedPolicyImportRequiresExactCanonicalBytes() throws Exception {
         KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
         generator.initialize(new ECGenParameterSpec("secp256r1"));

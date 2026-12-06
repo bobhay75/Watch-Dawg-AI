@@ -39,6 +39,7 @@ import android.view.Window
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityManager
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -274,6 +275,7 @@ class DeepSentinelActivity : Activity() {
         })
         content.button("Review network activity") { showNetworkActivity() }
         content.button("Review sensor permissions") { showSensorPermissions() }
+        content.button("Review app identity") { showAppIdentitySearch() }
         content.button("Review remote-access posture") { showRemoteAccessPosture() }
         content.button("Review communication posture") { showCommunicationPosture() }
         content.button("Refresh security posture") { showDashboard() }
@@ -465,6 +467,69 @@ class DeepSentinelActivity : Activity() {
             .setNegativeButton("Cancel", null)
             .create()
         showProtectedDialog(dialog)
+    }
+
+    private fun showAppIdentitySearch() {
+        if (!isUnlocked()) return
+        val content = dashboardScreen("App identity review")
+        content.line("Compare Android's current UID and signing certificates with a baseline you saved on this device.")
+        val input = EditText(this).apply {
+            hint = "Android package name"
+            setSingleLine()
+        }
+        content.addView(input)
+        content.button("Look up app identity") {
+            val name = input.text.toString().trim()
+            if (name.length in 1..255 && OwnerAppBaseline.PACKAGE_NAME.matches(name)) showAppIdentity(name)
+            else showMessage("Enter an Android package name from the permission review.")
+        }
+        content.button("Return to dashboard") { showDashboard() }
+    }
+
+    private fun showAppIdentity(packageName: String) {
+        val store = OwnerAppBaseline(applicationContext)
+        runDashboardTask({ store.read(packageName) }) { review ->
+            val content = dashboardScreen("App identity review")
+            content.heading(review.packageName)
+            val identity = review.identity
+            if (identity == null) {
+                content.line("Unverified · Android did not report an installed app with this name.")
+            } else {
+                content.line("Android UID · ${identity.uid}")
+                content.line("Signer SHA-256 · ${identity.fingerprints.joinToString("\n").ifEmpty { "Unavailable" }}")
+                if (!identity.uniqueUid) content.line("Unverified · Android did not attribute this UID to one visible app.")
+                val status = when (review.baseline) {
+                    null -> "No baseline saved"
+                    identity.reference() -> "Matches saved identity"
+                    else -> "Identity differs from saved baseline"
+                }
+                content.line("Monitoring only · $status")
+                if (identity.uniqueUid && identity.fingerprints.isNotEmpty() && review.baseline != identity.reference()) {
+                    content.button("Save identity baseline") {
+                        confirmBaselineChange(review.packageName, "Save identity baseline",
+                            "Save the UID and signing certificates shown above?") {
+                            store.save(review)
+                        }
+                    }
+                }
+            }
+            if (review.baseline != null) content.button("Remove identity baseline") {
+                confirmBaselineChange(review.packageName, "Remove identity baseline",
+                    "Remove your saved reference for this package?") {
+                    store.remove(review.packageName)
+                }
+            }
+            content.button("Look up another app") { showAppIdentitySearch() }
+            content.button("Return to dashboard") { showDashboard() }
+        }
+    }
+
+    private fun confirmBaselineChange(packageName: String, title: String, detail: String, change: () -> Unit) {
+        if (!isUnlocked()) return
+        dismissEvidenceDialog()
+        showProtectedDialog(AlertDialog.Builder(this).setTitle(title).setMessage(detail)
+            .setPositiveButton("Confirm") { _, _ -> runDashboardTask(change) { showAppIdentity(packageName) } }
+            .setNegativeButton("Cancel", null).create())
     }
 
     private fun showSensorPermissions() {

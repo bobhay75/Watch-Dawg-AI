@@ -141,6 +141,14 @@ applying a policy. Use only test apps and synthetic content.
    restrictions. If the screen is unavailable, use the test device's existing
    management recovery procedure.
 
+### App identity review
+
+From the authenticated dashboard, open **Review app identity** and enter an
+Android package name from the permission review. Android reports the app's UID
+and current signing certificate fingerprints. You can save or remove a local
+reference for future comparisons. A match means the UID and signer information
+match the saved observation. App identity references are for monitoring.
+
 ### Deadbolt dashboard lockdown
 
 Choose **Engage Deadbolt** on the authenticated dashboard to end the current

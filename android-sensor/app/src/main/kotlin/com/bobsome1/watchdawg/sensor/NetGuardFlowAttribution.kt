@@ -112,8 +112,7 @@ internal class AndroidNetGuardIdentitySource(
         if (names.size != 1) return null
         val info = packages.getPackageInfo(names.single(), SensorPackageIdentity.flags())
         if (info.applicationInfo?.uid != uid) return null
-        val signers = if (sdkInt >= 28) info.signingInfo?.apkContentsSigners else info.signatures
-        val fingerprints = signers.orEmpty().map { DeviceIdentity.sha256Hex(it.toByteArray()) }.distinct()
+        val fingerprints = SensorPackageIdentity.currentFingerprints(info)
         if (fingerprints.size != 1) return null
         return NetGuardAppIdentity(uid, info.packageName, fingerprints.single())
     }
