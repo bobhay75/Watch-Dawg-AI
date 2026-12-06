@@ -78,6 +78,9 @@ public final class DeepSentinelActivityTest
             runShell(ui, "locksettings set-pin " + FIXTURE_PIN);
             assertTrue("Android must configure the fixture credential", keyguard.isDeviceSecure());
             authenticateDashboard(activity, ui);
+            tapDashboardButton(activity, "Review remote-access posture");
+            awaitDashboardText(activity, "Android screen protection settings");
+            tapDashboardButton(activity, "Return to dashboard");
             Log.i(CREDENTIAL_TEST_TAG, "Checking lock on communications view");
             tapDashboardButton(activity, "Review communication posture");
             awaitDashboardText(activity, "Read SMS permission");

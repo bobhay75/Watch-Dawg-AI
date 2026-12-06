@@ -311,6 +311,9 @@ class DeepSentinelActivity : Activity() {
             content.line("Monitoring only. Grants apply to packages visible to this Android user. " +
                 "UIDs can be shared. Signer fingerprints identify certificates reported by Android. " +
                 "Live sensor use and enforcement are unavailable.")
+            content.line("Android administrator camera policy · " + reportAdminRestriction {
+                getSystemService(DevicePolicyManager::class.java).getCameraDisabled(null)
+            })
             for ((label, result) in grants) {
                 content.heading(label)
                 content.line(result)
@@ -372,6 +375,13 @@ class DeepSentinelActivity : Activity() {
             activeAdmins().map { it.flattenToShortString() }.sorted().joinToString("\n")
                 .ifEmpty { "Android reports no active administrators." }
         })
+        content.heading("Android screen protection settings")
+        content.line("Administrator screen-capture policy · " + reportAdminRestriction {
+            getSystemService(DevicePolicyManager::class.java).getScreenCaptureDisabled(null)
+        })
+        content.button("Review display-over-other-apps access in Android Settings") {
+            openSettings(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
+        }
         content.heading("Debugging settings")
         content.line("Developer options · " + readGlobalToggle(Settings.Global.DEVELOPMENT_SETTINGS_ENABLED))
         content.line("ADB debugging setting · " + readGlobalToggle(Settings.Global.ADB_ENABLED))
@@ -407,6 +417,11 @@ class DeepSentinelActivity : Activity() {
             content.line("Carrier forwarding, linked devices and independent modem activity · Unsupported")
             content.button("Return to dashboard") { showDashboard() }
         }
+    }
+
+    private fun reportAdminRestriction(read: () -> Boolean) = observe {
+        if (read()) "Monitoring only · Android reports disabled by policy"
+        else "Monitoring only · Android reports no administrator restriction"
     }
 
     private fun readGlobalToggle(setting: String) = observe {

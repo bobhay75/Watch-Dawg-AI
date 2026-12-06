@@ -36,13 +36,16 @@ internal object DeepSentinelCapabilities {
                 "GateKeeper", CapabilityState.UNSUPPORTED,
                 "Consumer Android apps cannot revoke or gate another app's system permission grants."
             ),
-            SentinelCapability("EyeLock", CapabilityState.MONITORING_ONLY, sensorDetail),
+            SentinelCapability(
+                "EyeLock", CapabilityState.MONITORING_ONLY,
+                "$sensorDetail The dashboard can also read the Android administrator camera policy.",
+            ),
             SentinelCapability("MicLock", CapabilityState.MONITORING_ONLY, sensorDetail),
             SentinelCapability(
                 "MirrorLock",
                 if (secureWindowVerified) CapabilityState.ENFORCED else CapabilityState.ERROR,
                 if (secureWindowVerified) {
-                    "Android FLAG_SECURE is active on this Watch-Dawg screen only; system-wide casting and capture detection are unsupported."
+                    "Android FLAG_SECURE is active on this Watch-Dawg screen only. The dashboard can read Android’s administrator capture policy. System-wide casting and capture detection are unsupported."
                 } else {
                     "The protected-window flag could not be verified on this screen."
                 }
