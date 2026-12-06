@@ -25,6 +25,11 @@ android {
     }
 
     buildTypes {
+        create("managedPreview") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".managed"
+            matchingFallbacks += "debug"
+        }
         release {
             isMinifyEnabled = true
             proguardFiles(

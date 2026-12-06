@@ -50,7 +50,7 @@ jobs:
         run: |
           set -uo pipefail
           for attempt in 1 2 3; do
-            gradle --no-daemon --stacktrace :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease :app:bundleRelease :app:cyclonedxDirectBom \
+            gradle --no-daemon --stacktrace :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleManagedPreview :app:assembleDebugAndroidTest :app:assembleRelease :app:bundleRelease :app:cyclonedxDirectBom \
               2>&1 | tee "$RUNNER_TEMP/deep-sentinel-gradle-$attempt.log"
             result=${PIPESTATUS[0]}
             if [[ "$result" -eq 0 ]]; then
@@ -72,8 +72,8 @@ jobs:
           aapt=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name aapt | sort -V | tail -n 1)
           release_apk=android-sensor/app/build/outputs/apk/release/app-release-unsigned.apk
           manifest=$("$aapt" dump xmltree "$release_apk" AndroidManifest.xml)
-          if grep -Fq 'NetGuardProbeService' <<< "$manifest"; then
-            echo '::error::The emulator-only NetGuard probe is present in the release variant.'
+          if grep -Eq 'NetGuardProbeService|DeepSentinelAdminReceiver' <<< "$manifest"; then
+            echo '::error::An emulator-only or Managed preview component is present in the release variant.'
             exit 1
           fi
           python3 android-sensor/scripts/ci/check-release-vpn-exclusion.py "$release_apk" \

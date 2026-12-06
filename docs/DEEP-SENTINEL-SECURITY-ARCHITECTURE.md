@@ -76,3 +76,9 @@ python3 android-sensor/scripts/ci/record-pixel-build.py \
 ```
 
 The preflight records Android build and security patch information and the installed APK SHA-256. The ADB selector is omitted from the output. This records the test environment and artifact identity. Functional acceptance still requires executed cases and observed outcomes.
+
+## Managed preview
+
+The separately built `managedPreview` variant has its own application ID and a test-only Android device administrator. After an authorized test device is provisioned with this app as device owner, an Android credential unlocks the dashboard. The **Review Managed preview policies** screen lets the owner explicitly apply or clear the camera and screen-capture policies. Watch-Dawg reads back its own settings from Android after each change. The controls appear only when Android reports the exact Watch-Dawg administrator as active and device owner.
+
+To recover, unlock the dashboard, open **Review Managed preview policies**, and clear the applicable restrictions. Android policy settings can persist across an app restart. Managed preview controls are for authorized test devices pending Managed acceptance. The Consumer release archives exclude the preview administrator.

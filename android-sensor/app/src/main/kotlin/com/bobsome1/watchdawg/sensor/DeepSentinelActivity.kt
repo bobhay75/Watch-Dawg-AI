@@ -47,6 +47,7 @@ class DeepSentinelActivity : Activity() {
             if (intent.action == Intent.ACTION_SCREEN_OFF) lockDashboard()
         }
     }
+    private val managedPolicies by lazy { ManagedSentinelPolicies(applicationContext) }
     private var dashboardTaskInProgress = false
     private var defaultNetworkCallback: ConnectivityManager.NetworkCallback? = null
     private var credentialRequest: CredentialRequest? = null
@@ -196,6 +197,9 @@ class DeepSentinelActivity : Activity() {
         content.button("Review remote-access posture") { showRemoteAccessPosture() }
         content.button("Review communication posture") { showCommunicationPosture() }
         content.button("Refresh security posture") { showDashboard() }
+        if (runCatching { managedPolicies.isEnrolled() }.getOrDefault(false)) {
+            content.button("Review Managed preview policies") { showManagedPolicies() }
+        }
         content.button("Open Android accessibility settings") {
             openSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS)
         }
@@ -303,6 +307,39 @@ class DeepSentinelActivity : Activity() {
         val callback = defaultNetworkCallback ?: return
         defaultNetworkCallback = null
         getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(callback)
+    }
+
+    private fun showManagedPolicies() {
+        runDashboardTask({ managedPolicies.read() }) { controls ->
+            val content = dashboardScreen("Managed policy preview")
+            content.line("Android reports the policies applied by this Watch-Dawg installation. " +
+                "Verify device behavior before relying on these policies.")
+            for ((control, blocked) in controls) {
+                val action = if (blocked) "Clear restriction" else "Apply restriction"
+                content.line("${control.label} · " + if (blocked) "Policy set" else "Policy clear")
+                content.button("$action for ${control.label.lowercase()}") {
+                    confirmManagedPolicy(control, blocked = !blocked, action = action)
+                }
+            }
+            content.button("Return to dashboard") { showDashboard() }
+        }
+    }
+
+    private fun confirmManagedPolicy(control: ManagedSentinelPolicies.Control, blocked: Boolean, action: String) {
+        if (!isUnlocked()) return
+        dismissEvidenceDialog()
+        evidenceDialog = AlertDialog.Builder(this)
+            .setTitle("$action for ${control.label.lowercase()}?")
+            .setMessage(if (blocked) {
+                "This sets an Android device-owner policy. Return here with your Android credential to clear it."
+            } else {
+                "This clears the policy applied by Watch-Dawg."
+            })
+            .setPositiveButton(action) { _, _ ->
+                runDashboardTask({ managedPolicies.set(control, blocked) }) { showManagedPolicies() }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun showSensorPermissions() {
