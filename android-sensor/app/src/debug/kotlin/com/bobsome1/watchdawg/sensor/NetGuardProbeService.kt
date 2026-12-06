@@ -453,7 +453,6 @@ class NetGuardProbeService : VpnService() {
     private fun closeRelay(corruptSignature: Boolean) {
         synchronized(relayLock) {
             fixturePolicyReady = false
-            relayIpv4Upstreams.clear()
             closeRelaySocket()
             policy?.revokeAllTemporaryAuthorizations()
             val accepted = installFixtureRules(decisionOnlyRules, corruptSignature)
@@ -498,6 +497,7 @@ class NetGuardProbeService : VpnService() {
         tunnel = null
         synchronized(relayLock) {
             fixturePolicyReady = false
+            relayIpv4Upstreams.clear()
             policy?.revokeAllTemporaryAuthorizations()
             closeRelaySocket()
             policy = null
