@@ -42,6 +42,15 @@ done
 for abi in arm64-v8a armeabi-v7a x86 x86_64; do
   install -D "$source_dir/libs/$abi/libhev-socks5-tunnel.so" "$stage/jni/$abi/libhev-socks5-tunnel.so"
 done
+(
+  cd "$stage/jni"
+  sha256sum -c - <<'CHECKSUMS'
+4974ddc90d6feef3091d55bd28daa16e5d089b27270c0dcb3b13c97f8f73e637  arm64-v8a/libhev-socks5-tunnel.so
+14aa39e3890884266eb4e2b933874615be84d644781ddba2a4f4f7a492abcec3  armeabi-v7a/libhev-socks5-tunnel.so
+fe3a096f53bebcff1e90362e8e9f44d435d9f47987f346e3489d4320e708fa8c  x86/libhev-socks5-tunnel.so
+f9cdd4bec34090a9af77ef737432fa8271e020f3bc4f61ce7086a1a1de78a934  x86_64/libhev-socks5-tunnel.so
+CHECKSUMS
+)
 "$java_bin/javac" --release 8 -d "$work/classes" "$source_dir/android/hev/htproxy/TProxyService.java"
 "$java_bin/jar" --create --file "$stage/classes.jar" --date=2020-01-01T00:00:00Z -C "$work/classes" .
 printf '%s\n' '-keep class hev.htproxy.** { *; }' > "$stage/proguard.txt"
