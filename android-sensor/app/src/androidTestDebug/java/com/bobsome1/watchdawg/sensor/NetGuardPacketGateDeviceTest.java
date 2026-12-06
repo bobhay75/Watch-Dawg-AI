@@ -63,6 +63,8 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
             Network vpn = awaitVpn(connectivity, true);
             assertNotNull("Android did not activate the debug VPN", vpn);
             originalVpn = vpn;
+            assertEquals("The VPN must use the persisted and reverified policy", 1L,
+                    NetGuardProbeService.restoredPolicyRevision);
             assertEquals(AndroidVpnPosture.VPN, AndroidVpnPosture.read(connectivity));
             assertEquals(baselineSnapshots + 1, countFixtureSnapshots(activity));
             for (String destination : new String[] {NetGuardProbeService.IPV4, NetGuardProbeService.IPV6}) {
@@ -78,6 +80,8 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
             getInstrumentation().runOnMainSync(() -> activity.startForegroundService(service));
             Network restarted = awaitVpn(connectivity, true);
             assertNotNull("The restarted debug probe must establish a VPN", restarted);
+            assertEquals("The restarted VPN must load its committed policy", 1L,
+                    NetGuardProbeService.restoredPolicyRevision);
             assertFalse("Restart must establish an independent Android VPN", originalVpn.equals(restarted));
             try (DatagramSocket sender = new DatagramSocket()) {
                 restarted.bindSocket(sender);

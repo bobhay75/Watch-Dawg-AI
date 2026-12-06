@@ -115,12 +115,11 @@ class NetGuardProbeService : VpnService() {
                 .generateKeyPair()
             fixtureSigningKey = keys
             fixturePolicyRevision = 0L
-            val policy = NetGuardPolicy(SystemClock::elapsedRealtime, trustedPolicyKey = keys.public)
-            this.policy = policy
             val checkpoint = File.createTempFile("netguard-fixture-policy-", ".snapshot", cacheDir)
             check(checkpoint.delete())
             fixturePolicyFile = checkpoint
-            fixturePolicyStore = NetGuardPolicyStore(checkpoint, policy)
+            fixturePolicyStore = NetGuardPolicyStore(checkpoint,
+                NetGuardPolicy(SystemClock::elapsedRealtime, trustedPolicyKey = keys.public))
             val ownApp = checkNotNull(identity.identityForUid(Process.myUid()))
             relayApp = ownApp
             decisionOnlyRules = listOf(
@@ -136,6 +135,13 @@ class NetGuardProbeService : VpnService() {
                         allowInBackground = true, dnsNames = setOf("fixture.invalid")),
                 ),
             ))
+            val restoredStore = NetGuardPolicyStore(checkpoint, NetGuardPolicy(SystemClock::elapsedRealtime,
+                trustedPolicyKey = keys.public, minimumSignedRevision = fixturePolicyRevision))
+            val policy = checkNotNull(restoredStore.verifiedPolicy())
+            check(policy.acceptedSignedRevision() == fixturePolicyRevision)
+            this.policy = policy
+            fixturePolicyStore = restoredStore
+            restoredPolicyRevision = policy.acceptedSignedRevision()
             fixturePolicyReady = true
             val descriptor = checkNotNull(Builder()
                 .setSession("NetGuard authorization test")
@@ -505,6 +511,7 @@ class NetGuardProbeService : VpnService() {
         synchronized(relayLock) {
             fixturePolicyReady = false
             relayIpv4Upstreams.clear()
+            restoredPolicyRevision = 0L
             policy?.revokeAllTemporaryAuthorizations()
             closeRelaySocket()
             policy = null
@@ -596,6 +603,7 @@ class NetGuardProbeService : VpnService() {
         @JvmField @Volatile var relayOversizedReplyDropped = false
         @JvmField @Volatile var relayMismatchedDnsReplyDropped = false
         @JvmField @Volatile var relaySent = false
+        @JvmField @Volatile var restoredPolicyRevision = 0L
         @JvmField @Volatile var relayStage = "inactive"
         @JvmField @Volatile var relayOutboundPayloadBytes = 0L
         @JvmField @Volatile var relayRevoked = false
