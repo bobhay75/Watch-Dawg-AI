@@ -125,7 +125,7 @@ if [ "$result" -eq 0 ]; then
       -e class com.bobsome1.watchdawg.netguardfixture.ManagedPolicyFixtureTest "$managed_target" \
       | tee "$managed_result"
     managed_status=${PIPESTATUS[0]}
-    if [ "$managed_status" -ne 0 ] || ! grep -Eq '^OK \(2 tests\)[[:space:]]*$' "$managed_result"; then
+    if [ "$managed_status" -ne 0 ] || ! grep -Eq '^OK \(3 tests\)[[:space:]]*$' "$managed_result"; then
       echo "The required managed policy fixture did not pass." >&2
       result=1
     fi

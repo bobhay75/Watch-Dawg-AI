@@ -19,6 +19,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.SystemClock;
+import android.os.UserManager;
 import android.test.ActivityInstrumentationTestCase2;
 import android.view.accessibility.AccessibilityNodeInfo;
 
@@ -95,6 +96,38 @@ public final class ManagedPolicyFixtureTest extends ActivityInstrumentationTestC
         assertEquals("Camera access must recover after clearing the policy",
                 CameraResult.OPENED, checkCameraOpen(cameras, ids[0]));
         assertCaptureConsent(activity, ui, false);
+    }
+
+    @RequiresDeviceOwner
+    public void testLocationSharingRestrictionRoundTrip() {
+        assertTrue("Use only a disposable Android emulator",
+                "ranchu".equals(Build.HARDWARE) || "goldfish".equals(Build.HARDWARE));
+        Context app = getInstrumentation().getTargetContext();
+        DevicePolicyManager policies = app.getSystemService(DevicePolicyManager.class);
+        UserManager users = app.getSystemService(UserManager.class);
+        ComponentName admin = new ComponentName(app, FixtureDeviceAdminReceiver.class);
+        String restriction = UserManager.DISALLOW_SHARE_LOCATION;
+        assertTrue(policies.isDeviceOwnerApp(app.getPackageName()));
+        assertFalse(policies.getUserRestrictions(admin).getBoolean(restriction));
+        assertFalse(users.hasUserRestriction(restriction));
+        try {
+            policies.addUserRestriction(admin, restriction);
+            assertTrue(policies.getUserRestrictions(admin).getBoolean(restriction));
+            assertEffectiveRestriction(users, restriction, true);
+        } finally {
+            policies.clearUserRestriction(admin, restriction);
+            assertFalse(policies.getUserRestrictions(admin).getBoolean(restriction));
+            assertEffectiveRestriction(users, restriction, false);
+        }
+    }
+
+    private static void assertEffectiveRestriction(UserManager users, String restriction, boolean expected) {
+        long deadline = SystemClock.elapsedRealtime() + 5_000;
+        while (users.hasUserRestriction(restriction) != expected && SystemClock.elapsedRealtime() < deadline) {
+            SystemClock.sleep(50);
+        }
+        assertEquals("Android must report the effective user restriction", expected,
+                users.hasUserRestriction(restriction));
     }
 
     @RequiresDeviceOwner
