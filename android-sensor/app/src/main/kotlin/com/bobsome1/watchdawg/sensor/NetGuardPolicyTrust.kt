@@ -39,6 +39,14 @@ internal class NetGuardPolicyTrust(context: Context) {
         val scope: NetGuardTunnelScope,
     )
 
+    data class ResetReview(
+        val signerFingerprint: String,
+        val currentMinimum: Long,
+        val stagedRevision: Long?,
+        val integrityError: Boolean,
+        val replacementMinimum: Long,
+    )
+
     private val base = File(context.noBackupFilesDir, "deep-sentinel-netguard-trust-v1")
     private val file = AtomicFile(base)
     private val rules = File(context.noBackupFilesDir, "deep-sentinel-netguard-rules-v1")
@@ -119,6 +127,27 @@ internal class NetGuardPolicyTrust(context: Context) {
         policyChangeGeneration++
         if (!store.install(stable, signature)) return null
         store.verifiedRevision()
+    }
+
+    /** The owner supplies a new floor from their trusted signing records. */
+    fun reviewReset(expected: Enrollment, replacementMinimum: Long): ResetReview? = synchronized(lock) {
+        val enrolled = read() ?: return null
+        if (enrolled.fingerprint != expected.fingerprint || enrolled.minimumRevision != expected.minimumRevision) return null
+        if (replacementMinimum <= enrolled.minimumRevision) return null
+        val staged = runCatching { openPolicyStore(enrolled).verifiedRevision() }
+        val revision = staged.getOrNull()
+        if (staged.isSuccess && (revision == null || replacementMinimum <= revision)) return null
+        ResetReview(enrolled.fingerprint, enrolled.minimumRevision, revision, staged.isFailure, replacementMinimum)
+    }
+
+    fun resetStagedPolicy(review: ResetReview): Boolean = synchronized(lock) {
+        val enrolled = read() ?: return false
+        if (reviewReset(enrolled, review.replacementMinimum) != review) return false
+        // Commit the higher floor before removing the policy. An interrupted reset fails closed.
+        policyChangeGeneration++
+        write(enrolled.copy(minimumRevision = review.replacementMinimum))
+        AtomicFile(rules).delete()
+        openPolicyStore(checkNotNull(read())).verifiedRevision() == null
     }
 
     /** The signed revision remains visible even when its VPN plan cannot be used. */

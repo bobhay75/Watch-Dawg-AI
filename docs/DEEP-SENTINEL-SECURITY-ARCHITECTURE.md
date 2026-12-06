@@ -177,3 +177,5 @@ Android build files carry Apache 2.0 notices. The downloaded AAR contains no
 standalone license files. Before any production packaging, inventory the
 complete pinned source notices and static dependencies, include applicable
 notices in distribution, and account for the native components in the SBOM.
+
+After a damaged NetGuard snapshot, the authenticated owner can use **Recover staged VPN policy**. Set a new minimum revision above the highest revision in the trusted signing records. Review and confirm removal of the current snapshot. The application commits the raised floor before deleting the snapshot, retains the enrolled signer, and rejects imports below that floor. Then import a signed replacement. This recovery invalidates forwarding under the current policy and requests that an active preview stop. BlackBox evidence and app trust baselines are kept.

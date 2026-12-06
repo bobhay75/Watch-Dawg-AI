@@ -600,6 +600,8 @@ class DeepSentinelActivity : Activity() {
                 content.button("Import signed NetGuard rules") { showNetGuardPolicyImport(trust, enrolled) }
                 if (staged?.isSuccess == true && staged.getOrNull() == null) {
                     content.button("Replace signer before importing rules") { showNetGuardPolicyTrust(replacing = true) }
+                } else {
+                    content.button("Recover staged VPN policy") { showNetGuardPolicyRecovery(trust, enrolled) }
                 }
             } else {
                 if (enrolled != null) {
@@ -642,6 +644,46 @@ class DeepSentinelActivity : Activity() {
             }
             content.button("Return to network activity") { showNetworkActivity() }
         }
+    }
+
+    private fun showNetGuardPolicyRecovery(trust: NetGuardPolicyTrust, enrollment: NetGuardPolicyTrust.Enrollment) {
+        val content = dashboardScreen("Recover staged VPN policy")
+        content.line("Enter a minimum revision above every policy you have signed for this device. " +
+            "Use your signing records to find the highest revision if Android cannot verify the staged file.")
+        val floor = EditText(this).apply {
+            hint = "New minimum policy revision"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setSingleLine()
+        }
+        content.addView(floor)
+        content.button("Review policy recovery") {
+            val replacement = floor.text.toString().toLongOrNull()
+            if (replacement == null) {
+                showMessage("Enter a higher policy revision.")
+                return@button
+            }
+            runDashboardTask({ trust.reviewReset(enrollment, replacement) }) { review ->
+                if (!content.isAttachedToWindow) return@runDashboardTask
+                if (review == null) {
+                    showMessage("The revision must exceed the known policy floor and staged revision.")
+                } else {
+                    showProtectedDialog(AlertDialog.Builder(this)
+                        .setTitle("Remove the staged VPN policy?")
+                        .setMessage("The current policy will be removed. The enrolled signer will be kept, " +
+                            "and future imports must be revision ${review.replacementMinimum} or higher.")
+                        .setPositiveButton("Remove staged policy") { _, _ ->
+                            runDashboardTask({ trust.resetStagedPolicy(review) }) { changed ->
+                                if (NetGuardVpnStartRequest.status.tunnelOpened) stopVpnPreview()
+                                if (changed) showNetGuardPolicyTrust()
+                                else showMessage("The stored policy changed. Reopen the recovery review.")
+                            }
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .create())
+                }
+            }
+        }
+        content.button("Return to policy signer") { showNetGuardPolicyTrust() }
     }
 
     private fun showNetGuardPolicyImport(trust: NetGuardPolicyTrust, enrollment: NetGuardPolicyTrust.Enrollment) {

@@ -308,10 +308,15 @@ public final class DeepSentinelActivityTest
             }
             assertNull(restored.importPolicy(originalReview, current, signature));
             assertNull(restored.importPolicy(nextReview, next, nextSignature));
+            NetGuardPolicyTrust.ResetReview staleReset = restored.reviewReset(stored, 44L);
+            assertNotNull(staleReset);
+            assertNull(restored.reviewReset(stored, 42L));
             byte[] newer = NetGuardPolicy.Companion.signedPayload(43L, java.util.Collections.singletonList(allowed));
             byte[] newerSignature = signPolicyBytes(original, newer);
             assertEquals(Long.valueOf(43L), restored.importPolicy(
                     restored.reviewPolicy(stored, newer, newerSignature), newer, newerSignature));
+            assertFalse("A policy staged after recovery review must prevent removal",
+                    restored.resetStagedPolicy(staleReset));
             assertEquals(plan.getScope(), restored.reviewVpnPlan(installed).getSecond().getScope());
             assertNull(restored.loadReviewedVpnStore(plan, installed));
             File snapshot = new File(isolated, "deep-sentinel-netguard-rules-v1");
@@ -322,6 +327,22 @@ public final class DeepSentinelActivityTest
             } catch (IllegalStateException expected) {
                 assertTrue(snapshot.exists());
             }
+            NetGuardPolicyTrust.ResetReview recovery = restored.reviewReset(stored, 44L);
+            assertNotNull(recovery);
+            assertTrue(recovery.getIntegrityError());
+            assertTrue("Reviewing recovery must leave the snapshot in place", snapshot.exists());
+            assertTrue(restored.resetStagedPolicy(recovery));
+            NetGuardPolicyTrust recovered = new NetGuardPolicyTrust(context);
+            NetGuardPolicyTrust.Enrollment afterReset = recovered.read();
+            assertEquals(fingerprint, afterReset.getFingerprint());
+            assertEquals(44L, afterReset.getMinimumRevision());
+            assertNull(recovered.stagedRevision());
+            assertNull(recovered.reviewPolicy(afterReset, newer, newerSignature));
+            byte[] replacementPolicy = NetGuardPolicy.Companion.signedPayload(44L, java.util.Collections.emptyList());
+            byte[] replacementSignature = signPolicyBytes(original, replacementPolicy);
+            assertEquals(Long.valueOf(44L), recovered.importPolicy(
+                    recovered.reviewPolicy(afterReset, replacementPolicy, replacementSignature),
+                    replacementPolicy, replacementSignature));
         } finally {
             File[] files = isolated.listFiles();
             if (files != null) {
@@ -588,6 +609,16 @@ public final class DeepSentinelActivityTest
             if (activity.getPackageManager().resolveService(ownerVpnService(activity), 0) != null) {
                 verifyOwnerVpnPreview(activity, ui, keys);
             }
+            Long previousRevision = trust.stagedRevision();
+            awaitDashboardText(activity, "Recover staged VPN policy");
+            tapDashboardButton(activity, "Recover staged VPN policy");
+            setPolicyField(activity, "New minimum policy revision", "44");
+            tapDashboardButton(activity, "Review policy recovery");
+            clickDialogButton(ui, "Cancel");
+            assertEquals(previousRevision, trust.stagedRevision());
+            assertEquals(42L, trust.read().getMinimumRevision());
+            tapDashboardButton(activity, "Return to policy signer");
+            awaitDashboardText(activity, "Verified staged policy revision " + previousRevision);
             tapDashboardButton(activity, "Return to network activity");
         } finally {
             new android.util.AtomicFile(rulesFile).delete();
