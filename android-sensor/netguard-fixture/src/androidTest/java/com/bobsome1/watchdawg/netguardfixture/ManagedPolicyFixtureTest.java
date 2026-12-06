@@ -53,6 +53,36 @@ public final class ManagedPolicyFixtureTest extends ActivityInstrumentationTestC
     public @interface RequiresDeviceOwner {}
 
     @RequiresDeviceOwner
+    public void testDeviceOwnerDeniesMicrophonePermissionForFixtureApp() {
+        assertTrue("Use only a disposable Android emulator",
+                "ranchu".equals(Build.HARDWARE) || "goldfish".equals(Build.HARDWARE));
+        Context app = getInstrumentation().getTargetContext();
+        DevicePolicyManager policies = app.getSystemService(DevicePolicyManager.class);
+        ComponentName admin = new ComponentName(app, FixtureDeviceAdminReceiver.class);
+        assertTrue("The fixture must be the device owner", policies.isDeviceOwnerApp(app.getPackageName()));
+        String peer = "com.bobsome1.watchdawg.netguardfixture.competitor";
+        String permission = Manifest.permission.RECORD_AUDIO;
+        PackageManager packages = app.getPackageManager();
+        assertEquals(DevicePolicyManager.PERMISSION_GRANT_STATE_DEFAULT,
+                policies.getPermissionGrantState(admin, peer, permission));
+        assertEquals("The fixture must start with a runtime grant", PackageManager.PERMISSION_GRANTED,
+                packages.checkPermission(permission, peer));
+        try {
+            assertTrue(policies.setPermissionGrantState(admin, peer, permission,
+                    DevicePolicyManager.PERMISSION_GRANT_STATE_DENIED));
+            assertEquals(DevicePolicyManager.PERMISSION_GRANT_STATE_DENIED,
+                    policies.getPermissionGrantState(admin, peer, permission));
+            assertEquals("The OS must revoke the prior runtime grant", PackageManager.PERMISSION_DENIED,
+                    packages.checkPermission(permission, peer));
+        } finally {
+            assertTrue(policies.setPermissionGrantState(admin, peer, permission,
+                    DevicePolicyManager.PERMISSION_GRANT_STATE_DEFAULT));
+        }
+        assertEquals(DevicePolicyManager.PERMISSION_GRANT_STATE_DEFAULT,
+                policies.getPermissionGrantState(admin, peer, permission));
+    }
+
+    @RequiresDeviceOwner
     public void testDeviceOwnerAppliesAndRestoresCameraAndCapturePolicies() throws Exception {
         assertTrue("Use only a disposable Android emulator",
                 "ranchu".equals(Build.HARDWARE) || "goldfish".equals(Build.HARDWARE));
