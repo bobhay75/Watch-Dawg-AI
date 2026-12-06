@@ -501,12 +501,7 @@ public final class DeepSentinelActivityTest
         PackageManager packages = activity.getPackageManager();
         assertEquals(PackageManager.PERMISSION_GRANTED, packages.checkPermission(permission, peer));
         tapDashboardButton(activity, "Review an app’s microphone permission");
-        getInstrumentation().runOnMainSync(() -> {
-            android.widget.EditText field = activity.findViewById(android.R.id.edit);
-            assertNotNull(field);
-            field.setText(peer);
-        });
-        tapDashboardButton(activity, "Review microphone permission");
+        lookUpManagedMicrophonePeer(activity, peer);
         awaitDashboardText(activity, "Android reports permission granted");
         tapDashboardButton(activity, "Deny microphone permission");
         clickDialogButton(ui, "Cancel");
@@ -523,6 +518,26 @@ public final class DeepSentinelActivityTest
                 policies.getPermissionGrantState(admin, peer, permission));
         assertEquals(PackageManager.PERMISSION_DENIED, packages.checkPermission(permission, peer));
         verifyDialer.run();
+
+        String telecomPeer = "com.bobsome1.watchdawg.netguardfixture.telecompeer";
+        assertEquals(PackageManager.PERMISSION_GRANTED, packages.checkPermission(permission, telecomPeer));
+        tapDashboardButton(activity, "Review another app");
+        lookUpManagedMicrophonePeer(activity, telecomPeer);
+        awaitDashboardText(activity,
+                "Microphone denial is unavailable for this app. Android may report an excluded role or lack role information.");
+        assertFalse(dashboardHasText(activity, "Deny microphone permission"));
+        assertEquals(DevicePolicyManager.PERMISSION_GRANT_STATE_DEFAULT,
+                policies.getPermissionGrantState(admin, telecomPeer, permission));
+        assertEquals(PackageManager.PERMISSION_GRANTED, packages.checkPermission(permission, telecomPeer));
+    }
+
+    private void lookUpManagedMicrophonePeer(DeepSentinelActivity activity, String peer) {
+        getInstrumentation().runOnMainSync(() -> {
+            android.widget.EditText field = activity.findViewById(android.R.id.edit);
+            assertNotNull(field);
+            field.setText(peer);
+        });
+        tapDashboardButton(activity, "Review microphone permission");
     }
 
     private DeepSentinelActivity recreateDashboard(DeepSentinelActivity activity) {

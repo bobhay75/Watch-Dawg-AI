@@ -250,10 +250,13 @@ if [ "$result" -eq 0 ]; then
   preview_result="$results_dir/managed-preview-instrumentation.txt"
   preview_package=com.bobsome1.watchdawg.sensor.managed
   preview_admin="$preview_package/com.bobsome1.watchdawg.sensor.DeepSentinelAdminReceiver"
-  if timeout --kill-after=20s 6m gradle --no-daemon --stacktrace -PdeepSentinelTestManagedPreview \
-       :app:assembleManagedPreview :app:assembleManagedPreviewAndroidTest &&
+  telecom_peer=com.bobsome1.watchdawg.netguardfixture.telecompeer
+  if timeout --kill-after=20s 6m gradle --no-daemon --stacktrace -PdeepSentinelTestManagedPreview "-PnetGuardFixtureAar=$fixture_aar" \
+       :app:assembleManagedPreview :app:assembleManagedPreviewAndroidTest :netguard-fixture:assembleTelecomPeer &&
      timeout 60s adb install -r -t app/build/outputs/apk/managedPreview/app-managedPreview.apk &&
      timeout 60s adb install -r -t app/build/outputs/apk/androidTest/managedPreview/app-managedPreview-androidTest.apk &&
+     timeout 60s adb install -r -t netguard-fixture/build/outputs/apk/telecomPeer/netguard-fixture-telecomPeer.apk &&
+     timeout 30s adb shell pm grant --user 0 "$telecom_peer" android.permission.RECORD_AUDIO &&
      timeout 30s adb shell pm grant --user 0 "$managed_permission_peer" android.permission.RECORD_AUDIO &&
      timeout 30s adb shell dpm set-device-owner --user 0 "$preview_admin"; then
     timeout --kill-after=10s 90s adb shell am instrument -w \
@@ -264,7 +267,8 @@ if [ "$result" -eq 0 ]; then
       echo "The enrolled Watch-Dawg Managed preview fixture did not pass." >&2
       result=1
     fi
-    if ! timeout 30s adb shell pm revoke --user 0 "$managed_permission_peer" android.permission.RECORD_AUDIO; then
+    if ! timeout 30s adb uninstall "$telecom_peer" ||
+       ! timeout 30s adb shell pm revoke --user 0 "$managed_permission_peer" android.permission.RECORD_AUDIO; then
       echo "Android did not clear the Managed preview test microphone permission." >&2
       result=1
     fi

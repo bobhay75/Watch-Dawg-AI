@@ -32,6 +32,11 @@ android {
             applicationIdSuffix = ".competitor"
             matchingFallbacks += "debug"
         }
+        create("telecomPeer") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".telecompeer"
+            matchingFallbacks += "debug"
+        }
     }
 }
 

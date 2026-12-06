@@ -1,0 +1,16 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <application android:label="Managed Microphone Exclusion Fixture" android:testOnly="true"
+        tools:replace="android:label">
+        <activity android:name=".FixtureVpnActivity" android:exported="true"
+            tools:replace="android:exported">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <service android:name=".DisabledTelecomService" android:enabled="false"
+            android:exported="false" android:permission="android.permission.BIND_TELECOM_CONNECTION_SERVICE" />
+    </application>
+</manifest>
