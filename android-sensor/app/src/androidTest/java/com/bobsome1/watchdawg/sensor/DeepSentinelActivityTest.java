@@ -456,7 +456,8 @@ public final class DeepSentinelActivityTest
         KeyguardManager keyguard = activity.getSystemService(KeyguardManager.class);
         assertFalse("The emulator must have no credential before the test", keyguard.isDeviceSecure());
         Log.i(CREDENTIAL_TEST_TAG, "Connecting Android UI automation");
-        UiAutomation ui = getInstrumentation().getUiAutomation();
+        UiAutomation ui = getInstrumentation().getUiAutomation(
+                UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
         AccessibilityServiceInfo info = ui.getServiceInfo();
         info.flags |= AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
                 | AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
@@ -497,6 +498,7 @@ public final class DeepSentinelActivityTest
                 awaitDashboardText(activity, "Watch-Dawg recording visibility · Unsupported on this Android version");
             }
             assertTrue(dashboardHasTextContaining(activity, "Availability does not confirm screen sharing."));
+            if (Build.VERSION.SDK_INT >= 33) verifyLiveAccessibilityInventory(activity, ui);
             verifyLiveDebuggingSetting(activity, ui);
             tapDashboardButton(activity, "Return to dashboard");
             Log.i(CREDENTIAL_TEST_TAG, "Checking lock on communications view");
@@ -603,6 +605,30 @@ public final class DeepSentinelActivityTest
             runShell(ui, "locksettings clear --old " + FIXTURE_PIN);
             assertFalse("The fixture credential must be removed", keyguard.isDeviceSecure());
         }
+    }
+
+    private void verifyLiveAccessibilityInventory(DeepSentinelActivity activity, UiAutomation ui) throws Exception {
+        String component = "com.bobsome1.watchdawg.netguardfixture/.FixtureAccessibilityService";
+        String services = runShell(ui, "settings get secure enabled_accessibility_services").trim();
+        String enabled = runShell(ui, "settings get secure accessibility_enabled").trim();
+        assertTrue("The disposable emulator must have no configured accessibility services",
+                services.isEmpty() || services.equals("null"));
+        assertTrue("Only restore the disposable emulator's known accessibility setting",
+                enabled.equals("null") || enabled.equals("0"));
+        assertFalse(dashboardHasTextContaining(activity, "FixtureAccessibilityService"));
+        try {
+            runShell(ui, "settings put secure enabled_accessibility_services " + component);
+            runShell(ui, "settings put secure accessibility_enabled 1");
+            await("The enabled fixture must appear without reopening the review",
+                    () -> dashboardHasTextContaining(activity, "FixtureAccessibilityService"));
+        } finally {
+            if (services.equals("null")) runShell(ui, "settings delete secure enabled_accessibility_services");
+            else runShell(ui, "settings put secure enabled_accessibility_services ''");
+            if (enabled.equals("null")) runShell(ui, "settings delete secure accessibility_enabled");
+            else runShell(ui, "settings put secure accessibility_enabled 0");
+        }
+        await("The disabled fixture must disappear without reopening the review",
+                () -> !dashboardHasTextContaining(activity, "FixtureAccessibilityService"));
     }
 
     private void verifyLiveDebuggingSetting(DeepSentinelActivity activity, UiAutomation ui) throws Exception {
