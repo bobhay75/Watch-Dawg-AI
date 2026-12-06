@@ -86,6 +86,34 @@ Keep that record with the observed results and any failures. These checks cover 
 also requires the networking, communications and enforcement gates in the
 [execution ledger](../docs/DEEP-SENTINEL-EXECUTION.md).
 
+### Managed preview acceptance and recovery
+
+Use a dedicated, authorized test Pixel 7 Pro already provisioned with the
+Managed preview as Android device owner. Confirm access to the Android device
+credential and the test device's existing management recovery procedure before
+applying a policy. Use only test apps and synthetic content.
+
+1. Run the edition-specific preflight and record the APK digest. Launch Deep
+   Sentinel while locked and confirm policy controls are hidden. Cancel the
+   credential prompt, then authenticate and open **Review Managed preview
+   policies**.
+2. With both policies clear, check that a test app can open the camera and
+   request screen sharing. Do not capture photos or share actual screen
+   content. Confirm each baseline before testing its restriction.
+3. Apply the camera restriction and verify **Camera access · Policy set** and
+   the camera test app's explicit policy denial. Clear the restriction and
+   confirm the camera can open again.
+4. Apply the screen-capture restriction and verify **Screen capture · Policy
+   set** and Android's explicit screen-sharing denial. Reboot the test device,
+   unlock it, and confirm the policy is still set after fresh authentication.
+   Clear the restriction and confirm the test app can request screen sharing
+   again. Cancel the system prompt without sharing the screen.
+5. Confirm both Watch-Dawg policies read **Policy clear**, verify the device's
+   camera and capture baselines again, and record the result for each test.
+   If an action fails, use the authenticated policy screen to clear both
+   restrictions. If the screen is unavailable, use the test device's existing
+   management recovery procedure.
+
 ### BlackBox posture evidence
 
 Choose **Record current posture** while the dashboard is unlocked. The record
