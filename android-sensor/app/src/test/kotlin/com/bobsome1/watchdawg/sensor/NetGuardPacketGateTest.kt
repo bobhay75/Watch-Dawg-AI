@@ -28,6 +28,6 @@ class NetGuardPacketGateTest {
         val decision = gate.inspect(frame, frame.size)
 
         assertFalse(ready)
-        assertEquals(NetGuardDecisionReason.VPN_NOT_READY, decision.reason)
+        assertEquals(NetGuardDecisionReason.VPN_NOT_READY, decision.decision.reason)
     }
 }

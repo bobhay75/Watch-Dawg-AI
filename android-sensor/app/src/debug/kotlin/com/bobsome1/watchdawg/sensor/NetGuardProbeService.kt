@@ -32,7 +32,8 @@ class NetGuardProbeService : VpnService() {
     private val relayLock = Any()
     private var relayEnabled = false
     private var relayUsesLease = false
-    private val outbound = mutableMapOf<NetGuardLocalEndpoint, DatagramSocket>()
+    private val outbound = NetGuardFlowTable<DatagramSocket>(MAX_RELAY_FLOWS, RELAY_IDLE_MILLIS,
+        SystemClock::elapsedRealtime)
     private var relayApp: NetGuardAppIdentity? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -127,15 +128,24 @@ class NetGuardProbeService : VpnService() {
         try {
             while (tunnel === descriptor) {
                 val available = Os.poll(arrayOf(poll), 250)
-                synchronized(relayLock) { expireRelayIfNeeded() }
+                synchronized(relayLock) {
+                    if (!gate.mayKeepFlows()) outbound.retireWhere { true }
+                    outbound.reapIdle()
+                    expireRelayIfNeeded()
+                }
                 if (available == 0) continue
                 if (tunnel !== descriptor) return
                 if (poll.revents.toInt() and OsConstants.POLLIN == 0) break
                 val length = Os.read(poll.fd, frame, 0, frame.size)
                 if (length <= 0) continue
-                val decision = gate.inspect(frame, length)
-                lastDecision = decision.reason.name
-                if (decision.allowed) relayProbe(descriptor, gate, frame, length)
+                val assessment = gate.inspect(frame, length)
+                lastDecision = assessment.decision.reason.name
+                val flow = assessment.flow
+                if (flow != null) {
+                    relayProbe(descriptor, gate, frame, length, flow)
+                } else if (assessment.tuple != null) {
+                    synchronized(relayLock) { outbound.retireWhere { it.tuple == assessment.tuple } }
+                }
             }
         } catch (_: Exception) {
             // Descriptor closure and I/O failures end the debug probe.
@@ -145,14 +155,14 @@ class NetGuardProbeService : VpnService() {
         }
     }
 
-    private fun relayProbe(descriptor: ParcelFileDescriptor, gate: NetGuardPacketGate, frame: ByteArray, length: Int) {
-        val packet = IpPacketParser.parse(frame, length, strict = true) ?: return
-        if (packet.protocolNumber != 17) return
-        val ipv6 = packet.ipVersion == 6
-        if (packet.destinationAddress != (if (ipv6) relayIpv6HostAddress else RELAY_HOST) ||
-            packet.destinationPort != (if (ipv6) DNS_PORT else RELAY_PORT)
+    private fun relayProbe(descriptor: ParcelFileDescriptor, gate: NetGuardPacketGate, frame: ByteArray, length: Int,
+        flow: NetGuardFlowKey) {
+        val remote = flow.tuple.remote
+        if (remote.protocolNumber != 17) return
+        val ipv6 = remote.ipVersion == 6
+        if (remote.address != (if (ipv6) relayIpv6HostAddress else RELAY_HOST) ||
+            remote.port != (if (ipv6) DNS_PORT else RELAY_PORT)
         ) return
-        val local = NetGuardLocalEndpoint(packet.sourceAddress, packet.sourcePort ?: return)
         val udpPayloadOffset = if (ipv6) 48 else 28
         if (ipv6 && !NetGuardDnsPolicy.permitsQuery(frame, udpPayloadOffset, length - udpPayloadOffset, DNS_NAMES)) {
             lastDecision = "DNS_QUERY_DENIED"
@@ -162,9 +172,8 @@ class NetGuardProbeService : VpnService() {
         if ((if (ipv6) IPV6_DNS_PROBES else RELAY_PROBES).none { payload.contentEquals(it) }) return
         val socket = synchronized(relayLock) {
             expireRelayIfNeeded()
-            if (!relayEnabled || (relayUsesLease && !hasFlowLease(local))) return
-            val protectedSocket = outbound[local] ?: run {
-                if (outbound.size >= MAX_RELAY_FLOWS) return
+            if (!relayEnabled || gate.inspect(frame, length).flow != flow) return
+            val protectedSocket = outbound.acquire(flow) {
                 DatagramSocket().also {
                     try {
                         check(protect(it)) { "Could not protect fixture socket" }
@@ -174,9 +183,8 @@ class NetGuardProbeService : VpnService() {
                         it.close()
                         throw error
                     }
-                    outbound[local] = it
                 }
-            }
+            } ?: return
             protectedSocket.send(DatagramPacket(payload, payload.size))
             relaySent = true
             protectedSocket
@@ -201,8 +209,8 @@ class NetGuardProbeService : VpnService() {
 
         synchronized(relayLock) {
             expireRelayIfNeeded()
-            if (!relayEnabled || tunnel !== descriptor || outbound[local] !== socket ||
-                !gate.inspect(frame, length).allowed
+            if (!relayEnabled || tunnel !== descriptor || !outbound.isCurrent(flow, socket) ||
+                gate.inspect(frame, length).flow != flow
             ) return
             val response = buildUdpReply(frame, expectedReply, ipv6)
             check(Os.write(descriptor.fileDescriptor, response, 0, response.size) == response.size)
@@ -243,31 +251,23 @@ class NetGuardProbeService : VpnService() {
     /** Caller holds relayLock, so socket closure and test sends cannot overlap. */
     private fun expireRelayIfNeeded() {
         if (!relayUsesLease) return
-        val sockets = outbound.iterator()
-        while (sockets.hasNext()) {
-            val (local, socket) = sockets.next()
-            if (!hasFlowLease(local)) {
-                socket.close()
-                sockets.remove()
-            }
-        }
+        if (!isOwnAppForeground()) policy?.revokeAllTemporaryAuthorizations()
+        outbound.retireWhere { !hasFlowLease(it) }
         if (policy?.activeTemporaryAuthorizationCount() != 0) return
         closeRelaySocket()
         relayExpired = true
     }
 
-    private fun hasFlowLease(local: NetGuardLocalEndpoint): Boolean {
-        val app = relayApp ?: return false
-        return policy?.hasTemporaryFlowAuthorization(app, relayDestination, local) == true
-    }
+    private fun hasFlowLease(flow: NetGuardFlowKey): Boolean =
+        policy?.hasTemporaryFlowAuthorization(flow.app, flow.tuple.remote, flow.tuple.local) == true
 
     private fun revokeFixtureFlow(port: Int) = synchronized(relayLock) {
         val app = relayApp ?: return@synchronized
         val local = NetGuardLocalEndpoint(RELAY_SOURCE, port)
         if (!relayUsesLease || policy?.revokeTemporaryFlow(app, relayDestination, local) != true) return@synchronized
-        val socket = outbound.remove(local) ?: return@synchronized
-        socket.close()
-        relayFlowRevoked = true
+        relayFlowRevoked = outbound.retireWhere {
+            it.app == app && it.tuple.local == local && it.tuple.remote == relayDestination
+        } == 1
     }
 
     private fun buildUdpReply(request: ByteArray, payload: ByteArray, ipv6: Boolean): ByteArray {
@@ -313,8 +313,7 @@ class NetGuardProbeService : VpnService() {
     private fun closeRelaySocket() {
         relayEnabled = false
         relayUsesLease = false
-        outbound.values.forEach(DatagramSocket::close)
-        outbound.clear()
+        outbound.retireWhere { true }
     }
 
     private fun stopProbe() {
@@ -366,6 +365,7 @@ class NetGuardProbeService : VpnService() {
         private const val CHANNEL = "netguard-authorization-test"
         private const val LEASE_MILLIS = 5500L
         private const val MAX_RELAY_FLOWS = 2
+        private const val RELAY_IDLE_MILLIS = 15_000L
         private val ALLOWED_PROBE = "NETGUARD-FORWARDED".encodeToByteArray()
         private val REVOKED_PROBE = "NETGUARD-REVOKED".encodeToByteArray()
         private val RETURN_PROBE = "NETGUARD-RETURN".encodeToByteArray()

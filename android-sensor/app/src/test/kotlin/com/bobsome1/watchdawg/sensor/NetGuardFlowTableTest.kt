@@ -1,0 +1,72 @@
+package com.bobsome1.watchdawg.sensor
+
+import java.io.Closeable
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class NetGuardFlowTableTest {
+    @Test
+    fun preservesLiveSocketsAtCapacityAndReclaimsIdleSlots() {
+        var now = 100L
+        val table = NetGuardFlowTable<Handle>(2, 20) { now }
+        val first = flow(51000)
+        val second = flow(51001)
+        val a = Handle()
+        val b = Handle()
+        assertSame(a, table.acquire(first) { a })
+        assertSame(b, table.acquire(second) { b })
+        assertNull(table.acquire(flow(51002)) { error("Full table must decline before opening a socket") })
+
+        now = 119L
+        assertSame(a, table.acquire(first) { error("An existing flow must reuse its socket") })
+        now = 120L
+        table.reapIdle()
+        assertTrue(b.closed)
+        assertFalse(a.closed)
+        assertTrue(table.isCurrent(first, a))
+    }
+
+    @Test
+    fun closesAReusedTupleWhenItsAndroidSigningIdentityChanges() {
+        val table = NetGuardFlowTable<Handle>(1, 20) { 100 }
+        val first = flow(51000)
+        val replacement = first.copy(app = first.app.copy(signerSha256 = "b".repeat(64)))
+        val old = Handle()
+        val next = Handle()
+        table.acquire(first) { old }
+
+        assertSame(next, table.acquire(replacement) { next })
+        assertTrue(old.closed)
+        assertFalse(table.isCurrent(first, old))
+        assertTrue(table.isCurrent(replacement, next))
+    }
+
+    @Test
+    fun failsClosedWhenTheMonotonicClockMovesBackward() {
+        var now = 100L
+        val table = NetGuardFlowTable<Handle>(2, 20) { now }
+        val active = Handle()
+        table.acquire(flow(51000)) { active }
+        now = 90
+        assertNull(table.acquire(flow(51001)) { error("An invalid clock must not create a socket") })
+        assertTrue(active.closed)
+    }
+
+    private fun flow(port: Int) = NetGuardFlowKey(
+        NetGuardAppIdentity(10_123, "org.example.net", "a".repeat(64)),
+        NetGuardTransportTuple(
+            NetGuardLocalEndpoint("198.18.0.1", port),
+            NetGuardDestination(4, "198.51.100.7", 17, 5300),
+        ),
+    )
+
+    private class Handle : Closeable {
+        var closed = false
+        override fun close() {
+            closed = true
+        }
+    }
+}
