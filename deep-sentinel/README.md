@@ -203,6 +203,17 @@ The verifier returns the retained sequence range and boundary hashes. Save
 the final sequence and hash if later exports need to be compared for
 continuity.
 
+Check a later export against the last verified checkpoint with:
+
+```sh
+node deep-sentinel/verify-evidence.mjs --key-id ENROLLED_SHA256 \
+  --after-sequence LAST_SEQUENCE --after-hash LAST_HASH later-evidence.json
+```
+
+The later export must contain new records and link to the saved hash. If
+retention removed the records needed to prove continuity, the check reports a
+gap. Keep the checkpoint independently of the later export.
+
 ## NetGuard tunnel candidate
 
 The offline policy can supply default-deny and exact-destination decisions.

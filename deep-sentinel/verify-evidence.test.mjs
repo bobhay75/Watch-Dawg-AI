@@ -56,3 +56,19 @@ test("rejects a signed discontinuity and aliased record fields", () => {
   const malformed = record({ ...fields, credential_configured: 1 });
   assert.throws(() => verifyPostureExport(JSON.stringify(envelope([malformed])), keyId), /Invalid evidence record/);
 });
+
+test("requires a signed export to extend an independently saved checkpoint", () => {
+  const first = record(fields);
+  const second = record({ ...fields, previous_hash: first.hash, sequence: 2 });
+  const third = record({ ...fields, previous_hash: second.hash, sequence: 3 });
+  const checkpoint = { sequence: 2, hash: second.hash };
+  const verifyAfter = (records, anchor = checkpoint) =>
+    verifyPostureExport(JSON.stringify(envelope(records)), keyId, anchor);
+
+  assert.equal(verifyAfter([third]).lastHash, third.hash);
+  assert.equal(verifyAfter([first, second, third]).lastHash, third.hash);
+  assert.throws(() => verifyAfter([first, second]), /does not extend/);
+  assert.throws(() => verifyAfter([third], { sequence: 1, hash: first.hash }), /gap/);
+  assert.throws(() => verifyAfter([third], { sequence: 2, hash: "a".repeat(64) }), /does not link/);
+  assert.throws(() => verifyAfter([third], { sequence: -1, hash: first.hash }), /Invalid evidence checkpoint/);
+});

@@ -25,7 +25,7 @@ function canonicalRecord(record) {
   return JSON.stringify(Object.fromEntries(entries));
 }
 
-export function verifyPostureExport(json, expectedKeyId) {
+export function verifyPostureExport(json, expectedKeyId, checkpoint) {
   requireEvidence(typeof expectedKeyId === "string" && fingerprint.test(expectedKeyId),
     "An independently enrolled key fingerprint is required");
   requireEvidence(typeof json === "string" && Buffer.byteLength(json) <= maxExportBytes,
@@ -71,6 +71,18 @@ export function verifyPostureExport(json, expectedKeyId) {
   }
   const canonicalPayload = `{"format":"${format}","records":[${records.map(canonicalRecord).join(",")}]}`;
   requireEvidence(payload.equals(Buffer.from(canonicalPayload)), "Non-canonical evidence payload");
+  if (checkpoint !== undefined) {
+    const { sequence, hash } = checkpoint ?? {};
+    requireEvidence(Number.isSafeInteger(sequence) && sequence >= 1 &&
+      typeof hash === "string" && fingerprint.test(hash), "Invalid evidence checkpoint");
+    requireEvidence(previous.sequence > sequence, "Evidence does not extend the checkpoint");
+    const first = records[0];
+    requireEvidence(sequence >= first.sequence - 1, "Evidence has a gap after the checkpoint");
+    const linkedHash = sequence === first.sequence - 1
+      ? first.previous_hash
+      : records[sequence - first.sequence].hash;
+    requireEvidence(linkedHash === hash, "Evidence does not link to the checkpoint");
+  }
   return {
     keyId: expectedKeyId,
     records: records.length,
@@ -82,9 +94,13 @@ export function verifyPostureExport(json, expectedKeyId) {
 }
 
 async function cli(args) {
-  const [flag, keyId, pathname] = args;
-  requireEvidence(args.length === 3 && flag === "--key-id",
-    "Usage: node deep-sentinel/verify-evidence.mjs --key-id ENROLLED_SHA256 EXPORT.json");
+  const [flag, keyId, ...rest] = args;
+  const withCheckpoint = rest.length === 5 && rest[0] === "--after-sequence" &&
+    /^[1-9][0-9]*$/.test(rest[1]) && rest[2] === "--after-hash";
+  requireEvidence(flag === "--key-id" && (rest.length === 1 || withCheckpoint),
+    "Usage: node deep-sentinel/verify-evidence.mjs --key-id ENROLLED_SHA256 [--after-sequence N --after-hash SHA256] EXPORT.json");
+  const pathname = rest.at(-1);
+  const checkpoint = withCheckpoint ? { sequence: Number(rest[1]), hash: rest[3] } : undefined;
   const file = await open(pathname, constants.O_RDONLY | constants.O_NONBLOCK);
   try {
     const info = await file.stat();
@@ -97,7 +113,7 @@ async function cli(args) {
       offset += bytesRead;
     }
     requireEvidence(offset <= maxExportBytes, "Evidence export exceeds the input limit");
-    console.log(JSON.stringify(verifyPostureExport(buffer.subarray(0, offset).toString("utf8"), keyId)));
+    console.log(JSON.stringify(verifyPostureExport(buffer.subarray(0, offset).toString("utf8"), keyId, checkpoint)));
   } finally {
     await file.close();
   }
