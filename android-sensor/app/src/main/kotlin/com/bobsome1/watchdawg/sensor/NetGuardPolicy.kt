@@ -30,6 +30,7 @@ internal enum class NetGuardDecisionReason {
     ALLOWED_BY_TEMPORARY_LEASE,
     VPN_NOT_READY,
     OWNER_LOCKED,
+    CLOCK_UNVERIFIED,
     MALFORMED_PACKET,
     UNATTRIBUTED_APPLICATION,
     BACKGROUND_NOT_ALLOWED,
@@ -120,7 +121,7 @@ internal class NetGuardPolicy(
         deviceUnlocked: Boolean,
         vpnReady: Boolean,
     ): NetGuardDecision {
-        purgeExpired()
+        if (purgeExpired() == null) return deny(NetGuardDecisionReason.CLOCK_UNVERIFIED)
         if (!vpnReady) {
             leases.clear()
             return deny(NetGuardDecisionReason.VPN_NOT_READY)

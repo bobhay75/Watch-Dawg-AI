@@ -146,6 +146,20 @@ class NetGuardPolicyTest {
     }
 
     @Test
+    fun clockRegressionAlsoDeniesStandingRulesUntilRecovery() {
+        policy.replaceRules(listOf(NetGuardRule(app, destination)))
+        assertTrue(policy.decide(metadata(), app, true, true, true).allowed)
+
+        now -= 1
+        val decision = policy.decide(metadata(), app, true, true, true)
+        assertFalse(decision.allowed)
+        assertEquals(NetGuardDecisionReason.CLOCK_UNVERIFIED, decision.reason)
+
+        now += 1
+        assertTrue(policy.decide(metadata(), app, true, true, true).allowed)
+    }
+
+    @Test
     fun lockAndExplicitRevocationRemoveTemporaryExceptions() {
         assertTrue(policy.authorizeTemporarily(app, destination, 10_000, true, true, true, true))
         assertEquals(NetGuardDecisionReason.OWNER_LOCKED,
