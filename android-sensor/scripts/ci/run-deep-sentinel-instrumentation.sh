@@ -95,6 +95,10 @@ if [ "$result" -eq 0 ]; then
       echo "The required device credential fixture did not pass." >&2
       result=1
     fi
+    if ! timeout 30s adb shell pm revoke --user 0 com.bobsome1.watchdawg.sensor android.permission.READ_PHONE_STATE; then
+      echo "Could not revoke the disposable SIM review grant." >&2
+      result=1
+    fi
   else
     result=1
   fi

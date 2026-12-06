@@ -8,11 +8,13 @@ import android.app.UiAutomation;
 import android.app.admin.DevicePolicyManager;
 import android.content.Context;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
 import android.os.Process;
 import android.os.SystemClock;
+import android.telephony.SubscriptionManager;
 import android.test.ActivityInstrumentationTestCase2;
 import android.util.Log;
 import android.view.InputDevice;
@@ -125,6 +127,20 @@ public final class DeepSentinelActivityTest
             awaitDashboardText(activity, "Read SMS permission");
             assertTrue(dashboardHasTextContaining(activity, "Default phone app · "));
             assertTrue(dashboardHasTextContaining(activity, "System phone app · "));
+            assertTrue(activity.getPackageManager().hasSystemFeature(PackageManager.FEATURE_TELEPHONY));
+            awaitDashboardText(activity, "Disabled · Allow phone state access to review active SIM counts");
+            assertFalse(dashboardHasTextContaining(activity, "visible active subscriptions"));
+            runShell(ui, "pm grant " + activity.getPackageName() + " android.permission.READ_PHONE_STATE");
+            assertEquals(PackageManager.PERMISSION_GRANTED,
+                    activity.checkSelfPermission(Manifest.permission.READ_PHONE_STATE));
+            tapDashboardButton(activity, "Return to dashboard");
+            tapDashboardButton(activity, "Review communication posture");
+            awaitDashboardText(activity, "SIM subscriptions");
+            SubscriptionManager subscriptions = activity.getSystemService(SubscriptionManager.class);
+            assertNotNull(subscriptions);
+            int count = subscriptions.getActiveSubscriptionInfoCount();
+            assertTrue("SignalGuard must display Android's reported active count",
+                    dashboardHasTextContaining(activity, "Monitoring only · " + count + " visible active subscriptions"));
             tapDashboardButton(activity, "Lock dashboard");
             assertFalse(dashboardHasText(activity, "Communication posture"));
             assertEquals(0, remainingDashboardSeconds(activity));

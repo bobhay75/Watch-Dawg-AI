@@ -136,10 +136,11 @@ final class FixtureTcpPath {
             if (!InetAddress.getByName(targetHost()).equals(InetAddress.getByAddress(destination))
                     || request.readUnsignedShort() != PORT) return;
             InetAddress loopback = InetAddress.getByName(ipv6 ? "::1" : "127.0.0.1");
-            if (!service.protect(upstream) || upstream.isClosed() || upstream.isBound()) {
-                throw new IOException("Could not protect the unbound fixture TCP socket");
-            }
+            // Binding the isolated loopback socket creates the descriptor Android needs for protect.
             upstream.bind(new InetSocketAddress(loopback, 0));
+            if (!service.protect(upstream) || upstream.isClosed() || upstream.isConnected()) {
+                throw new IOException("Could not protect the bound fixture TCP socket before connect");
+            }
             InetSocketAddress peer = new InetSocketAddress(loopback, observerPort);
             upstream.connect(peer, 3000);
             if (upstream.isClosed() || !upstream.isConnected() || !peer.equals(upstream.getRemoteSocketAddress())) {
