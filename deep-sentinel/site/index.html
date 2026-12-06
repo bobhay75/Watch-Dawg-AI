@@ -68,6 +68,7 @@
     <strong>Watch-Dawg AI</strong>
     <nav aria-label="Product">
       <a href="#coverage">Coverage</a>
+      <a href="#test-evidence">Test evidence</a>
       <a href="#availability">Availability</a>
       <a href="#privacy">Privacy</a>
       <a href="#support">Support</a>
@@ -76,7 +77,7 @@
   <main id="main">
     <section aria-labelledby="title">
       <h1 id="title">Deep Sentinel</h1>
-      <p class="intro">Review Android security settings in a credential-gated dashboard and record selected posture evidence locally.</p>
+      <p class="intro">Review Android security settings, lock the Deep Sentinel dashboard on demand, and verify signed evidence offline.</p>
       <p>Development preview. Physical-device acceptance and production release are pending.</p>
     </section>
     <section id="coverage" aria-labelledby="coverage-title">
@@ -85,11 +86,12 @@
         <article>
           <h3>Consumer · In development</h3>
           <p>Unlock the dashboard with your Android screen lock to review permission grants, accessibility services, device administrators, and default phone and messaging apps. Record encrypted posture evidence locally and export a signed copy when needed. Local review requires no cloud account.</p>
-          <p>The dashboard displays Android’s default network and Watch-Dawg’s own outbound byte total. These observations do not filter traffic.</p>
+          <p>Deadbolt ends the dashboard session and revokes evidence export authorization. Recovery requires your Android screen lock. The dashboard also lets you save and compare the signing identity of an app you select.</p>
+          <p>Network activity shows Android’s default network and outbound bytes for the Watch-Dawg Android UID.</p>
         </article>
         <article>
           <h3>Managed · Test preview</h3>
-          <p>A separate test build can apply and clear camera and screen-capture restrictions on an enrolled Android device. Android 15 emulator tests verified the device-owner controls and credential confirmation. Physical-device validation is pending.</p>
+          <p>A separate test build can apply and clear camera, screen capture, and location sharing restrictions on an enrolled Android device. Hosted Android 15 tests covered the credential-gated controls. Physical-device validation is pending.</p>
         </article>
         <article>
           <h3>Hardened · Unsupported</h3>
@@ -97,6 +99,14 @@
         </article>
       </div>
       <p>System-wide sensor controls are unavailable in Consumer. A production VPN firewall and device-wide emergency lockdown are unavailable in all editions.</p>
+    </section>
+    <section id="test-evidence" aria-labelledby="test-evidence-title">
+      <h2 id="test-evidence-title">Hosted emulator test evidence</h2>
+      <ul>
+        <li>Deadbolt kept the dashboard locked after the app was stopped and reopened. Recovery required Android credential confirmation. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47660617523">Deadbolt recovery run</a></li>
+        <li>BlackBox preserved the verified local journal through lockdown and recovery. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47660426516">Evidence preservation run</a></li>
+        <li>In the NetGuard debug fixture, the independent host received a synthetic IPv4 DNS query during its lease. The host received neither probe sent outside that lease. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47663081258">NetGuard DNS run</a></li>
+      </ul>
     </section>
     <section id="availability" aria-labelledby="availability-title">
       <h2 id="availability-title">Release availability</h2>
