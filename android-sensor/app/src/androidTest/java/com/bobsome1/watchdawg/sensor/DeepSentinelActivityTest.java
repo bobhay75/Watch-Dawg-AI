@@ -133,6 +133,7 @@ public final class DeepSentinelActivityTest
             assertTrue(dashboardHasTextContaining(activity, "Location sharing restriction · "));
             assertTrue(dashboardHasText(activity, "Location grant changes are compared when you reopen this review."));
             assertFalse(dashboardHasTextContaining(activity, "Visible grant list changed"));
+            verifyLocationGrantChanges(activity, ui);
             tapDashboardButton(activity, "Return to dashboard");
             tapDashboardButton(activity, "Review remote-access posture");
             awaitDashboardText(activity, "Android screen protection settings");
@@ -254,6 +255,29 @@ public final class DeepSentinelActivityTest
             runShell(ui, "locksettings clear --old " + FIXTURE_PIN);
             assertFalse(keyguard.isDeviceSecure());
         }
+    }
+
+    private void verifyLocationGrantChanges(DeepSentinelActivity activity, UiAutomation ui) throws Exception {
+        String fixture = "com.bobsome1.watchdawg.netguardfixture";
+        String permission = "android.permission.ACCESS_COARSE_LOCATION";
+        PackageManager packages = activity.getPackageManager();
+        assertEquals(fixture, packages.getPackageInfo(fixture, 0).packageName);
+        assertEquals(PackageManager.PERMISSION_DENIED, packages.checkPermission(permission, fixture));
+        try {
+            runShell(ui, "pm grant " + fixture + " " + permission);
+            assertEquals(PackageManager.PERMISSION_GRANTED, packages.checkPermission(permission, fixture));
+            tapDashboardButton(activity, "Return to dashboard");
+            tapDashboardButton(activity, "Review sensor permissions");
+            await("GeoLock must report that a visible location grant appeared", () -> dashboardHasTextContaining(
+                    activity, "Visible grant list changed since the previous review. 1 added, 0 removed."));
+        } finally {
+            runShell(ui, "pm revoke " + fixture + " " + permission);
+            assertEquals(PackageManager.PERMISSION_DENIED, packages.checkPermission(permission, fixture));
+        }
+        tapDashboardButton(activity, "Return to dashboard");
+        tapDashboardButton(activity, "Review sensor permissions");
+        await("GeoLock must report that a visible location grant disappeared", () -> dashboardHasTextContaining(
+                activity, "Visible grant list changed since the previous review. 0 added, 1 removed."));
     }
 
     private void verifyManagedPolicy(UiAutomation ui, DeepSentinelActivity activity,
