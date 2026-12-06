@@ -121,6 +121,7 @@ class NetGuardProbeService : VpnService() {
             synchronized(relayLock) {
                 relayEnabled = true
                 relaySent = false
+                relayOversizedReplyDropped = false
                 relayRevoked = false
                 relayLeaseStarted = false
                 relayExpired = false
@@ -234,7 +235,7 @@ class NetGuardProbeService : VpnService() {
         }
         val reply = try {
             NetGuardUdpTransport.receive(socket, expectedReply.size) ?: run {
-                lastDecision = "UDP_REPLY_OVERSIZED"
+                relayOversizedReplyDropped = true
                 return
             }
         } catch (_: SocketTimeoutException) {
@@ -399,6 +400,7 @@ class NetGuardProbeService : VpnService() {
             "NETGUARD-EXPIRED".encodeToByteArray(), "NETGUARD-EXPIRED-PEER".encodeToByteArray(),
         )
         @JvmField @Volatile var lastDecision: String? = null
+        @JvmField @Volatile var relayOversizedReplyDropped = false
         @JvmField @Volatile var relaySent = false
         @JvmField @Volatile var relayRevoked = false
         @JvmField @Volatile var relayLeaseStarted = false

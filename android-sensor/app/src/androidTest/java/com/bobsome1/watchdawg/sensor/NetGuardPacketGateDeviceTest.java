@@ -168,8 +168,14 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
         observer.setSoTimeout(5000);
         byte[] oversized = Arrays.copyOf(response, response.length + 1);
         FutureTask<Void> oversizedReply = observeIpv6Dns(observer, question, oversized);
-        assertRelayDenied(client, question, "UDP_REPLY_OVERSIZED");
+        long deadline = SystemClock.elapsedRealtime() + 5000;
+        do {
+            client.send(new DatagramPacket(question, question.length));
+            SystemClock.sleep(100);
+        } while (!oversizedReply.isDone() && SystemClock.elapsedRealtime() < deadline);
         oversizedReply.get(5, TimeUnit.SECONDS);
+        awaitRelayState("The VPN must discard the oversized reply",
+                () -> NetGuardProbeService.relayOversizedReplyDropped);
         try {
             client.receive(new DatagramPacket(new byte[64], 64));
             fail("An oversized DNS reply must not be written to the tunnel");
