@@ -147,7 +147,9 @@ From the authenticated dashboard, open **Review app identity** and enter an
 Android package name from the permission review. Android reports the app's UID
 and current signing certificate fingerprints. You can save or remove a local
 reference for future comparisons. A match means the UID and signer information
-match the saved observation. App identity references are for monitoring.
+match the saved observation. **View saved app baselines** lets you reopen or
+remove a reference even if Android no longer reports the app. App identity
+references are for monitoring.
 
 ### Deadbolt dashboard lockdown
 

@@ -481,10 +481,21 @@ class DeepSentinelActivity : Activity() {
         content.addView(input)
         content.button("Look up app identity") {
             val name = input.text.toString().trim()
-            if (name.length in 1..255 && OwnerAppBaseline.PACKAGE_NAME.matches(name)) showAppIdentity(name)
+            if (OwnerAppBaseline.isPackageName(name)) showAppIdentity(name)
             else showMessage("Enter an Android package name from the permission review.")
         }
+        content.button("View saved app baselines") { showSavedAppBaselines() }
         content.button("Return to dashboard") { showDashboard() }
+    }
+
+    private fun showSavedAppBaselines() {
+        val store = OwnerAppBaseline(applicationContext)
+        runDashboardTask({ store.savedPackages() }) { packages ->
+            val content = dashboardScreen("Saved app baselines")
+            if (packages.isEmpty()) content.line("No app baselines saved.")
+            for (packageName in packages) content.button(packageName) { showAppIdentity(packageName) }
+            content.button("Look up another app") { showAppIdentitySearch() }
+        }
     }
 
     private fun showAppIdentity(packageName: String) {
@@ -520,6 +531,7 @@ class DeepSentinelActivity : Activity() {
                     store.remove(review.packageName)
                 }
             }
+            content.button("View saved app baselines") { showSavedAppBaselines() }
             content.button("Look up another app") { showAppIdentitySearch() }
             content.button("Return to dashboard") { showDashboard() }
         }

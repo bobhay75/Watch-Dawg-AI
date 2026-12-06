@@ -14,8 +14,10 @@ internal class OwnerAppBaseline(context: Context) {
 
     data class Review(val packageName: String, val identity: Identity?, val baseline: String?)
 
+    fun savedPackages(): List<String> = preferences.all.keys.filter(::isPackageName).sorted()
+
     fun read(packageName: String): Review {
-        require(packageName.length in 1..255 && PACKAGE_NAME.matches(packageName))
+        require(isPackageName(packageName))
         return Review(packageName, installedIdentity(packageName), preferences.getString(packageName, null))
     }
 
@@ -27,7 +29,7 @@ internal class OwnerAppBaseline(context: Context) {
     }
 
     fun remove(packageName: String) {
-        require(packageName.length in 1..255 && PACKAGE_NAME.matches(packageName))
+        require(isPackageName(packageName))
         check(preferences.edit().remove(packageName).commit())
     }
 
@@ -44,6 +46,8 @@ internal class OwnerAppBaseline(context: Context) {
     }
 
     companion object {
-        val PACKAGE_NAME = Regex("[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)*")
+        private val PACKAGE_NAME = Regex("[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)*")
+
+        fun isPackageName(name: String): Boolean = name.length in 1..255 && PACKAGE_NAME.matches(name)
     }
 }

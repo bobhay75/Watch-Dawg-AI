@@ -445,9 +445,14 @@ public final class DeepSentinelActivityTest
         tapDashboardButton(activity, "Save identity baseline");
         clickDialogButton(ui, "Confirm");
         awaitDashboardText(activity, "Monitoring only · Matches saved identity");
+        tapDashboardButton(activity, "View saved app baselines");
+        awaitDashboardText(activity, "Saved app baselines");
+        tapDashboardButton(activity, fixture);
+        awaitDashboardText(activity, "Monitoring only · Matches saved identity");
         tapDashboardButton(activity, "Remove identity baseline");
         clickDialogButton(ui, "Confirm");
         awaitDashboardText(activity, "Monitoring only · No baseline saved");
+        assertFalse(new OwnerAppBaseline(activity).savedPackages().contains(fixture));
         tapDashboardButton(activity, "Return to dashboard");
     }
 
