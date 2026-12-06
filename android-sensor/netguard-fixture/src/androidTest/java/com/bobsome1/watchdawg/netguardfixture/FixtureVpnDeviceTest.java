@@ -86,6 +86,7 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
 
     private void assertSecondVpnNeedsConsent(FixtureVpnActivity activity, ConnectivityManager connectivity,
             UiAutomation ui) {
+        findUiText(ui, activity.getPackageName(), "Request fixture VPN", false);
         getInstrumentation().runOnMainSync(() ->
                 assertNull("Existing fixture consent is required", VpnService.prepare(activity)));
         click(activity, "Request fixture VPN");

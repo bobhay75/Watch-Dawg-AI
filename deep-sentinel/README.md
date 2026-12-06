@@ -146,11 +146,12 @@ protected outbound sockets, and the loopback fixture before testing external
 forwarding and DNS on an authorized device.
 
 For Android ABI validation, the hosted emulator runs a separate API 29+
-fixture app. Its instrumentation loads the checksum-verified AAR, feeds
-synthetic IPv4 and IPv6 UDP packets through a socket pair, and verifies the
-loopback SOCKS response and worker shutdown. The fixture requires no VPN
-consent because it creates no Android VPN or device routes. The tunnel
-library is scoped to the fixture app so the Android process can load it.
+fixture app. Its native tests load the checksum-verified AAR and send
+synthetic IPv4 and IPv6 UDP, DNS, and TCP traffic through a socket pair with a
+loopback SOCKS endpoint. Its platform tests use Android VPN consent and two
+reserved host routes to check owner attribution and lifecycle events. The
+separately installed peer package exercises the consent prompt when a second
+VPN requests activation. The Watch-Dawg Sensor APK excludes both fixtures.
 
 To compile this optional fixture with an already verified release AAR, run
 from `android-sensor`:
@@ -158,4 +159,13 @@ from `android-sensor`:
 ```sh
 gradle -PnetGuardFixtureAar=/absolute/path/to/hev-socks5-tunnel.aar \
   :netguard-fixture:assembleDebug :netguard-fixture:assembleDebugAndroidTest
+```
+
+Run the platform cases on a fresh disposable emulator with no active VPN and
+no previously granted fixture VPN consent. Install the peer before starting
+the instrumented fixture:
+
+```sh
+gradle -PnetGuardFixtureAar=/absolute/path/to/hev-socks5-tunnel.aar \
+  :netguard-fixture:installCompetitor :netguard-fixture:connectedDebugAndroidTest
 ```
