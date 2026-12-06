@@ -1,6 +1,6 @@
 # Deep Sentinel
 
-This directory currently contains reference logic only. It is not an Android security product and does not enforce operating-system permissions or network policy.
+Deep Sentinel is an in-development Android dashboard integrated into the existing Watch-Dawg Sensor app, alongside deterministic reference policy and event-correlation code. The current consumer preview can review Android-reported settings, require device-credential confirmation for its own dashboard, and record encrypted local posture evidence on owner request. It is not a system-wide Android security firewall: it does not enforce other apps' sensor permissions, filter network traffic, or provide emergency lockdown.
 
 Run the available tests with:
 
@@ -8,7 +8,7 @@ Run the available tests with:
 node --test deep-sentinel/*.test.mjs
 ```
 
-`policy.mjs` is a deterministic deny-by-default policy example. Its caller-supplied inputs are synthetic and must not be treated as authenticated Android state. `correlate.mjs` accepts only explicitly verified, allow-listed metadata observations and emits `inferred_risk` findings. It neither proves compromise nor attributes activity to a person. Neither module is integrated with the Android app yet.
+`policy.mjs` is a deterministic deny-by-default policy example. Its caller-supplied inputs are synthetic and must not be treated as authenticated Android state. `correlate.mjs` accepts only explicitly verified, allow-listed metadata observations and emits `inferred_risk` findings. It neither proves compromise nor attributes activity to a person. These two reference modules are not integrated with Android event sources.
 
 Consumer installation cannot silently grant one app authority to revoke another app's camera, microphone, location, or permission grants. Consumer mode must say `monitoring only`, `unsupported`, or `unverified` unless an Android API actually enforces and independently verifies the capability. Managed restrictions require Android Enterprise device-owner provisioning. Hardened mode requires a separately validated AOSP build and is out of scope for ordinary Play or APK installation.
 

@@ -24,6 +24,8 @@ pluginManagement {
                     includeVersion("org.apache.maven", "maven-parent", "50")
                     includeVersion("org.apache", "apache", "40")
                     includeVersion("org.cyclonedx", "cyclonedx-core-java", "13.4.0")
+                    includeVersion("org.junit", "junit-bom", "5.14.4")
+                    includeVersion("org.junit", "junit-bom", "6.1.3")
                     includeVersion("com.fasterxml.jackson", "jackson-bom", "2.22.3")
                     includeVersion("com.fasterxml.jackson", "jackson-parent", "2.22")
                     includeVersion("com.fasterxml", "oss-parent", "79")

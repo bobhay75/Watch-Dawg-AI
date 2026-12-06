@@ -140,21 +140,26 @@ The new correlation tests and CI workflow passed GitHub Actions reference tests 
 ## Android identity review and dependency resolution
 
 - The credential-gated sensor grant review now displays Android-reported UIDs and SHA-256 fingerprints for the installed packages' signing certificates. Shared UIDs and missing metadata remain visible as limits. The app does not retain these rows or use them to authorize cross-app actions.
+- Corrected the Deep Sentinel README to distinguish the integrated dashboard preview from the still-unintegrated JavaScript reference policy and correlation modules.
 - Added an instrumentation check against the permission inventory's entry for the installed test app. It checks the OS UID and signer fingerprint format. The 91 JVM tests, lint, and debug build passed locally. Execution of the new instrumentation check awaits hosted CI.
 - On `eaf8bbc`, hosted Android validation reached the Maven Central mirror but hit HTTP 429 resolving the Maven and Jackson POM parent chains. Added the exact parent versions to the CI-only mirror filter. All six mirrored parent POMs matched the local Central cache byte for byte. The CI-mode Gradle buildscript dependency report resolved the classpath locally.
+- The current-head run at `5c09db3` passed all six repository workflows, including Android unit tests, lint, release APK/AAB assembly, SBOM and source/dependency scans, both API 35 instrumentation tests, and repository regression suites. [Deep Sentinel validation](https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47615530309).
+- Verified the consumer preview workflow artifact ZIP against GitHub's digest: `58f75eb855972a38e1d6ef86f35f2bdb49e071fea666df5a6008bcdfeb5ab3e3`. Its internal debug APK SHA-256 matches `SHA256SUMS`: `043659e0215103e36289a2c65d2474398d8baa7bec0bfb04a94a1328ca830271`. This is a debug-signed test build, not a production release.
+- One preceding emulator run at `562f9aa` had a startup ANR under high emulator load; two nearby hosted API 35 runs passed. Treat this as an intermittent emulator startup issue, and keep physical device acceptance mandatory.
 
 ## API 35 emulator isolation
 
 - Downloaded and examined the instrumentation diagnostics from run `47615369786`, artifact `15973840248`. Android killed the instrumented app for a process-startup ANR before reporting any tests. ActivityManager recorded 99% total guest CPU and elevated CPU pressure during the startup window.
 - Selected the SDK repository's API 35 AOSP x86_64 image for hosted instrumentation. This removes Google-app boot activity from that test environment. The full test suite, diagnostics, and preview upload gates are preserved. Physical Pixel acceptance remains separate.
+- The dedicated Android Sensor workflow on `a84c435` hit HTTP 429 while resolving Maven Central POM imports for JUnit BOM versions 5.14.4 and 6.1.3. Added those exact POMs to the CI-only mirror and bounded retries for confirmed 429 responses in that workflow. Other build failures still fail immediately.
 
 ## Next action
 
-Inspect the `lastanr` system dump from the next diagnostic run and determine why Android cannot complete the sensor process startup in the emulator. Compare the instrumented package identity check and dashboard tests on current head. Keep the Pixel 7 Pro preview request current and integrate the owner’s results when returned. Continue GateKeeper document-picker lifecycle validation and broader Android security work; the native VPN, physical-device, signing and release gates remain open.
+Verify the API 35 AOSP emulator run and rerun the dedicated Android Sensor workflow with the expanded exact-version mirror filter and bounded 429 retry. Then continue the native VPN implementation and remaining owner-controlled modules. Integrate the pending Pixel 7 Pro acceptance results; exercise credential cancel/expiry, document-picker expiry, reboot, capture behavior, accessibility and Survival OS compatibility. The native VPN, managed enforcement, physical-device validation, release signing and production distribution gates remain open.
 
 ## Release gates not yet passed
 
-- Native Android implementation and accessible status interface.
+- Complete production Android application and verified accessibility compatibility; the current integrated dashboard is a preview.
 - Authenticated OS/owner signals, monotonic lease expiry, reboot recovery, and owner-controlled recovery.
 - Native VPN implementation and IPv4/IPv6, DNS, flow teardown, failure, network transition, and leak tests.
 - Encrypted, tamper-evident event storage with Keystore keys, retention, export, integrity verification, and redaction tests.
