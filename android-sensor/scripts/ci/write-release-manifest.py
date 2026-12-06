@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from zipfile import ZipFile
 
 
 PACKAGE = "com.bobsome1.watchdawg.sensor"
@@ -22,6 +23,51 @@ def artifact(path):
         return {"name": path.name, "bytes": stream.tell(), "sha256": digest}
 
 
+
+def archive_payload(path):
+    entries = {}
+    seen = set()
+    with ZipFile(path) as archive:
+        for entry in archive.infolist():
+            if entry.filename in seen:
+                raise ValueError(f"{path.name} contains duplicate archive entries")
+            seen.add(entry.filename)
+            if entry.is_dir() or re.fullmatch(
+                r"META-INF/(?:MANIFEST\.MF|[^/]+\.(?:SF|RSA|DSA|EC))", entry.filename, re.IGNORECASE
+            ):
+                continue
+            with archive.open(entry) as stream:
+                entries[entry.filename] = hashlib.file_digest(stream, "sha256").hexdigest()
+    return entries
+
+
+def verify_build_payloads(evidence, tree, apk, aab, unsigned_apk, unsigned_aab, sbom_sha256):
+    origin = dict(line.split("=", 1) for line in (evidence / "BUILD-ORIGIN").read_text().splitlines())
+    if (origin.get("artifact_status") != "unsigned-build-validation" or origin.get("source_tree") != tree
+            or not re.fullmatch(r"[0-9a-f]{40}", origin.get("source_commit", ""))):
+        raise ValueError("Trusted unsigned build evidence must identify the release tree")
+    sums = {}
+    for line in (evidence / "RELEASE-BUILD-SHA256SUMS").read_text().splitlines():
+        checksum, name = line.split(maxsplit=1)
+        if name in sums or not re.fullmatch(r"[0-9a-f]{64}", checksum):
+            raise ValueError("Invalid unsigned build checksum record")
+        sums[name] = checksum
+    if sums.get("reports/deep-sentinel/release-sbom.json") != sbom_sha256:
+        raise ValueError("Release SBOM differs from the trusted build")
+    result = {"source_commit": origin["source_commit"], "source_tree": tree}
+    for kind, signed, unsigned, name in (
+        ("apk", apk, unsigned_apk, "outputs/apk/release/app-release-unsigned.apk"),
+        ("aab", aab, unsigned_aab, "outputs/bundle/release/app-release.aab"),
+    ):
+        expected = sums.get(name)
+        if artifact(unsigned)["sha256"] != expected:
+            raise ValueError(f"Unsigned {kind.upper()} differs from the trusted build")
+        if archive_payload(signed) != archive_payload(unsigned) or artifact(unsigned)["sha256"] != expected:
+            raise ValueError(f"Signed {kind.upper()} payload differs from the trusted unsigned build")
+        result[f"unsigned_{kind}_sha256"] = expected
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tag", required=True)
@@ -31,6 +77,10 @@ def main():
         parser.add_argument(f"--{name}", type=Path, required=True)
     parser.add_argument("--apk-cert-sha256", required=True)
     parser.add_argument("--aab-cert-sha256", required=True)
+    parser.add_argument("--unsigned-build-evidence", type=Path, required=True,
+                        help="Directory extracted from the independently verified CI evidence archive")
+    parser.add_argument("--unsigned-apk", type=Path, required=True)
+    parser.add_argument("--unsigned-aab", type=Path, required=True)
     parser.add_argument("--pixel-preflight", type=Path, required=True)
     parser.add_argument("--pixel-report", type=Path, required=True)
     args = parser.parse_args()
@@ -66,6 +116,11 @@ def main():
     subprocess.run(["bash", str(verifier), str(args.apk), str(args.aab), args.apk_cert_sha256,
                     args.aab_cert_sha256, str(args.version_code), args.version_name],
                    check=True, stdout=sys.stderr)
+    try:
+        build = verify_build_payloads(args.unsigned_build_evidence, tree, args.apk, args.aab,
+                                      args.unsigned_apk, args.unsigned_aab, files["sbom"]["sha256"])
+    except ValueError as error:
+        parser.exit(1, f"{error}\n")
     pixel_verifier = Path(__file__).with_name("verify-pixel-acceptance.py")
     acceptance = json.loads(run(sys.executable, str(pixel_verifier), "--edition", "consumer",
                                 "--apk", str(args.apk), "--preflight", str(args.pixel_preflight),
@@ -87,6 +142,7 @@ def main():
         "aab_cert_sha256": args.aab_cert_sha256.lower(),
         "artifacts": files,
         "pixel_acceptance": acceptance,
+        "unsigned_build": build,
     }, indent=2))
 
 

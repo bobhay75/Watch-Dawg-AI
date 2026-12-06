@@ -303,13 +303,18 @@ After the release gates pass and the authorized release tag exists, run
 `android-sensor/scripts/ci/write-release-manifest.py --help` with Python 3.11
 or newer from the repository. Supply the signed APK and App Bundle, approved
 signer certificate digests, exact version, tagged source archive, and CycloneDX
-SBOM, plus the physical Pixel preflight and acceptance report for that exact
+SBOM. Supply the unsigned APK and App Bundle, CI build-origin and checksum
+evidence from an independently verified workflow artifact, and the physical
+Pixel preflight and acceptance report for that exact
 signed Consumer APK. The tool invokes the signed-artifact gate and requires the same pinned
 `BUNDLETOOL_JAR` and Android SDK tools. Its JSON output records artifact sizes
 and SHA-256 hashes, the tag's commit and tree, the expected signers, and
 the physical preflight and report hashes.
 
-The manifest verifies the source archive against the local tag and compares
+The unsigned inputs can come from a reproducible local rebuild. The manifest
+requires their hashes to match CI evidence for the tagged tree and checks the
+signed artifact payloads against those unsigned inputs. It also verifies the
+source archive against the local tag and compares
 artifact identities and signatures. Keep the trusted CI build origin,
 regression results, and physical test evidence with it to document which
 source produced the binaries and what was validated.

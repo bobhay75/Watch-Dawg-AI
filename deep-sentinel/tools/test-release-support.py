@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from zipfile import ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -27,6 +28,7 @@ def load_tool(path, name):
 signer = load_tool("deep-sentinel/tools/sign-netguard-policy.py", "netguard_signer")
 preflight = load_tool("android-sensor/scripts/ci/record-pixel-build.py", "pixel_preflight")
 acceptance = load_tool("android-sensor/scripts/ci/verify-pixel-acceptance.py", "pixel_acceptance")
+release = load_tool("android-sensor/scripts/ci/write-release-manifest.py", "release_manifest")
 
 
 class NetGuardSigningTest(unittest.TestCase):
@@ -169,6 +171,37 @@ class PixelEvidenceTest(unittest.TestCase):
             apk.write_bytes(b"wrong artifact")
             with self.assertRaisesRegex(ValueError, "Preflight must bind"):
                 acceptance.verify(preflight_record, report, apk, edition)
+
+
+class ReleaseBuildEvidenceTest(unittest.TestCase):
+    def test_signed_payload_must_match_the_trusted_unsigned_build(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tree = "a" * 40
+            sbom_sha256 = "b" * 64
+            unsigned_apk, unsigned_aab = root / "unsigned.apk", root / "unsigned.aab"
+            signed_apk, signed_aab = root / "signed.apk", root / "signed.aab"
+            for path in (unsigned_apk, unsigned_aab, signed_apk, signed_aab):
+                with ZipFile(path, "w") as archive:
+                    archive.writestr("app/classes.dex", b"synthetic payload")
+                    if path in (signed_apk, signed_aab):
+                        archive.writestr("META-INF/FIXTURE.SF", b"synthetic metadata")
+            (root / "BUILD-ORIGIN").write_text(
+                f"artifact_status=unsigned-build-validation\nsource_tree={tree}\nsource_commit={'c' * 40}\n"
+            )
+            (root / "RELEASE-BUILD-SHA256SUMS").write_text(
+                f"{acceptance.digest(unsigned_apk)}  outputs/apk/release/app-release-unsigned.apk\n"
+                f"{acceptance.digest(unsigned_aab)}  outputs/bundle/release/app-release.aab\n"
+                f"{sbom_sha256}  reports/deep-sentinel/release-sbom.json\n"
+            )
+            args = (root, tree, signed_apk, signed_aab, unsigned_apk, unsigned_aab, sbom_sha256)
+            self.assertEqual(release.verify_build_payloads(*args)["source_tree"], tree)
+            with self.assertRaisesRegex(ValueError, "identify the release tree"):
+                release.verify_build_payloads(root, "d" * 40, *args[2:])
+            with ZipFile(signed_apk, "w") as archive:
+                archive.writestr("app/classes.dex", b"changed content")
+            with self.assertRaisesRegex(ValueError, "Signed APK payload differs"):
+                release.verify_build_payloads(*args)
 
 
 class DistributionStagingTest(unittest.TestCase):
