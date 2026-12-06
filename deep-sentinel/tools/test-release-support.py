@@ -8,6 +8,7 @@ import io
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -144,6 +145,52 @@ class PixelEvidenceTest(unittest.TestCase):
             apk.write_bytes(b"wrong artifact")
             with self.assertRaisesRegex(ValueError, "Preflight must bind"):
                 acceptance.verify(preflight_record, report, apk, edition)
+
+
+class DistributionStagingTest(unittest.TestCase):
+    def test_staging_publishes_complete_copy_and_rejects_corrupt_input(self):
+        scripts = ROOT / "android-sensor/scripts/ci"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            artifacts = root / "inputs"
+            artifacts.mkdir()
+            manifest = {
+                "schema": "watchdawg.release-manifest.v1",
+                "edition": "consumer",
+                "android_package": "com.bobsome1.watchdawg.sensor",
+                "tag": "test-staging",
+                "artifacts": {},
+            }
+            for kind in ("apk", "aab", "source", "sbom"):
+                payload = f"Synthetic staging input {kind}".encode("ascii")
+                name = f"fixture.{kind}"
+                (artifacts / name).write_bytes(payload)
+                manifest["artifacts"][kind] = {
+                    "name": name, "bytes": len(payload), "sha256": hashlib.sha256(payload).hexdigest(),
+                }
+            trusted = root / "trusted.json"
+            trusted.write_text(json.dumps(manifest), encoding="ascii")
+            stage = root / "stage"
+            command = [sys.executable, str(scripts / "prepare-distribution-staging.py"),
+                       str(trusted), str(artifacts)]
+            subprocess.run([*command, str(stage)], capture_output=True, check=True)
+            page = (stage / "index.html").read_text(encoding="utf-8")
+            self.assertIn('<meta name="robots" content="noindex">', page)
+            for entry in manifest["artifacts"].values():
+                self.assertIn(f'downloads/{entry["name"]}', page)
+                self.assertIn(entry["sha256"], page)
+            subprocess.run([
+                sys.executable, str(scripts / "verify-release-downloads.py"),
+                str(trusted), str(stage / "downloads/manifest.json"), str(stage / "downloads"),
+            ], capture_output=True, check=True)
+
+            artifact = artifacts / manifest["artifacts"]["apk"]["name"]
+            artifact.write_bytes(b"X" * artifact.stat().st_size)
+            rejected = root / "rejected"
+            result = subprocess.run([*command, str(rejected)], capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("SHA-256 mismatch", result.stderr)
+            self.assertFalse(rejected.exists())
 
 
 if __name__ == "__main__":
