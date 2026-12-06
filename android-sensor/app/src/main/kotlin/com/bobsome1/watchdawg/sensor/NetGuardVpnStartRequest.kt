@@ -28,7 +28,14 @@ internal object NetGuardVpnStartRequest {
         val policyDeniedFrames: Long = 0,
     )
 
-    class ProbeTarget(val destination: NetGuardDestination)
+    class ProbeTarget(val destination: NetGuardDestination) {
+        // The target exists only when the policy has one non-DNS UDP peer for this app.
+        val deniedPort = if (destination.port == 65535 || destination.port == 52) {
+            destination.port - 1
+        } else {
+            destination.port + 1
+        }
+    }
 
     @Volatile var probeTarget: ProbeTarget? = null
     @Volatile var status = Status.CLOSED

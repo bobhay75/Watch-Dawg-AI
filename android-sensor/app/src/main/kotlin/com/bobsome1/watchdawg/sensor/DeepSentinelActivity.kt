@@ -417,7 +417,8 @@ class DeepSentinelActivity : Activity() {
             content.line("Current preview session · Watch-Dawg routes only")
             val target = NetGuardVpnStartRequest.probeTarget
             if (target != null && NetGuardVpnStartRequest.status == NetGuardVpnStartRequest.Status.OPEN) {
-                content.button("Send VPN test datagram") { confirmVpnProbe(target) }
+                content.button("Send VPN test datagram") { confirmVpnProbe(target, deniedPortTest = false) }
+                content.button("Test a denied VPN port") { confirmVpnProbe(target, deniedPortTest = true) }
                 vpnProbeResult?.takeIf { it.first === target }?.let { content.line(it.second) }
             }
         }
@@ -429,14 +430,16 @@ class DeepSentinelActivity : Activity() {
         content.button("Return to dashboard") { showDashboard() }
     }
 
-    private fun confirmVpnProbe(target: NetGuardVpnStartRequest.ProbeTarget) {
+    private fun confirmVpnProbe(target: NetGuardVpnStartRequest.ProbeTarget, deniedPortTest: Boolean) {
         val peer = target.destination
+        val port = if (deniedPortTest) target.deniedPort else peer.port
+        val detail = if (deniedPortTest) "The signed policy has no UDP rule for this port. Watch the host to check for leakage."
+            else "Start your test echo listener first."
         showProtectedDialog(AlertDialog.Builder(this)
             .setTitle("Send one VPN test datagram?")
-            .setMessage("Send synthetic bytes to the signed destination ${peer.address}, UDP port ${peer.port}. " +
-                "Start your test echo listener first.")
+            .setMessage("Send synthetic bytes to ${peer.address}, UDP port $port. $detail")
             .setPositiveButton("Send test datagram") { _, _ ->
-                runDashboardTask({ sendVpnProbe(target) }) { result ->
+                runDashboardTask({ sendVpnProbe(target, deniedPortTest) }) { result ->
                     vpnProbeResult = target to result
                     showNetworkActivity()
                 }
@@ -445,7 +448,7 @@ class DeepSentinelActivity : Activity() {
             .create())
     }
 
-    private fun sendVpnProbe(target: NetGuardVpnStartRequest.ProbeTarget): String {
+    private fun sendVpnProbe(target: NetGuardVpnStartRequest.ProbeTarget, deniedPortTest: Boolean): String {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return "Android VPN identity is unavailable."
         val connectivity = getSystemService(ConnectivityManager::class.java)
         val network = connectivity.activeNetwork ?: return "The preview network is unavailable."
@@ -459,14 +462,16 @@ class DeepSentinelActivity : Activity() {
         if (!ready()) return "The preview changed. Reopen network activity."
         val peer = target.destination
         val address = NetGuardIpLiteral.parse(peer.address, peer.ipVersion) ?: return "The test destination is invalid."
+        val port = if (deniedPortTest) target.deniedPort else peer.port
+        val marker = if (deniedPortTest) "WATCHDAWG-DROP1:" else "WATCHDAWG-UDP-1:"
         val nonce = ByteArray(16).also { SecureRandom().nextBytes(it) }
-        val request = "WATCHDAWG-UDP-1:".encodeToByteArray() + nonce
+        val request = marker.encodeToByteArray() + nonce
         nonce.fill(0)
         val response = ByteArray(request.size + 1)
         return try {
             DatagramSocket().use { client ->
                 network.bindSocket(client)
-                client.connect(address, peer.port)
+                client.connect(address, port)
                 client.soTimeout = 1200
                 if (!ready()) return "The preview changed before the test datagram was sent."
                 client.send(DatagramPacket(request, request.size))
@@ -474,13 +479,15 @@ class DeepSentinelActivity : Activity() {
                 client.receive(reply)
                 when {
                     !ready() -> "The preview changed during the test."
+                    deniedPortTest -> "Unexpected reply from the denied test port."
                     reply.length == request.size && request.indices.all { request[it] == response[it] } ->
                         "VPN test reply matched."
                     else -> "The test listener returned a different reply."
                 }
             }
         } catch (_: SocketTimeoutException) {
-            "No VPN test reply was received."
+            if (deniedPortTest) "No denied-port reply received. Check the host observation."
+            else "No VPN test reply was received."
         } finally {
             request.fill(0)
             response.fill(0)

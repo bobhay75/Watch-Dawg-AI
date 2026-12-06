@@ -58,6 +58,14 @@ def observe_owner_dns(listener):
             listener.sendto(dns_reply, peer)
 
 
+def observe_denied_port(listener):
+    while True:
+        packet, peer = listener.recvfrom(65)
+        if len(packet) == 32 and packet.startswith(b"WATCHDAWG-DROP1:"):
+            (result_dir / "owner-vpn-dashboard-denied-leak").touch()
+            listener.sendto(packet, peer)
+
+
 def observe_tcp(listener):
     while True:
         connection, _ = listener.accept()
@@ -81,13 +89,16 @@ def observe_tcp(listener):
 with (
     socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as listener,
     socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as dns_listener,
+    socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as denied_listener,
     socket.socket() as tcp_listener,
 ):
     dns_listener.bind(("127.0.0.1", 53))
     listener.bind(("127.0.0.1", 51883))
+    denied_listener.bind(("127.0.0.1", 51884))
     tcp_listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     tcp_listener.bind(("127.0.0.1", 51884))
     tcp_listener.listen(2)
+    Thread(target=observe_denied_port, args=(denied_listener,), daemon=True).start()
     Thread(target=observe_owner_dns, args=(dns_listener,), daemon=True).start()
     Thread(target=observe_tcp, args=(tcp_listener,), daemon=True).start()
     (result_dir / "ready").touch()

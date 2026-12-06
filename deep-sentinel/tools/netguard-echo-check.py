@@ -15,6 +15,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("address", type=ipaddress.ip_address, help="local unicast address on the authorized test host")
     parser.add_argument("port", type=int, help="UDP port permitted by the signed policy")
+    parser.add_argument("--expect-absent", action="store_true", help="check for a leaked denied-port probe")
     parser.add_argument("--timeout", type=int, default=120, help="seconds to wait for the test")
     args = parser.parse_args()
     address = args.address
@@ -24,6 +25,7 @@ def main():
         parser.error("Provide a valid UDP port and a timeout of 1 to 600 seconds")
 
     family = socket.AF_INET6 if address.version == 6 else socket.AF_INET
+    prefix = b"WATCHDAWG-DROP1:" if args.expect_absent else PREFIX
     deadline = time.monotonic() + args.timeout
     with socket.socket(family, socket.SOCK_DGRAM) as listener:
         listener.bind((str(address), args.port))
@@ -33,13 +35,16 @@ def main():
                 probe, sender = listener.recvfrom(PROBE_SIZE + 1)
             except TimeoutError:
                 break
-            if len(probe) == PROBE_SIZE and probe.startswith(PREFIX):
-                listener.sendto(probe, sender)
-                print(json.dumps({"observed": True, "responded": True, "synthetic_payload_bytes": PROBE_SIZE}))
-                return
-    print(json.dumps({"observed": False, "responded": False}))
-    raise SystemExit(1)
+            if len(probe) == PROBE_SIZE and probe.startswith(prefix):
+                if not args.expect_absent:
+                    listener.sendto(probe, sender)
+                print(json.dumps({
+                    "observed": True, "responded": not args.expect_absent, "synthetic_payload_bytes": PROBE_SIZE,
+                }))
+                return 1 if args.expect_absent else 0
+    print(json.dumps({"observed": False, "responded": False, "observation_seconds": args.timeout}))
+    return 0 if args.expect_absent else 1
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

@@ -384,3 +384,11 @@ python3 deep-sentinel/tools/netguard-echo-check.py 192.0.2.10 51883
 ```
 
 Replace the example IP with the authorized test host's address. Start the preview, unlock the dashboard, open **Review network activity**, and use **Send VPN test datagram**. Confirm that the displayed destination matches the listener. Save the host's observation JSON and record whether the app displays **VPN test reply matched.** The listener echoes one synthetic datagram and records only its size and whether it was observed. Record the tested APK and Android build with the Pixel preflight script. This smoke test covers one authorized UDP exchange. The physical acceptance matrix also covers denied traffic, shutdown, reboot, network transitions, and recovery.
+
+For a denied-port check on the same host, use **Test a denied VPN port** and read the exact port in the confirmation. Start a separate listener on that port with `--expect-absent` before confirming. For example, a signed UDP port of `51883` ordinarily selects `51884` for this check.
+
+```sh
+python3 deep-sentinel/tools/netguard-echo-check.py 192.0.2.10 51884 --expect-absent --timeout 15
+```
+
+When the observation window closes, save its JSON alongside the successful echo control. A client timeout verifies only that no reply returned. If the host records `"observed": true` for the denied-port probe, treat the case as failed.

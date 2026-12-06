@@ -663,7 +663,15 @@ public final class DeepSentinelActivityTest
                 tapDashboardButton(activity, "Send VPN test datagram");
                 clickDialogButton(ui, "Send test datagram");
                 awaitDashboardText(activity, "VPN test reply matched.");
+                NetGuardVpnStartRequest.Traffic beforeDeniedProbe = NetGuardVpnStartRequest.INSTANCE.getTraffic();
+                tapDashboardButton(activity, "Test a denied VPN port");
+                clickDialogButton(ui, "Send test datagram");
+                awaitDashboardText(activity, "No denied-port reply received. Check the host observation.");
                 NetGuardVpnStartRequest.Traffic traffic = NetGuardVpnStartRequest.INSTANCE.getTraffic();
+                assertEquals("The denied-port test must add no upstream sends",
+                        beforeDeniedProbe.getForwardedDatagrams(), traffic.getForwardedDatagrams());
+                assertTrue("The denied-port test must reach the packet policy",
+                        traffic.getPolicyDeniedFrames() > beforeDeniedProbe.getPolicyDeniedFrames());
                 assertTrue("The session must count only actual sends", traffic.getForwardedDatagrams() >= 3);
                 assertTrue("The session must count authorized payload bytes", traffic.getForwardedPayloadBytes() >= 99);
                 assertTrue("The session must count the two verified replies", traffic.getReturnedDatagrams() >= 2);
