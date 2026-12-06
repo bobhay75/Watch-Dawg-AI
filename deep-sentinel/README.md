@@ -259,6 +259,16 @@ python3 android-sensor/scripts/ci/verify-release-downloads.py \
 The verifier checks that the manifest matches byte for byte and that all four
 artifacts match their expected sizes and SHA-256 digests.
 
+To fetch and verify the served files directly, use curl 8.4 or newer and
+the HTTPS URL for the downloads directory:
+
+```sh
+python3 android-sensor/scripts/ci/verify-release-downloads.py   release/manifest.json --https "$DEEP_SENTINEL_DOWNLOAD_URL"
+```
+
+The verifier checks the server certificate, requires a direct HTTPS response,
+and validates the served manifest and artifact bytes.
+
 To build an isolated staging directory from the verified release files:
 
 ```sh
