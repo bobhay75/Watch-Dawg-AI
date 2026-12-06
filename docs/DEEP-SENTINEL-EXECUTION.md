@@ -213,3 +213,10 @@ Verify the policy and attribution regression suites after the JVM protocol fix, 
 - On the rerun at `add38d9`, the JVM test suite passed but lint rejected the API 29 owner lookup in a min-26 app. Added a `Build.VERSION.SDK_INT` guard and an API 29 annotation around the call. Full CI rerun is pending.
 - Active-VpnService instrumentation and OS-generated tuple matching remain open. The resolver is not yet wired to the native tunnel or policy engine. NetGuard remains Unsupported.
 - This owner lookup may support Consumer per-app attribution on supported Android versions, but is not yet wired to the native tunnel or policy engine. NetGuard remains Unsupported.
+
+## Android VPN consent and scoped routing fixture
+
+- Added an emulator-only VPN activity and service to the opt-in, separate fixture app. Android presents the system consent dialog. The fixture routes only its own app traffic to two reserved host addresses, one per IP family, and closes the TUN interface on stop or revocation.
+- Added an instrumentation case for cancellation, approval, IPv4 and IPv6 UDP delivery to the TUN descriptor, and teardown. The fixture never forwards these probes. Local fixture app assembly, instrumentation assembly, lint and diff validation passed.
+- The preceding native Android socket-pair fixture passed alongside three dashboard instrumentation tests on API 35 at `ec183e7` (run 47618071059). All 103 local JVM tests and six hosted workflows passed at that commit.
+- Next action is to inspect the hosted API 35 result for the new platform VPN fixture and fix any failures before adding active VPN UID verification. This fixture does not enable NetGuard in Watch-Dawg Sensor.
