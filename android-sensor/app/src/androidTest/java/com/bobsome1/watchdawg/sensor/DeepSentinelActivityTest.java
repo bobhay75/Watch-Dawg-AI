@@ -879,9 +879,16 @@ public final class DeepSentinelActivityTest
             awaitDashboardText(activity, "VPN test reply matched.");
             assertEquals("Exactly the authorized socket must have forwarded a datagram",
                     1L, NetGuardVpnStartRequest.INSTANCE.getTraffic().getForwardedDatagrams());
+            long denialsBefore = NetGuardVpnStartRequest.INSTANCE.getTraffic().getPolicyDeniedFrames();
             assertNoOwnerUdpReply(unleased, new byte[42]);
+            await("The later unleased attempt must reach the policy",
+                    () -> NetGuardVpnStartRequest.INSTANCE.getTraffic().getPolicyDeniedFrames() > denialsBefore);
+            NetGuardVpnStartRequest.Traffic updated = NetGuardVpnStartRequest.INSTANCE.getTraffic();
+            String denialCount = String.format(" · %,d frames denied by policy", updated.getPolicyDeniedFrames());
+            await("The open network view must refresh the denial count without a manual reload",
+                    () -> dashboardHasTextContaining(activity, denialCount));
             assertEquals("The unleased flow must still be denied after the approved test",
-                    1L, NetGuardVpnStartRequest.INSTANCE.getTraffic().getForwardedDatagrams());
+                    1L, updated.getForwardedDatagrams());
         }
         tapDashboardButton(activity, "Authorize one VPN test datagram");
         clickDialogButton(ui, "Send test datagram");
