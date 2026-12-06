@@ -12,6 +12,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.content.res.TypedArray;
+import android.graphics.Color;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -409,6 +412,38 @@ public final class DeepSentinelActivityTest
             assertTrue(hasText(root, "Unlock with Android screen lock"));
             assertFalse(hasText(root, "Android security posture"));
         });
+    }
+
+    public void testDashboardThemeUsesReadableForegroundInDayAndNight() {
+        Context target = getInstrumentation().getTargetContext();
+        for (int mode : new int[] {Configuration.UI_MODE_NIGHT_NO, Configuration.UI_MODE_NIGHT_YES}) {
+            Configuration configuration = new Configuration(target.getResources().getConfiguration());
+            configuration.uiMode = (configuration.uiMode & ~Configuration.UI_MODE_NIGHT_MASK) | mode;
+            Context themed = target.createConfigurationContext(configuration);
+            themed.setTheme(R.style.DeepSentinelTheme);
+            TypedArray colors = themed.obtainStyledAttributes(new int[] {
+                    android.R.attr.colorBackground, android.R.attr.textColorPrimary
+            });
+            try {
+                assertTrue(colors.hasValue(0));
+                assertNotNull(colors.getColorStateList(1));
+                int surface = colors.getColor(0, Color.TRANSPARENT);
+                int foreground = colors.getColorStateList(1).getDefaultColor();
+                assertEquals(255, Color.alpha(surface));
+                float alpha = Color.alpha(foreground) / 255f;
+                float background = Color.luminance(surface);
+                float text = Color.luminance(Color.rgb(
+                        Math.round(Color.red(foreground) * alpha + Color.red(surface) * (1 - alpha)),
+                        Math.round(Color.green(foreground) * alpha + Color.green(surface) * (1 - alpha)),
+                        Math.round(Color.blue(foreground) * alpha + Color.blue(surface) * (1 - alpha))));
+                assertEquals("Night mode must use a dark background",
+                        mode == Configuration.UI_MODE_NIGHT_YES, background < 0.5f);
+                assertTrue("Primary text needs at least 4.5:1 contrast",
+                        (Math.max(background, text) + 0.05f) / (Math.min(background, text) + 0.05f) >= 4.5f);
+            } finally {
+                colors.recycle();
+            }
+        }
     }
 
     public void testUnlockControlRejectsOnlyObscuredTouchInItsViewFilter() {
