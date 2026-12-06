@@ -60,7 +60,7 @@ def read_tcp_segment(peer, source, target, client_port):
             return packet[header_length:]
     raise AssertionError("TCP fixture did not observe the expected flow")
 
-def tcp_round_trip(peer, source, target, client_port):
+def tcp_round_trip(peer, source, target, client_port, rejected=False):
     sequence = 1000
     peer.send(tcp_segment(source, target, client_port, sequence, 0, 0x02))
     response = read_tcp_segment(peer, source, target, client_port)
@@ -72,6 +72,16 @@ def tcp_round_trip(peer, source, target, client_port):
     for _ in range(8):
         response = read_tcp_segment(peer, source, target, client_port)
         data = response[(response[12] >> 4) * 4:]
+        if rejected:
+            assert not data, "Denied SOCKS connection returned TCP payload"
+            if response[13] & 0x01:
+                fin_sequence = unpack("!I", response[4:8])[0]
+                peer.send(tcp_segment(source, target, client_port, ack + len(TCP_PAYLOAD),
+                                      (fin_sequence + 1) % (1 << 32), 0x10))
+                return
+            if response[13] & 0x04:
+                return
+            continue
         if data:
             assert data == TCP_RESPONSE
             peer.send(tcp_segment(source, target, client_port, ack + len(TCP_PAYLOAD),
@@ -88,7 +98,7 @@ def exact(stream, n):
         b += more
     return b
 
-def handle(stream):
+def handle(stream, reject_tcp=False):
     with stream, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as relay:
         stream.settimeout(8)
         _, count = exact(stream, 2)
@@ -101,6 +111,14 @@ def handle(stream):
         destination_port = unpack("!H", exact(stream, 2))[0]
         if command == 1:
             assert address in {"198.51.100.7", "2001:db8::7"} and destination_port == 5301
+            if reject_tcp:
+                stream.sendall(bytes((5, 2, 0, 1, 127, 0, 0, 1, 0, 0)))
+                try:
+                    assert stream.recv(1) == b"", "Denied SOCKS connection received application payload"
+                except ConnectionResetError:
+                    pass
+                handled_rejected.add(address)
+                return
             stream.sendall(bytes((5, 0, 0, 1, 127, 0, 0, 1, 0, 0)))
             assert exact(stream, len(TCP_PAYLOAD)) == TCP_PAYLOAD
             stream.sendall(TCP_RESPONSE)
@@ -123,14 +141,15 @@ def handle(stream):
 
 def accept():
     try:
-        for _ in range(4):
+        for index in range(6):
             con, _ = server.accept()
-            handle(con)
+            handle(con, reject_tcp=index >= 4)
     except Exception as exc:
         errors.append(exc)
 
 errors, handled, codes = [], set(), []
 handled_tcp = set()
+handled_rejected = set()
 with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
     server.bind(("127.0.0.1", 0))
     server.listen()
@@ -174,10 +193,16 @@ misc:
                     ("fd00::1", "2001:db8::7", 30012)]:
                 tcp_round_trip(peer, source, target, port)
                 print(f"{target}: TCP loopback fixture received a valid return segment")
+            for source, target, port in [
+                    ("198.18.0.1", "198.51.100.7", 30013),
+                    ("fd00::1", "2001:db8::7", 30014)]:
+                tcp_round_trip(peer, source, target, port, rejected=True)
+                print(f"{target}: TCP flow closed when the loopback SOCKS peer denied it")
             fixture.join(2)
             assert not errors, errors
             assert handled == {"198.51.100.7", "2001:db8::7"}
             assert handled_tcp == handled
+            assert handled_rejected == handled
         finally:
             native.hev_socks5_tunnel_quit()
             worker.join(3)

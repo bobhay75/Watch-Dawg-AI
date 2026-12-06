@@ -2,6 +2,7 @@ package com.bobsome1.watchdawg.netguardfixture;
 
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
+import android.system.ErrnoException;
 import android.system.Os;
 import android.system.OsConstants;
 import android.system.StructPollfd;
@@ -44,6 +45,7 @@ public final class NetGuardTunnelDeviceTest extends InstrumentationTestCase {
     private static final int TCP_PORT = 5301;
     private static final byte[] TCP_REQUEST = "fixture-tcp-request".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] TCP_REPLY = "fixture-tcp-response".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] NO_PAYLOAD = new byte[0];
 
     public void testDualStackTrafficInAndroidProcess() throws Exception {
         InetAddress loopback = InetAddress.getByAddress(new byte[] {127, 0, 0, 1});
@@ -53,15 +55,17 @@ public final class NetGuardTunnelDeviceTest extends InstrumentationTestCase {
         FileDescriptor tunnel = new FileDescriptor();
         FileDescriptor peer = new FileDescriptor();
         Os.socketpair(OsConstants.AF_UNIX, OsConstants.SOCK_DGRAM, 0, tunnel, peer);
-        try (ServerSocket server = new ServerSocket(0, 5, loopback);
+        try (ServerSocket server = new ServerSocket(0, 7, loopback);
              ParcelFileDescriptor fd = ParcelFileDescriptor.dup(tunnel)) {
             server.setSoTimeout(TIMEOUT_MS);
             Future<?> socks = fixture.submit(() -> {
                 relay(server, loopback, IPV4_PACKET, 12, 16, 20, PAYLOAD);
                 relay(server, loopback, IPV6_PACKET, 8, 24, 40, PAYLOAD);
                 relay(server, loopback, DNS_QUERY_PACKET, 12, 16, 20, DNS_NXDOMAIN);
-                relayTcp(server, IPV4_PACKET, 16, 20);
-                relayTcp(server, IPV6_PACKET, 24, 40);
+                relayTcp(server, IPV4_PACKET, 16, 20, false);
+                relayTcp(server, IPV6_PACKET, 24, 40, false);
+                relayTcp(server, IPV4_PACKET, 16, 20, true);
+                relayTcp(server, IPV6_PACKET, 24, 40, true);
                 return null;
             });
             Files.write(config.toPath(), ("tunnel:\n  mtu: 1500\n  ipv4: 198.18.0.1\n"
@@ -73,8 +77,10 @@ public final class NetGuardTunnelDeviceTest extends InstrumentationTestCase {
                 roundTrip(peer, IPV4_PACKET, 12, 16, 20, PAYLOAD);
                 roundTrip(peer, IPV6_PACKET, 8, 24, 40, PAYLOAD);
                 roundTrip(peer, DNS_QUERY_PACKET, 12, 16, 20, DNS_NXDOMAIN);
-                roundTripTcp(peer, IPV4_PACKET, 20, 30011);
-                roundTripTcp(peer, IPV6_PACKET, 40, 30012);
+                roundTripTcp(peer, IPV4_PACKET, 20, 30011, false);
+                roundTripTcp(peer, IPV6_PACKET, 40, 30012, false);
+                roundTripTcp(peer, IPV4_PACKET, 20, 30013, true);
+                roundTripTcp(peer, IPV6_PACKET, 40, 30014, true);
                 socks.get(TIMEOUT_MS, TimeUnit.MILLISECONDS);
             } finally {
                 assertTrue(TProxyService.TProxyStopService());
@@ -134,8 +140,8 @@ public final class NetGuardTunnelDeviceTest extends InstrumentationTestCase {
         control.getOutputStream().write(new byte[] {5, 0});
     }
 
-    private static void relayTcp(ServerSocket server, byte[] template, int destination, int transport)
-            throws Exception {
+    private static void relayTcp(ServerSocket server, byte[] template, int destination, int transport,
+            boolean refuse) throws Exception {
         try (Socket control = server.accept()) {
             control.setSoTimeout(TIMEOUT_MS);
             DataInputStream input = new DataInputStream(control.getInputStream());
@@ -148,6 +154,23 @@ public final class NetGuardTunnelDeviceTest extends InstrumentationTestCase {
             input.readFully(address);
             assertArrayEquals(Arrays.copyOfRange(template, destination, transport), address);
             assertEquals(TCP_PORT, input.readUnsignedShort());
+            if (refuse) {
+                control.getOutputStream().write(new byte[] {5, 2, 0, 1, 127, 0, 0, 1, 0, 0});
+                try (ParcelFileDescriptor descriptor = ParcelFileDescriptor.fromSocket(control)) {
+                    StructPollfd poll = new StructPollfd();
+                    poll.fd = descriptor.getFileDescriptor();
+                    poll.events = (short) OsConstants.POLLIN;
+                    assertEquals("Refused SOCKS connection must close", 1,
+                            Os.poll(new StructPollfd[] {poll}, TIMEOUT_MS));
+                    try {
+                        assertEquals("Refused SOCKS connection must receive no application bytes", 0,
+                                Os.read(poll.fd, new byte[1], 0, 1));
+                    } catch (ErrnoException error) {
+                        if (error.errno != OsConstants.ECONNRESET) throw error;
+                    }
+                }
+                return;
+            }
             control.getOutputStream().write(new byte[] {5, 0, 0, 1, 127, 0, 0, 1, 0, 0});
             byte[] request = new byte[TCP_REQUEST.length];
             input.readFully(request);
@@ -156,25 +179,35 @@ public final class NetGuardTunnelDeviceTest extends InstrumentationTestCase {
         }
     }
 
-    private static void roundTripTcp(FileDescriptor peer, byte[] template, int ipSize, int port)
-            throws Exception {
-        sendTcp(peer, template, ipSize, port, 1000, 0, 0x02, new byte[0]);
+    private static void roundTripTcp(FileDescriptor peer, byte[] template, int ipSize, int port,
+            boolean refused) throws Exception {
+        sendTcp(peer, template, ipSize, port, 1000, 0, 0x02, NO_PAYLOAD);
         long deadline = SystemClock.elapsedRealtime() + TIMEOUT_MS;
         ByteBuffer synAck = readTcp(peer, template, ipSize, port, deadline);
         assertEquals(0x12, synAck.get(13) & 0x12);
         assertEquals(1001, synAck.getInt(8));
         int remoteSequence = synAck.getInt(4) + 1;
-        sendTcp(peer, template, ipSize, port, 1001, remoteSequence, 0x10, new byte[0]);
+        sendTcp(peer, template, ipSize, port, 1001, remoteSequence, 0x10, NO_PAYLOAD);
         sendTcp(peer, template, ipSize, port, 1001, remoteSequence, 0x18, TCP_REQUEST);
         ByteBuffer reply = ByteBuffer.allocate(TCP_REPLY.length);
         while (reply.hasRemaining()) {
             ByteBuffer segment = readTcp(peer, template, ipSize, port, deadline);
             segment.position((Byte.toUnsignedInt(segment.get(12)) >>> 4) * 4);
+            if (refused) {
+                assertFalse("Refused TCP flow must receive no reply body", segment.hasRemaining());
+                if ((segment.get(13) & 0x01) != 0) {
+                    sendTcp(peer, template, ipSize, port, 1001 + TCP_REQUEST.length,
+                            segment.getInt(4) + 1, 0x10, NO_PAYLOAD);
+                    return;
+                }
+                if ((segment.get(13) & 0x04) != 0) return;
+                continue;
+            }
             if (segment.hasRemaining()) {
                 assertEquals(remoteSequence + reply.position(), segment.getInt(4));
                 reply.put(segment);
                 sendTcp(peer, template, ipSize, port, 1001 + TCP_REQUEST.length,
-                        remoteSequence + reply.position(), 0x10, new byte[0]);
+                        remoteSequence + reply.position(), 0x10, NO_PAYLOAD);
             }
         }
         assertArrayEquals(TCP_REPLY, reply.array());

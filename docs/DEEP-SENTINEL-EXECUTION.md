@@ -254,3 +254,9 @@ The API 35 fixture verifies active-VpnService UID attribution, explicit VPN tear
 - Hosted API 35 run 47623133365 at `8d3e5ba5f027504dd9c641dc1df9074c914eba05` passed all five instrumentation cases, including worker death and Android Settings revocation. The emulator log records worker SIGKILL, destruction of its VPN network, and later destruction of the restarted VPN after Settings disconnected it. The test confirmed `VpnService.onRevoke` and closure of the descriptor. This stays within the isolated fixture and leaves Consumer NetGuard unsupported.
 - Added preview privacy disclosures and owner recovery guidance and linked them from the noindex product preview. Local link/noindex validation and the reference tests passed. No hosting changes were made.
 - Next action is to add a controlled unreachable-worker/VPN conflict and route leakage fixture, then wire trusted Android flow metadata and policy decisions into a forwarding path. Physical Pixel 7 Pro validation remains pending.
+
+## Native tunnel proxy-denial fixture
+
+- Added synthetic IPv4 and IPv6 TCP flows rejected by the loopback SOCKS endpoint. The fixture verifies that the tunneled flow closes without a reply body and that the rejecting relay receives no application bytes after denial. Normal IPv4/IPv6 TCP and UDP samples still run before the denial cases. Linux execution against the pinned worker passed five consecutive runs.
+- A SOCKS refusal may close its control socket with EOF or TCP reset. The fixture accepts either outcome and fails on delivered data or timeout. This tests native transport handling only. System VPN conflicts, unreachable transport, alternate-path leakage, lockdown and production forwarding remain open.
+- Local Android instrumentation assembly and fixture lint passed. Next action is to inspect the hosted API 35 denial cases, then test unreachable transport and leakage independently.
