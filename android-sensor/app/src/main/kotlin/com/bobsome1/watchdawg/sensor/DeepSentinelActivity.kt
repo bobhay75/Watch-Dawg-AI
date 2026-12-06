@@ -16,6 +16,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.PackageInfo
 import android.location.LocationManager
+import android.hardware.display.DisplayManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -582,6 +583,12 @@ class DeepSentinelActivity : Activity() {
         content.heading("Android screen protection settings")
         content.line("Administrator screen-capture policy · " + reportAdminRestriction {
             getSystemService(DevicePolicyManager::class.java).getScreenCaptureDisabled(null)
+        })
+        content.line("Presentation displays · " + observe {
+            val displays = getSystemService(DisplayManager::class.java)
+                ?: return@observe "Unverified · Android did not report the display service"
+            val count = displays.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION).size
+            "Monitoring only · $count available to Watch-Dawg. Availability does not confirm screen sharing."
         })
         content.button("Review display-over-other-apps access in Android Settings") {
             openSettings(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)

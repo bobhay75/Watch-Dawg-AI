@@ -137,6 +137,8 @@ public final class DeepSentinelActivityTest
             tapDashboardButton(activity, "Return to dashboard");
             tapDashboardButton(activity, "Review remote-access posture");
             awaitDashboardText(activity, "Android screen protection settings");
+            assertTrue(dashboardHasTextContaining(activity, "Presentation displays · Monitoring only"));
+            assertTrue(dashboardHasTextContaining(activity, "Availability does not confirm screen sharing."));
             tapDashboardButton(activity, "Return to dashboard");
             Log.i(CREDENTIAL_TEST_TAG, "Checking lock on communications view");
             tapDashboardButton(activity, "Review communication posture");
