@@ -101,6 +101,8 @@ class DeepSentinelActivity : Activity() {
     private enum class CredentialRequest { UNLOCK, RECOVER_DEADBOLT, INVALIDATED }
 
     private data class PendingExport(val bytes: ByteArray, val lease: GateKeeper.Lease)
+    private var outboundTotalLabel: TextView? = null
+
     private data class OutboundSample(val bytes: Long, val elapsedMillis: Long)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -297,6 +299,7 @@ class DeepSentinelActivity : Activity() {
         handler.removeCallbacks(updateCountdown)
         countdownLabel = null
         probeCountdownLabel = null
+        outboundTotalLabel = null
         cancelProbeButton = null
         activeVpnProbe.getAndSet(null)?.close()
     }
@@ -322,6 +325,9 @@ class DeepSentinelActivity : Activity() {
         }
         val seconds = (remaining + 999L) / 1000L
         label.text = "Dashboard locks in ${seconds}s"
+        outboundTotalLabel?.let { total ->
+            total.text = outboundTotalText(readOutboundBytes())
+        }
         renderProbeCountdown()
         handler.postDelayed(updateCountdown, remaining - (seconds - 1) * 1000L)
     }
@@ -429,6 +435,19 @@ class DeepSentinelActivity : Activity() {
         }
     }
 
+    private fun readOutboundBytes(): Long? = runCatching {
+        TrafficStats.getUidTxBytes(Process.myUid())
+    }.getOrNull()
+
+    private fun outboundTotalText(sent: Long?): String {
+        val total = when {
+            sent == null -> "Error · Android could not read the counter"
+            sent < 0 -> "Unsupported · Android did not report a counter"
+            else -> "Monitoring only · %,d bytes".format(sent)
+        }
+        return "Watch-Dawg outbound traffic since boot · $total"
+    }
+
     private fun showNetworkActivity(previous: OutboundSample? = null) {
         if (!isUnlocked()) return
         val content = dashboardScreen("Network activity")
@@ -436,14 +455,9 @@ class DeepSentinelActivity : Activity() {
         content.button("Review VPN in Android Settings") {
             openSettings(Settings.ACTION_VPN_SETTINGS)
         }
-        val sent = runCatching { TrafficStats.getUidTxBytes(Process.myUid()) }.getOrNull()
+        val sent = readOutboundBytes()
         val sample = sent?.takeIf { it >= 0 }?.let { OutboundSample(it, SystemClock.elapsedRealtime()) }
-        val total = when {
-            sample != null -> "Monitoring only · %,d bytes".format(sample.bytes)
-            sent == null -> "Error · Android could not read the counter"
-            else -> "Unsupported · Android did not report a counter"
-        }
-        content.line("Watch-Dawg outbound traffic since boot · $total")
+        outboundTotalLabel = content.line(outboundTotalText(sent))
         if (sample != null && previous != null) {
             val millis = sample.elapsedMillis - previous.elapsedMillis
             val change = if (sample.bytes >= previous.bytes && millis > 0) {
