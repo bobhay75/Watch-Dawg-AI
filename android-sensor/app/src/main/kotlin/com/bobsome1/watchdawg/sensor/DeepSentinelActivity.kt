@@ -225,7 +225,7 @@ class DeepSentinelActivity : Activity() {
     private fun showLockedDashboard() {
         clearCountdown()
         dismissEvidenceDialog()
-        val content = screen()
+        val content = screen("Deep Sentinel")
         content.heading("Deep Sentinel")
         val edition = editionLabel
         val deadboltActive = isDeadboltActive()
@@ -264,7 +264,7 @@ class DeepSentinelActivity : Activity() {
         }
     }
 
-    private fun screen(): LinearLayout {
+    private fun screen(title: String): LinearLayout {
         clearCountdown()
         stopDefaultNetworkObservation()
         stopSubscriptionObservation()
@@ -276,6 +276,7 @@ class DeepSentinelActivity : Activity() {
         stopAccessibilityObservation()
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            if (Build.VERSION.SDK_INT >= 28) accessibilityPaneTitle = title
             setPadding(dp(20), dp(24), dp(20), dp(24))
         }
         setContentView(ScrollView(this).apply {
@@ -285,7 +286,7 @@ class DeepSentinelActivity : Activity() {
         return content
     }
 
-    private fun dashboardScreen(title: String) = screen().apply {
+    private fun dashboardScreen(title: String) = screen(title).apply {
         heading(title)
         button("Lock dashboard") { lockDashboard() }
         button("Engage Deadbolt") {

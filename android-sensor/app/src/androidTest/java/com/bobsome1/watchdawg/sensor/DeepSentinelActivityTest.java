@@ -411,6 +411,12 @@ public final class DeepSentinelActivityTest
             View root = activity.getWindow().getDecorView();
             assertTrue(hasText(root, "Unlock with Android screen lock"));
             assertFalse(hasText(root, "Android security posture"));
+            if (Build.VERSION.SDK_INT >= 28) {
+                View heading = findText(root, "Deep Sentinel");
+                assertNotNull(heading);
+                assertTrue(heading.isAccessibilityHeading());
+                assertEquals("Deep Sentinel", ((View) heading.getParent()).getAccessibilityPaneTitle());
+            }
         });
     }
 
