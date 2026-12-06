@@ -91,7 +91,9 @@ The snapshot covers its revision and the full ordered rule list. Trusted
 configuration must supply the verification key independently of the snapshot.
 The engine rejects malformed rules, signature failures, and revisions at or
 below the last accepted value. Successful updates revoke outstanding leases.
-Revision tracking is in memory. Durable rollback protection, key provisioning,
+The caller can supply a trusted minimum revision at startup, allowing the
+engine to reload that revision and reject older snapshots. Tracking after
+startup is in memory. Durable storage of the revision floor, key provisioning,
 and connection to the production VPN service remain pending.
 
 ### TCP tunnel dependency review

@@ -54,6 +54,7 @@ internal class NetGuardPolicy(
     private val elapsedRealtime: () -> Long,
     private val maximumLeaseMillis: Long = DEFAULT_MAXIMUM_LEASE_MILLIS,
     private val trustedPolicyKey: PublicKey? = null,
+    private val minimumSignedRevision: Long = 1L,
 ) {
     private data class TemporaryLease(
         val app: NetGuardAppIdentity,
@@ -69,6 +70,7 @@ internal class NetGuardPolicy(
 
     init {
         require(maximumLeaseMillis in 1..MAXIMUM_ALLOWED_LEASE_MILLIS)
+        require(minimumSignedRevision > 0 && (trustedPolicyKey != null || minimumSignedRevision == 1L))
     }
 
     @Synchronized
@@ -81,7 +83,9 @@ internal class NetGuardPolicy(
     @Synchronized
     fun installSignedRules(revision: Long, newRules: List<NetGuardRule>, signature: ByteArray): Boolean {
         val key = trustedPolicyKey ?: return false
-        if (revision <= signedRevision || newRules.size > 512 || signature.size !in 1..144) return false
+        if (revision < minimumSignedRevision || revision <= signedRevision ||
+            newRules.size > 512 || signature.size !in 1..144
+        ) return false
         val supplied = newRules.toList()
         if (supplied.size > 512 || supplied.any {
             !SIGNED_PACKAGE.matches(it.app.packageName) || it.destination.address.length > 45

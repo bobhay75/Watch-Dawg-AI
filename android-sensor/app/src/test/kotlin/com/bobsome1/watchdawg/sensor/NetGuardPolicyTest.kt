@@ -40,6 +40,12 @@ class NetGuardPolicyTest {
         assertTrue(signedPolicy.installSignedRules(2, emptyList(), sign(2, emptyList())))
         assertFalse(signedPolicy.installSignedRules(1, rules, sign(1, rules)))
         assertFalse(signedPolicy.decide(metadata(), app, true, true, true).allowed)
+
+        val restarted = NetGuardPolicy({ now }, trustedPolicyKey = keys.public, minimumSignedRevision = 2)
+        assertFalse(restarted.installSignedRules(1, rules, sign(1, rules)))
+        assertFalse(restarted.authorizeTemporarily(app, destination, 1000, true, true, true, true))
+        assertTrue(restarted.installSignedRules(2, emptyList(), sign(2, emptyList())))
+        assertFalse(restarted.installSignedRules(2, emptyList(), sign(2, emptyList())))
     }
 
     @Test
