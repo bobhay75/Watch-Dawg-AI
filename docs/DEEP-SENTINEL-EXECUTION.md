@@ -4,7 +4,7 @@
 **Working branch:** `deep-sentinel-v1`  
 **Starting PR:** [#38](https://github.com/bobhay75/Watch-Dawg-AI/pull/38)  
 **Target product device:** Google Pixel 7 Pro  
-**Last updated:** 2026-12-06 (UTC)
+**Last updated:** 2026-12-05 (America/Chicago)
 
 ## Verified starting state
 
@@ -93,7 +93,19 @@ The new correlation tests and CI workflow passed GitHub Actions reference tests 
 
 ## Next action
 
-Verify the BlackBox and dashboard instrumentation results and the Sentinel image scan on the latest PR head. Use the preview acceptance checklist in `deep-sentinel/README.md` for physical device testing. Implement the native GateKeeper lease store and its trusted Android identity and enforcement adapters. Extend the evidence schema as validated native modules begin emitting events, then implement and test NetGuard forwarding and policy enforcement. Preserve the API, recovery, and security checks.
+Latest completed Deep Sentinel CI for PR head `3dd2ec43724bfe722b0ebd6cde1928008ef3556d` passed reference tests, Android unit tests/lint/debug build, API 35 emulator instrumentation, and all repository checks. Subsequent branch commits add Android remote-access/communications posture review and a private isolated product-page preview. Verify the latest head after this integration.
+
+## December 5 capability-reporting integration
+
+- Added a live Consumer capability-state matrix: GateKeeper, NetGuard and Deadbolt remain Unsupported; sensor/location modules report only whether periodic inventory is enabled; GhostWatch and SignalGuard identify observable posture review as Monitoring only; MirrorLock is Enforced only for this app's verified secure window; BlackBox reflects the locally verified journal state.
+- The matrix preserves the new remote-access review (enabled accessibility services and capabilities, device administrators, Developer Options and ADB settings) and communication review (default phone and SMS apps). It does not claim attacker attribution, carrier interception detection, or system-wide capture protection.
+- Fixed credential-confirmation return so successful owner authentication refreshes the dashboard session. Applied FLAG_SECURE to the history dialog after it is shown.
+- Added JVM tests for the capability map. JavaScript regression suites passed locally: 15/15 Deep Sentinel tests and 58/58 repository tests. `git diff --check` passed. Android SDK/Gradle/adb and the Pixel 7 Pro are unavailable in this workspace, so the new Kotlin changes still require hosted CI and physical-device validation.
+- The branch moved to `8a5b564` while the first ref update was being prepared. The guarded update failed and did not overwrite it. The integration is being replayed on top of the new branch head, including its posture review, private staging page and ledger updates.
+
+## Current next action
+
+Run `git diff --check`, publish this integration to the current `deep-sentinel-v1` head with an expected-head update, then verify the complete CI run and upload an installable preview APK artifact for Pixel 7 Pro acceptance. Keep the PR draft and do not modify production hosting. Continue with GateKeeper enforcement, NetGuard/VpnService and remaining release acceptance gates.
 
 ## Release gates not yet passed
 

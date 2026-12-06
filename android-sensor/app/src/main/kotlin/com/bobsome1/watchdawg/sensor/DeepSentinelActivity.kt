@@ -64,7 +64,9 @@ class DeepSentinelActivity : Activity() {
         }
         if (requestCode == CONFIRM_CREDENTIAL && resultCode == RESULT_OK) {
             expiresAt = SystemClock.elapsedRealtime() + SESSION_MILLIS
+            handler.removeCallbacks(expireSession)
             handler.postDelayed(expireSession, SESSION_MILLIS)
+            showDashboard()
         }
     }
 
@@ -170,19 +172,26 @@ class DeepSentinelActivity : Activity() {
             runEvidenceTask({ DeepSentinelEvidence.signedExport(applicationContext) }) { openExportPicker(it) }
         }
 
+        val blackBoxState = runCatching {
+            if (DeepSentinelEvidence.history(applicationContext).isEmpty()) {
+                CapabilityState.DISABLED
+            } else {
+                CapabilityState.MONITORING_ONLY
+            }
+        }.getOrDefault(CapabilityState.ERROR)
         content.heading("Module coverage")
-        content.line("GateKeeper · Unsupported\nTemporary permission authorization is unavailable.")
-        content.line("EyeLock · Unsupported\nCamera access control is unavailable.")
-        content.line("MicLock · Unsupported\nMicrophone access control is unavailable.")
-        content.line("MirrorLock · Unverified\nThis screen requests Android secure-window protection. " +
-            "System-wide capture detection is unsupported.")
-        content.line("GhostWatch · Monitoring only\nReview accessibility, administrator and debugging posture.")
-        content.line("SignalGuard · Monitoring only\nReview default phone and messaging apps. " +
-            "SIM and call-forwarding monitoring are unavailable.")
-        content.line("NetGuard · Disabled\nThis build has no local VPN firewall.")
-        content.line("GeoLock · Unsupported\nLocation access control is unavailable.")
-        content.line("BlackBox · Unverified\nOwner-triggered posture evidence. Device validation is pending.")
-        content.line("Deadbolt · Disabled\nEmergency lockdown is unavailable.")
+        DeepSentinelCapabilities.consumer(
+            periodicCollectionEnabled = CollectionScheduler.isEnabled(this),
+            usageAccessGranted = SnapshotCollector.hasUsageAccess(this),
+            secureWindowVerified =
+                (window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE) != 0,
+            blackBoxState = blackBoxState
+        ).forEach { capability ->
+            content.line("${capability.name} · ${capability.state.label}\n${capability.detail}")
+        }
+        if (blackBoxState == CapabilityState.ERROR) {
+            content.line("BlackBox could not verify its local evidence journal. Do not rely on stored records.")
+        }
     }
 
     private fun showRemoteAccessPosture() {
@@ -291,15 +300,16 @@ class DeepSentinelActivity : Activity() {
                 "Credential \$credential · ${posture.accessibilityServices} accessibility services · " +
                 "${posture.deviceAdmins} administrators"
         }
-        evidenceDialog = AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle("Recent verified evidence")
             .setMessage(lines.ifEmpty { "No posture records yet." })
             .setPositiveButton("Close", null)
             .create()
-            .apply {
-                window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                show()
-            }
+        dialog.setOnShowListener {
+            dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        dialog.show()
+        evidenceDialog = dialog
     }
 
     private fun <T> runEvidenceTask(task: () -> T, finish: (T) -> Unit) {
