@@ -136,9 +136,15 @@ final class FixtureTcpPath {
             if (!InetAddress.getByName(targetHost()).equals(InetAddress.getByAddress(destination))
                     || request.readUnsignedShort() != PORT) return;
             InetAddress loopback = InetAddress.getByName(ipv6 ? "::1" : "127.0.0.1");
+            if (!service.protect(upstream) || upstream.isClosed() || upstream.isBound()) {
+                throw new IOException("Could not protect the unbound fixture TCP socket");
+            }
             upstream.bind(new InetSocketAddress(loopback, 0));
-            if (!service.protect(upstream)) throw new IOException("Could not protect fixture TCP socket");
-            upstream.connect(new InetSocketAddress(loopback, observerPort), 3000);
+            InetSocketAddress peer = new InetSocketAddress(loopback, observerPort);
+            upstream.connect(peer, 3000);
+            if (upstream.isClosed() || !upstream.isConnected() || !peer.equals(upstream.getRemoteSocketAddress())) {
+                throw new IOException("Fixture TCP socket did not connect to the exact observer");
+            }
             upstream.setSoTimeout(5000);
             control.getOutputStream().write(new byte[] {5, 0, 0, (byte) (ipv6 ? 4 : 1)});
             control.getOutputStream().write(loopback.getAddress());
