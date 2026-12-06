@@ -27,7 +27,6 @@ import android.os.SystemClock
 import com.bobsome1.watchdawg.netguard.AndroidUpstreamRoute
 import java.io.File
 import java.io.IOException
-import java.net.SocketTimeoutException
 import java.nio.file.Files
 import java.security.KeyPair
 import java.security.KeyPairGenerator
@@ -307,10 +306,10 @@ class NetGuardProbeService : VpnService() {
                 matchesPayload(request, frame, udpPayloadOffset, payloadLength)
             }?.second
         }
+        val peer = if (ipv6) relayIpv6Peer else relayDestination
         val (socket, isAuthorized) = synchronized(relayLock) {
             expireRelayIfNeeded()
             if (!relayEnabled || gate.inspect(frame, length).flow != flow) return
-            val peer = if (ipv6) relayIpv6Peer else relayDestination
             // The IPv6 observer runs on device loopback. Only the host relay needs an Android upstream.
             val upstream = if (ipv6) null else relayIpv4Upstreams.entries.firstOrNull()?.let { it.key to it.value } ?: run {
                 relayStage = "no upstream route"
@@ -349,49 +348,36 @@ class NetGuardProbeService : VpnService() {
             protectedSocket to authorized
         }
         val maxReplyPayload = if (dns) 512 else expectedReply?.size ?: (RELAY_MTU - 28)
-        val reply = try {
-            NetGuardUdpTransport.receive(socket, maxReplyPayload) ?: run {
-                relayOversizedReplyDropped = true
-                return
-            }
-        } catch (_: SocketTimeoutException) {
-            relayStage = "upstream reply timeout"
-            return
-        } catch (_: IOException) {
-            relayStage = "upstream socket closed"
-            synchronized(relayLock) {
-                if (outbound.isCurrent(flow, socket)) outbound.retireWhere { it == flow }
-            }
-            return
-        }
-        try {
-            val approvedReply = if (dns) {
-                NetGuardDnsPolicy.matchesEmptyNegativeReply(frame, udpPayloadOffset, payloadLength, reply) ||
-                    NetGuardDnsPolicy.matchesDirectAddressReply(frame, udpPayloadOffset, payloadLength, reply)
-            } else {
-                expectedReply == null || expectedReply.contentEquals(reply)
-            }
-            if (!approvedReply) {
-                if (dns) relayMismatchedDnsReplyDropped = true
-                return
-            }
-
-            synchronized(relayLock) {
+        val result = NetGuardUdpTransport.forwardReply(socket, flow, maxReplyPayload, RELAY_MTU, relayLock, peer = peer,
+            approveReply = { reply ->
+                if (dns) {
+                    NetGuardDnsPolicy.matchesEmptyNegativeReply(frame, udpPayloadOffset, payloadLength, reply) ||
+                        NetGuardDnsPolicy.matchesDirectAddressReply(frame, udpPayloadOffset, payloadLength, reply)
+                } else {
+                    expectedReply == null || expectedReply.contentEquals(reply)
+                }
+            },
+            isAuthorized = {
                 expireRelayIfNeeded()
-                if (!relayEnabled || tunnel !== descriptor || !outbound.isCurrent(flow, socket) ||
-                    !isAuthorized()
-                ) {
-                    relayStage = "reply authorization ended"
-                    outbound.retireWhere { it == flow }
-                    return
+                relayEnabled && tunnel === descriptor && outbound.isCurrent(flow, socket) && isAuthorized()
+            },
+            write = { AndroidNetGuardTun.writeFrame(descriptor.fileDescriptor, it, RELAY_MTU) },
+        )
+        when (result) {
+            NetGuardUdpTransport.ReplyResult.WRITTEN -> relayStage = "reply reinjected"
+            NetGuardUdpTransport.ReplyResult.INVALID_DATAGRAM -> relayOversizedReplyDropped = true
+            NetGuardUdpTransport.ReplyResult.REJECTED -> if (dns) relayMismatchedDnsReplyDropped = true
+            NetGuardUdpTransport.ReplyResult.TIMEOUT -> relayStage = "upstream reply timeout"
+            NetGuardUdpTransport.ReplyResult.AUTHORIZATION_ENDED, NetGuardUdpTransport.ReplyResult.SOCKET_ERROR -> {
+                relayStage = if (result == NetGuardUdpTransport.ReplyResult.SOCKET_ERROR) {
+                    "upstream socket closed"
+                } else {
+                    "reply authorization ended"
                 }
-                val written = NetGuardUdpPacket.writeReply(flow.tuple, reply, RELAY_MTU, isAuthorized) {
-                    AndroidNetGuardTun.writeFrame(descriptor.fileDescriptor, it, RELAY_MTU)
+                synchronized(relayLock) {
+                    if (outbound.isCurrent(flow, socket)) outbound.retireWhere { it == flow }
                 }
-                relayStage = if (written) "reply reinjected" else "reply rejected before tunnel write"
             }
-        } finally {
-            reply.fill(0)
         }
     }
 

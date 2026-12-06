@@ -1,9 +1,11 @@
 package com.bobsome1.watchdawg.sensor
 
 import java.io.Closeable
+import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetSocketAddress
+import java.net.SocketTimeoutException
 
 /** Opens a single peer socket with the VPN exemption applied before bind or connect. */
 internal object NetGuardUdpTransport {
@@ -83,6 +85,44 @@ internal object NetGuardUdpTransport {
         if (destination.protocolNumber != 17 || destination.port !in 1..65535) return null
         val address = NetGuardIpLiteral.parse(destination.address, destination.ipVersion) ?: return null
         return InetSocketAddress(address, destination.port)
+    }
+
+    enum class ReplyResult { WRITTEN, INVALID_DATAGRAM, REJECTED, AUTHORIZATION_ENDED, TIMEOUT, SOCKET_ERROR }
+
+    /** Receives outside the flow lock and serializes reinjection with revocation. */
+    fun forwardReply(
+        socket: ProtectedSocket,
+        flow: NetGuardFlowKey,
+        maxPayloadBytes: Int,
+        mtu: Int,
+        flowLock: Any,
+        peer: NetGuardDestination = flow.tuple.remote,
+        approveReply: (ByteArray) -> Boolean,
+        isAuthorized: () -> Boolean,
+        write: (ByteArray) -> Unit,
+    ): ReplyResult {
+        val protected = socket as? PeerSocket ?: return ReplyResult.INVALID_DATAGRAM
+        if (protected.peer != peerAddress(peer)) return ReplyResult.INVALID_DATAGRAM
+        val reply = try {
+            receive(socket, maxPayloadBytes) ?: return ReplyResult.INVALID_DATAGRAM
+        } catch (_: SocketTimeoutException) {
+            return ReplyResult.TIMEOUT
+        } catch (_: IOException) {
+            return ReplyResult.SOCKET_ERROR
+        }
+        try {
+            if (!approveReply(reply)) return ReplyResult.REJECTED
+            return synchronized(flowLock) {
+                val current = { protected.isConnectedToPeer() && isAuthorized() }
+                if (NetGuardUdpPacket.writeReply(flow.tuple, reply, mtu, current, write)) {
+                    ReplyResult.WRITTEN
+                } else {
+                    ReplyResult.AUTHORIZATION_ENDED
+                }
+            }
+        } finally {
+            reply.fill(0)
+        }
     }
 
     /** Discards a datagram that cannot fit without truncation. */

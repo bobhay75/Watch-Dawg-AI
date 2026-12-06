@@ -219,6 +219,54 @@ class NetGuardUdpTransportTest {
     }
 
     @Test
+    fun replyRechecksAuthorizationUnderFlowLockAndClearsPacketBuffers() {
+        val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+        DatagramSocket(0, loopback).use { observer ->
+            val remote = destination.copy(port = observer.localPort)
+            val flow = NetGuardFlowKey(NetGuardAppIdentity(10_123, "org.example.udp", "a".repeat(64)),
+                NetGuardTransportTuple(NetGuardLocalEndpoint("192.0.2.4", 50_000), remote))
+            val payload = byteArrayOf(5, 7, 11)
+            val socket = checkNotNull(NetGuardUdpTransport.open(remote, 1000, { true }) { true })
+            socket.use {
+                observer.soTimeout = 1000
+                assertTrue(NetGuardUdpTransport.send(socket, remote, payload, 0, payload.size) { true })
+                val outbound = DatagramPacket(ByteArray(16), 16)
+                observer.receive(outbound)
+                val port = outbound.port
+                val lock = Any()
+                var checks = 0
+                lateinit var received: ByteArray
+                observer.send(DatagramPacket(payload, payload.size, loopback, port))
+                val denied = NetGuardUdpTransport.forwardReply(socket, flow, 16, 1500, lock,
+                    approveReply = {
+                        received = it
+                        true
+                    },
+                    isAuthorized = {
+                        assertTrue(Thread.holdsLock(lock))
+                        ++checks == 1
+                    },
+                    write = { error("A revoked reply must not enter the tunnel") })
+                assertEquals(NetGuardUdpTransport.ReplyResult.AUTHORIZATION_ENDED, denied)
+                assertArrayEquals(ByteArray(payload.size), received)
+
+                observer.send(DatagramPacket(payload, payload.size, loopback, port))
+                lateinit var frame: ByteArray
+                val written = NetGuardUdpTransport.forwardReply(socket, flow, 16, 1500, lock,
+                    approveReply = { it.contentEquals(payload) },
+                    isAuthorized = { Thread.holdsLock(lock) },
+                    write = {
+                        assertTrue(Thread.holdsLock(lock))
+                        assertArrayEquals(payload, it.copyOfRange(it.size - payload.size, it.size))
+                        frame = it
+                    })
+                assertEquals(NetGuardUdpTransport.ReplyResult.WRITTEN, written)
+                assertArrayEquals(ByteArray(frame.size), frame)
+            }
+        }
+    }
+
+    @Test
     fun dropsOversizedRepliesInsteadOfReturningTheValidPrefix() {
         val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
         DatagramSocket(0, loopback).use { peer ->
