@@ -159,9 +159,11 @@ class NetGuardProbeService : VpnService() {
             override fun onLost(network: Network) {
                 if (upstreamCallback !== this) return
                 synchronized(relayLock) {
+                    val hadActiveLease = relayUsesLease && (policy?.activeTemporaryAuthorizationCount() ?: 0) > 0
                     policy?.revokeAllTemporaryAuthorizations()
                     outbound.retireWhere { true }
                     expireRelayIfNeeded()
+                    if (hadActiveLease) relayUpstreamLeaseRevoked = true
                 }
             }
         }
@@ -332,6 +334,7 @@ class NetGuardProbeService : VpnService() {
         if (!relayUsesLease) probePolicy.revokeAllTemporaryAuthorizations()
         relaySent = false
         relayExpired = false
+        relayUpstreamLeaseRevoked = false
         relayEnabled = relayUsesLease
         relayLeaseStarted = relayUsesLease
     }
@@ -445,6 +448,7 @@ class NetGuardProbeService : VpnService() {
             "NETGUARD-FLOW-REVOKED".encodeToByteArray(),
             "NETGUARD-EXPIRED".encodeToByteArray(), "NETGUARD-EXPIRED-PEER".encodeToByteArray(),
             "NETGUARD-SCREEN-OFF".encodeToByteArray(), "NETGUARD-SCREEN-OFF-PEER".encodeToByteArray(),
+            "NETGUARD-UPSTREAM-REVOKED".encodeToByteArray(), "NETGUARD-UPSTREAM-REVOKED-PEER".encodeToByteArray(),
         )
         @JvmField @Volatile var lastDecision: String? = null
         @JvmField @Volatile var relayOversizedReplyDropped = false
@@ -454,6 +458,7 @@ class NetGuardProbeService : VpnService() {
         @JvmField @Volatile var relayRevoked = false
         @JvmField @Volatile var relayLeaseStarted = false
         @JvmField @Volatile var relayExpired = false
+        @JvmField @Volatile var relayUpstreamLeaseRevoked = false
         @JvmField @Volatile var relayFlowRevoked = false
     }
 }

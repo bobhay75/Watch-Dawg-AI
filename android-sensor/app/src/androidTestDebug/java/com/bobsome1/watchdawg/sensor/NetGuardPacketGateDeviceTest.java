@@ -168,6 +168,19 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
             waitForProbeActivity(ui, activity.getPackageName());
             assertRelayDenied(sender, "NETGUARD-SCREEN-OFF");
             assertRelayDenied(peer, "NETGUARD-SCREEN-OFF-PEER");
+
+            startLeases(activity, service, sender, peer);
+            assertReply(sender, "NETGUARD-LEASE", "NETGUARD-LEASE-RETURN");
+            assertReply(peer, "NETGUARD-LEASE-PEER", "NETGUARD-PEER-RETURN");
+            try {
+                runShell(ui, "cmd wifi set-wifi-enabled disabled");
+                awaitRelayState("An upstream loss must revoke an active lease before expiry",
+                        () -> NetGuardProbeService.relayUpstreamLeaseRevoked);
+            } finally {
+                runShell(ui, "cmd wifi set-wifi-enabled enabled");
+            }
+            assertRelayDenied(sender, "NETGUARD-UPSTREAM-REVOKED");
+            assertRelayDenied(peer, "NETGUARD-UPSTREAM-REVOKED-PEER");
         }
     }
 
