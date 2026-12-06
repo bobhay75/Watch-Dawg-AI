@@ -4,7 +4,6 @@ import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.os.Build
 import android.os.Process
-import android.system.OsConstants
 import java.net.InetAddress
 import java.net.InetSocketAddress
 
@@ -56,11 +55,8 @@ internal object NetGuardFlowAttribution {
                     NetGuardAttribution(NetGuardAttributionState.ATTRIBUTED, identity)
                 }
             }
-        } catch (_: SecurityException) {
-            NetGuardAttribution(NetGuardAttributionState.ERROR)
-        } catch (_: IllegalArgumentException) {
-            NetGuardAttribution(NetGuardAttributionState.ERROR)
-        } catch (_: IllegalStateException) {
+        } catch (_: Exception) {
+            // Includes PackageManager.NameNotFoundException and revocation/not-active-VPN errors.
             NetGuardAttribution(NetGuardAttributionState.ERROR)
         }
     }
@@ -72,7 +68,9 @@ internal object NetGuardFlowAttribution {
         val localAddress = parseNumericAddress(sourceAddress, ipVersion) ?: return null
         val remoteAddress = parseNumericAddress(destinationAddress, ipVersion) ?: return null
         return NetGuardSocketTuple(
-            protocol = if (protocolNumber == TCP) OsConstants.IPPROTO_TCP else OsConstants.IPPROTO_UDP,
+            // The IP protocol numbers are 6 (TCP) and 17 (UDP); use these on the packet
+            // values directly instead of Android's unit-test stub constants.
+            protocol = protocolNumber,
             local = InetSocketAddress(localAddress, localPort),
             remote = InetSocketAddress(remoteAddress, remotePort),
         )

@@ -109,7 +109,7 @@ internal object IpPacketParser {
     }
 
     private fun address(packet: ByteArray, offset: Int, length: Int): String =
-        InetAddress.getByAddress(packet.copyOfRange(offset, offset + length)).hostAddress
+        requireNotNull(InetAddress.getByAddress(packet.copyOfRange(offset, offset + length)).hostAddress)
 
     private fun u16(packet: ByteArray, offset: Int): Int =
         ((packet[offset].toInt() and 0xff) shl 8) or (packet[offset + 1].toInt() and 0xff)

@@ -21,6 +21,26 @@ class NetGuardFlowAttributionTest {
     }
 
     @Test
+    fun attributesIpv6UdpTupleWithoutResolvingNames() {
+        val source = FakeSource()
+        val ipv6 = metadata().copy(
+            ipVersion = 6,
+            sourceAddress = "2001:db8::1",
+            destinationAddress = "2001:db8::7",
+            protocolNumber = 17,
+            sourcePort = 53_000,
+            destinationPort = 53,
+        )
+
+        val result = NetGuardFlowAttribution.resolve(ipv6, source)
+
+        assertEquals(NetGuardAttributionState.ATTRIBUTED, result.state)
+        assertEquals(17, source.tuple?.protocol)
+        assertEquals(InetSocketAddress("2001:db8::1", 53_000), source.tuple?.local)
+        assertEquals(InetSocketAddress("2001:db8::7", 53), source.tuple?.remote)
+    }
+
+    @Test
     fun refusesUnsupportedPlatformMalformedAndFragmentedPackets() {
         assertEquals(
             NetGuardAttributionState.UNSUPPORTED_PLATFORM,
@@ -37,6 +57,10 @@ class NetGuardFlowAttributionTest {
         assertEquals(
             NetGuardAttributionState.UNSUPPORTED_PACKET,
             NetGuardFlowAttribution.resolve(metadata().copy(destinationPort = null), FakeSource()).state,
+        )
+        assertEquals(
+            NetGuardAttributionState.UNSUPPORTED_PACKET,
+            NetGuardFlowAttribution.resolve(metadata().copy(sourceAddress = "not-an-ip.example"), FakeSource()).state,
         )
     }
 
