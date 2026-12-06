@@ -168,6 +168,16 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated -camera-front none
           working-directory: android-sensor
           script: bash scripts/ci/run-deep-sentinel-instrumentation.sh
+      - name: Run API 26 dashboard startup smoke tests
+        uses: ReactiveCircus/android-emulator-runner@b530d96654c385303d652368551fb075bc2f0b6b # v2.35.0
+        with:
+          api-level: "26"
+          target: default
+          arch: x86_64
+          avd-name: deep-sentinel-api26
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          working-directory: android-sensor
+          script: bash scripts/ci/run-minimum-android-smoke.sh
       - name: Upload Android instrumentation results
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
