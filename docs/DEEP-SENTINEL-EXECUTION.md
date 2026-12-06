@@ -130,6 +130,7 @@ The new correlation tests and CI workflow passed GitHub Actions reference tests 
 
 - On `0d47a69`, instrumentation launched but the process crashed before reporting any tests. Its captured crash-only buffer contained no stack trace. Updated the runner to clear logcat before launch and, on failure, upload all emulator log buffers plus activity and package dumps. This should distinguish an app crash from a runner/process failure on the next API 35 run.
 - Corrected two escaped Kotlin interpolation markers in the retention confirmation and evidence-history display so the chosen record limit and credential state render as values.
+- On `562f9aa`, all builds, lint, JVM tests, SBOM and scans passed; API 35 instrumentation again completed zero tests. Full logcat shows Android raised an ANR because `com.bobsome1.watchdawg.sensor` “failed to complete startup,” then killed it. The emulator showed 99% total CPU during the ANR window. This is a verified startup timeout, not a test assertion failure; cause is still under investigation. Added capture of `dumpsys activity lastanr` for the next run.
 
 ## Hosted GateKeeper validation passed
 
@@ -144,7 +145,7 @@ The new correlation tests and CI workflow passed GitHub Actions reference tests 
 
 ## Next action
 
-Verify the latest CI results. The bounded Gradle retries apply only to the observed Maven Central HTTP 429; if the build reaches instrumentation and crashes, download the captured failure artifact and fix the cause. Once a current-head preview artifact passes, update the Pixel 7 Pro test request with it. Continue validating BlackBox and the dashboard, exercise the in-app GateKeeper credential and document-picker lifecycle in the hosted emulator, and test trusted Android identity before any cross-app enforcement. Keep all enforcement status accurate. The native VPN and remaining acceptance gates remain open.
+Inspect the `lastanr` system dump from the next diagnostic run and determine why Android cannot complete the sensor process startup in the emulator. Compare the instrumented package identity check and dashboard tests on current head. Keep the Pixel 7 Pro preview request current and integrate the owner’s results when returned. Continue GateKeeper document-picker lifecycle validation and broader Android security work; the native VPN, physical-device, signing and release gates remain open.
 
 ## Release gates not yet passed
 

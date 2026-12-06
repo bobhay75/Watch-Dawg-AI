@@ -11,6 +11,7 @@ if [ "$result" -ne 0 ]; then
   adb logcat -b crash -d -v threadtime | tee "$results_dir/instrumentation-crash-log.txt" || true
   adb logcat -b all -d -v threadtime > "$results_dir/instrumentation-logcat.txt" || true
   adb shell dumpsys activity activities > "$results_dir/instrumentation-activities.txt" 2>&1 || true
+  adb shell dumpsys activity lastanr > "$results_dir/instrumentation-last-anr.txt" 2>&1 || true
   adb shell dumpsys package com.bobsome1.watchdawg.sensor > "$results_dir/instrumentation-package.txt" 2>&1 || true
 fi
 
