@@ -16,7 +16,7 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 
-public final class FixtureVpnService extends VpnService {
+public class FixtureVpnService extends VpnService {
     static final String IPV4_DESTINATION = "198.51.100.7";
     static final String IPV6_DESTINATION = "2001:db8::7";
     static final String ACTION_STOP = "com.bobsome1.watchdawg.netguardfixture.STOP";

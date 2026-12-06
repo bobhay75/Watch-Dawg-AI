@@ -10,6 +10,7 @@ import android.content.IntentFilter;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.net.VpnService;
 import android.os.Build;
 import android.os.Process;
 import android.os.SystemClock;
@@ -69,9 +70,48 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
             click(activity, "Stop fixture VPN");
             assertTrue("The fixture VPN did not stop", awaitVpn(connectivity, false));
             assertNull(FixtureVpnService.tunnel);
+            assertWorkerDeathRemovesVpn(activity, connectivity);
         } finally {
             getInstrumentation().runOnMainSync(activity::stopVpn);
         }
+    }
+
+    private void assertWorkerDeathRemovesVpn(FixtureVpnActivity activity, ConnectivityManager connectivity)
+            throws Exception {
+        Intent worker = new Intent(activity, FixtureVpnWorkerService.class);
+        getInstrumentation().runOnMainSync(() -> {
+            assertNull("Worker must use the fixture's existing platform consent", VpnService.prepare(activity));
+            activity.startForegroundService(worker);
+        });
+        try {
+            assertTrue("Android did not activate the separate VPN worker", awaitPlatformVpn(connectivity, true));
+            Network workerNetwork = connectivity.getActiveNetwork();
+            assertNotNull(workerNetwork);
+            assertAttributed(activity, workerNetwork, FixtureVpnService.IPV4_DESTINATION);
+            assertAttributed(activity, workerNetwork, FixtureVpnService.IPV6_DESTINATION);
+            getInstrumentation().runOnMainSync(() -> activity.startService(
+                    new Intent(worker).setAction(FixtureVpnWorkerService.ACTION_KILL_WORKER)));
+            long deadline = SystemClock.elapsedRealtime() + 7000;
+            while (SystemClock.elapsedRealtime() < deadline && (isVpnActive(connectivity)
+                    || connectivity.getNetworkCapabilities(workerNetwork) != null)) {
+                SystemClock.sleep(100);
+            }
+            assertFalse("The fixture VPN remained active after worker death", isVpnActive(connectivity));
+            assertNull("Android must remove the VPN worker's network",
+                    connectivity.getNetworkCapabilities(workerNetwork));
+        } finally {
+            getInstrumentation().runOnMainSync(() -> activity.startService(
+                    new Intent(worker).setAction(FixtureVpnService.ACTION_STOP)));
+        }
+    }
+
+    private static boolean awaitPlatformVpn(ConnectivityManager connectivity, boolean active) {
+        long deadline = SystemClock.elapsedRealtime() + 7000;
+        while (SystemClock.elapsedRealtime() < deadline) {
+            if (isVpnActive(connectivity) == active) return true;
+            SystemClock.sleep(100);
+        }
+        return false;
     }
 
     private void click(FixtureVpnActivity activity, String text) {

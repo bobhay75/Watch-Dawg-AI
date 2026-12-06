@@ -16,5 +16,17 @@
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Temporary app-scoped VPN on an authorized emulator for instrumenting reserved test routes" />
         </service>
+        <service android:name=".FixtureVpnWorkerService"
+            android:permission="android.permission.BIND_VPN_SERVICE"
+            android:exported="false"
+            android:process=":vpn_lifecycle_fixture"
+            android:foregroundServiceType="specialUse">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+            <meta-data android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON" android:value="false" />
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Isolated emulator process for testing removal of reserved VPN routes on process death" />
+        </service>
     </application>
 </manifest>
