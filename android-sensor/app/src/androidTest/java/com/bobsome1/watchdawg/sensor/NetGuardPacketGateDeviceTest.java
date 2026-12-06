@@ -15,6 +15,7 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
+import java.nio.charset.StandardCharsets;
 
 @SuppressWarnings("deprecation")
 public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationTestCase2<DeepSentinelActivity> {
@@ -52,10 +53,47 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
                 assertDecision(vpn, destination, NetGuardProbeService.ALLOWED_PORT, "ALLOWED_BY_RULE");
                 assertDecision(vpn, destination, NetGuardProbeService.ALLOWED_PORT + 1, "DEFAULT_DENY");
             }
+            assertRelayRevokedOnExistingFlow(activity, service, vpn);
+            assertDecision(vpn, NetGuardProbeService.IPV4, NetGuardProbeService.ALLOWED_PORT, "ALLOWED_BY_RULE");
         } finally {
             getInstrumentation().runOnMainSync(() ->
                     activity.startService(new Intent(service).setAction(NetGuardProbeService.STOP)));
             assertNull("The debug probe must remove its VPN when stopped", awaitVpn(connectivity, false));
+        }
+    }
+
+    private void assertRelayRevokedOnExistingFlow(DeepSentinelActivity activity, Intent service, Network vpn)
+            throws Exception {
+        InetAddress target = InetAddress.getByName(NetGuardProbeService.RELAY_HOST);
+        try (DatagramSocket sender = new DatagramSocket()) {
+            vpn.bindSocket(sender);
+            sender.connect(target, NetGuardProbeService.RELAY_PORT);
+            byte[] allowed = "NETGUARD-FORWARDED".getBytes(StandardCharsets.US_ASCII);
+            long deadline = SystemClock.elapsedRealtime() + 5000;
+            do {
+                sender.send(new DatagramPacket(allowed, allowed.length));
+                SystemClock.sleep(100);
+            } while (!NetGuardProbeService.relaySent && SystemClock.elapsedRealtime() < deadline);
+            assertTrue("Allowed flow must send through a protected socket", NetGuardProbeService.relaySent);
+
+            getInstrumentation().runOnMainSync(() -> activity.startService(
+                    new Intent(service).setAction(NetGuardProbeService.REVOKE_RELAY)));
+            deadline = SystemClock.elapsedRealtime() + 5000;
+            while (!NetGuardProbeService.relayRevoked && SystemClock.elapsedRealtime() < deadline) {
+                SystemClock.sleep(100);
+            }
+            assertTrue("The service must acknowledge revocation", NetGuardProbeService.relayRevoked);
+
+            NetGuardProbeService.lastDecision = null;
+            byte[] revoked = "NETGUARD-REVOKED".getBytes(StandardCharsets.US_ASCII);
+            deadline = SystemClock.elapsedRealtime() + 5000;
+            do {
+                sender.send(new DatagramPacket(revoked, revoked.length));
+                SystemClock.sleep(100);
+            } while (!"DEFAULT_DENY".equals(NetGuardProbeService.lastDecision)
+                    && SystemClock.elapsedRealtime() < deadline);
+            assertEquals("The same client flow must be denied after revocation",
+                    "DEFAULT_DENY", NetGuardProbeService.lastDecision);
         }
     }
 

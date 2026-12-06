@@ -6,7 +6,13 @@ from pathlib import Path
 
 
 result_dir = Path(sys.argv[1])
-probes = {b"NETGUARD-BEFORE": "before", b"NETGUARD-ACTIVE": "active", b"NETGUARD-AFTER": "after"}
+probes = {
+    b"NETGUARD-BEFORE": "before",
+    b"NETGUARD-ACTIVE": "active",
+    b"NETGUARD-AFTER": "after",
+    b"NETGUARD-FORWARDED": "forwarded",
+    b"NETGUARD-REVOKED": "revoked",
+}
 with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as listener:
     listener.bind(("127.0.0.1", 51883))
     (result_dir / "ready").touch()
@@ -15,4 +21,5 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as listener:
         phase = probes.get(packet)
         if phase is not None:
             (result_dir / phase).touch()
-            listener.sendto(packet, peer)
+            if phase in {"before", "active", "after"}:
+                listener.sendto(packet, peer)

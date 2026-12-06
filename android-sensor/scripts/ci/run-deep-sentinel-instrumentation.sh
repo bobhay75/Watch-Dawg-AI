@@ -36,12 +36,21 @@ if [ -f "$fixture_dir/active" ]; then
   echo "The host received protected fixture traffic" >&2
   result=1
 fi
+if [ -f "$fixture_dir/revoked" ]; then
+  echo "The host received a probe after the relay was revoked" >&2
+  result=1
+fi
+if [ "$result" -eq 0 ] && [ ! -f "$fixture_dir/forwarded" ]; then
+  echo "The host did not receive the authorized relay probe" >&2
+  result=1
+fi
 if [ "$result" -eq 0 ] && { [ ! -f "$fixture_dir/before" ] || [ ! -f "$fixture_dir/after" ]; }; then
   echo "The host did not observe both direct-path controls" >&2
   result=1
 fi
 if [ "$result" -eq 0 ]; then
   echo "The host observed direct controls before and after the VPN and no protected probe."
+  echo "The host observed the authorized relay probe and no probe after revocation."
 fi
 if [ "$result" -ne 0 ]; then
   adb logcat -b crash -d -v threadtime | tee "$results_dir/instrumentation-crash-log.txt" || true
