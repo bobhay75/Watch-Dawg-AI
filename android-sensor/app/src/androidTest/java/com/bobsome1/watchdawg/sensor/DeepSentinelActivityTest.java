@@ -15,10 +15,11 @@ import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
-import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.TextView;
 
-import java.io.InputStream;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.function.BooleanSupplier;
 
 @SuppressWarnings("deprecation")
@@ -83,11 +84,18 @@ public final class DeepSentinelActivityTest
     private void authenticateDashboard(DeepSentinelActivity activity, UiAutomation ui) throws Exception {
         Log.i(CREDENTIAL_TEST_TAG, "Opening Android credential prompt");
         tapDashboardButton(activity, "Unlock with Android screen lock");
-        await("Android credential prompt must appear", () -> {
-            AccessibilityNodeInfo root = ui.getRootInActiveWindow();
-            return root != null && "com.android.settings".contentEquals(root.getPackageName());
-        });
-        runShell(ui, "input keyevent KEYCODE_1 KEYCODE_9 KEYCODE_3 KEYCODE_7 KEYCODE_ENTER");
+        long deadline = SystemClock.elapsedRealtime() + 7000;
+        String focus;
+        do {
+            focus = runShell(ui, "dumpsys window windows | grep mCurrentFocus");
+            if (focus.contains("BiometricPrompt")) break;
+            SystemClock.sleep(100);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        assertTrue("The Android SystemUI credential prompt must have input focus",
+                focus.contains("BiometricPrompt"));
+        // Wait for SystemUI to finish installing the credential input view after the focus change.
+        ui.waitForIdle(400, 3000);
+        runShell(ui, "input text 1937 && input keyevent KEYCODE_ENTER");
         awaitDashboardText(activity, "Android security posture");
         Log.i(CREDENTIAL_TEST_TAG, "Authenticated dashboard reached");
     }
@@ -121,13 +129,17 @@ public final class DeepSentinelActivityTest
         fail(message);
     }
 
-    private static void runShell(UiAutomation ui, String command) throws Exception {
-        try (InputStream stdout = new ParcelFileDescriptor.AutoCloseInputStream(ui.executeShellCommand(command))) {
-            byte[] buffer = new byte[256];
-            while (stdout.read(buffer) != -1) {
-                // Drain stdout before the next activity action.
+    private static String runShell(UiAutomation ui, String command) throws Exception {
+        StringBuilder output = new StringBuilder();
+        try (BufferedReader stdout = new BufferedReader(new InputStreamReader(
+                new ParcelFileDescriptor.AutoCloseInputStream(ui.executeShellCommand(command)),
+                StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = stdout.readLine()) != null) {
+                output.append(line).append('\n');
             }
         }
+        return output.toString();
     }
 
     public void testPackageIdentityReadsInstalledAppUidAndSigningCertificate() {
