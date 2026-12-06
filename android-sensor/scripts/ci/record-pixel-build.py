@@ -9,7 +9,10 @@ from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 
 
-PACKAGE = "com.bobsome1.watchdawg.sensor"
+PACKAGES = {
+    "consumer": "com.bobsome1.watchdawg.sensor",
+    "managed-preview": "com.bobsome1.watchdawg.sensor.managed",
+}
 
 
 def adb(serial, *args):
@@ -30,7 +33,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial", required=True, help="ADB selector for the authorized physical device")
     parser.add_argument("--apk", required=True, type=Path, help="Exact single APK installed for this test")
+    parser.add_argument("--edition", choices=PACKAGES, default="consumer",
+                        help="Match the installed Consumer or Managed preview package")
     args = parser.parse_args()
+    package = PACKAGES[args.edition]
     expected_hash = sha256(args.apk)
     model = adb(args.serial, "shell", "getprop", "ro.product.model")
     device = adb(args.serial, "shell", "getprop", "ro.product.device")
@@ -39,7 +45,7 @@ def main():
     for flag in ("ro.boot.qemu", "ro.kernel.qemu"):
         if adb(args.serial, "shell", "getprop", flag) not in {"", "0"}:
             raise SystemExit("Emulator evidence cannot satisfy this preflight")
-    package_paths = adb(args.serial, "shell", "pm", "path", "--user", "0", PACKAGE).splitlines()
+    package_paths = adb(args.serial, "shell", "pm", "path", "--user", "0", package).splitlines()
     if len(package_paths) != 1 or not package_paths[0].startswith("package:"):
         raise SystemExit("Expected one base APK installed for the primary Android user")
     installed = package_paths[0].removeprefix("package:")
@@ -62,7 +68,7 @@ def main():
         "android_sdk": adb(args.serial, "shell", "getprop", "ro.build.version.sdk"),
         "android_build_id": adb(args.serial, "shell", "getprop", "ro.build.id"),
         "security_patch": adb(args.serial, "shell", "getprop", "ro.build.version.security_patch"),
-        "package": PACKAGE,
+        "package": package,
         "installed_apk_sha256": expected_hash,
     }, indent=2))
 

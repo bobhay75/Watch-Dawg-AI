@@ -80,6 +80,8 @@ python3 android-sensor/scripts/ci/record-pixel-build.py --serial "$PIXEL_ADB_SER
 
 The preflight verifies the installed APK hash and prints the device model,
 Android version, build ID, and security patch level without the ADB serial.
+For the separate Managed preview package, pass `--edition managed-preview`
+and point `PIXEL_INSTALLED_APK` to the exact Managed preview APK.
 Keep that record with the observed results and any failures. These checks cover the preview dashboard. Full release acceptance
 also requires the networking, communications and enforcement gates in the
 [execution ledger](../docs/DEEP-SENTINEL-EXECUTION.md).
