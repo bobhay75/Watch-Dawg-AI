@@ -14,6 +14,7 @@ import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
 import android.os.Process;
 import android.os.SystemClock;
+import android.telephony.SubscriptionInfo;
 import android.telephony.SubscriptionManager;
 import android.test.ActivityInstrumentationTestCase2;
 import android.util.Log;
@@ -32,6 +33,7 @@ import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.function.BooleanSupplier;
 
 @SuppressWarnings("deprecation")
@@ -139,8 +141,17 @@ public final class DeepSentinelActivityTest
             SubscriptionManager subscriptions = activity.getSystemService(SubscriptionManager.class);
             assertNotNull(subscriptions);
             int count = subscriptions.getActiveSubscriptionInfoCount();
-            assertTrue("SignalGuard must display Android's reported active count",
-                    dashboardHasTextContaining(activity, "Monitoring only · " + count + " visible active subscriptions"));
+            List<SubscriptionInfo> active = subscriptions.getActiveSubscriptionInfoList();
+            assertNotNull(active);
+            long embedded = active.stream().filter(SubscriptionInfo::isEmbedded).count();
+            String expectedCounts = "Monitoring only · " + count + " visible active subscriptions, including "
+                    + embedded + " eSIM";
+            awaitDashboardText(activity, expectedCounts);
+            tapDashboardButton(activity, "Return to dashboard");
+            tapDashboardButton(activity, "Review communication posture");
+            awaitDashboardText(activity, expectedCounts);
+            assertFalse("A stable count must not produce a change observation",
+                    dashboardHasTextContaining(activity, "Android reports different counts"));
             tapDashboardButton(activity, "Lock dashboard");
             assertFalse(dashboardHasText(activity, "Communication posture"));
             assertEquals(0, remainingDashboardSeconds(activity));
