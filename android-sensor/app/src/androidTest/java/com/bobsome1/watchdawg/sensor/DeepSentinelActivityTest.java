@@ -60,10 +60,11 @@ public final class DeepSentinelActivityTest
             runShell(ui, "locksettings set-pin 1937");
             assertTrue("Android must configure the fixture credential", keyguard.isDeviceSecure());
             authenticateDashboard(activity, ui);
+            tapDashboardButton(activity, "Review default communication apps");
             tapDashboardButton(activity, "Lock dashboard");
             getInstrumentation().runOnMainSync(() -> {
                 View root = activity.getWindow().getDecorView();
-                assertFalse(hasText(root, "Android security posture"));
+                assertFalse(hasText(root, "Default communication apps"));
                 assertTrue(hasText(root, "Unlock with Android screen lock"));
             });
             authenticateDashboard(activity, ui);

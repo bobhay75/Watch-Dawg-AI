@@ -158,14 +158,17 @@ class DeepSentinelActivity : Activity() {
         return content
     }
 
+    private fun dashboardScreen(title: String) = screen().apply {
+        heading(title)
+        button("Lock dashboard") { lockDashboard() }
+    }
+
     private fun showDashboard() {
         if (!isUnlocked()) {
             lockDashboard()
             return
         }
-        val content = screen()
-        content.heading("Deep Sentinel")
-        content.button("Lock dashboard") { lockDashboard() }
+        val content = dashboardScreen("Deep Sentinel")
         content.line("Consumer preview. The observations below come from this Android user. " +
             "The dashboard reads settings when opened or refreshed. BlackBox records only on request.")
         content.heading("Android security posture")
@@ -247,8 +250,7 @@ class DeepSentinelActivity : Activity() {
 
     private fun showSensorPermissions() {
         runDashboardTask({ readSensorGrants() }) { grants ->
-            val content = screen()
-            content.heading("Sensor permission review")
+            val content = dashboardScreen("Sensor permission review")
             content.line("Monitoring only. Grants apply to packages visible to this Android user. " +
                 "UIDs can be shared. Signer fingerprints identify certificates reported by Android. " +
                 "Live sensor use and enforcement are unavailable.")
@@ -289,8 +291,7 @@ class DeepSentinelActivity : Activity() {
 
     private fun showRemoteAccessPosture() {
         if (!isUnlocked()) return
-        val content = screen()
-        content.heading("Remote-access posture")
+        val content = dashboardScreen("Remote-access posture")
         content.line("Monitoring only. Android reports these settings for the current user. " +
             "Services and administrators can support legitimate accessibility or management.")
         content.heading("Enabled accessibility services")
@@ -319,8 +320,7 @@ class DeepSentinelActivity : Activity() {
 
     private fun showCommunicationPosture() {
         if (!isUnlocked()) return
-        val content = screen()
-        content.heading("Default communication apps")
+        val content = dashboardScreen("Default communication apps")
         content.line("Monitoring only. Default app assignments come from Android for this user. " +
             "This review reads no calls or messages.")
         content.line("Phone app · " + observe {
@@ -397,6 +397,7 @@ class DeepSentinelActivity : Activity() {
             .setTitle("Recent verified evidence")
             .setMessage(lines.ifEmpty { "No posture records yet." })
             .setPositiveButton("Close", null)
+            .setNeutralButton("Lock dashboard") { _, _ -> lockDashboard() }
             .create()
         dialog.setOnShowListener {
             dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
