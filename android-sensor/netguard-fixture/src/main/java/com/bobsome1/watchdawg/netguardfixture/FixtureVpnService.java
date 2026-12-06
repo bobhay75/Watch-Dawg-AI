@@ -23,6 +23,7 @@ public class FixtureVpnService extends VpnService {
     static final String ACTION_FLOW = "com.bobsome1.watchdawg.netguardfixture.FLOW_ATTRIBUTION";
     private static final String CHANNEL = "netguard-fixture";
     static volatile ParcelFileDescriptor tunnel;
+    static volatile boolean revoked;
     private volatile boolean stopping;
     private volatile Thread reader;
 
@@ -59,6 +60,7 @@ public class FixtureVpnService extends VpnService {
 
     private synchronized void establishFixture() throws android.content.pm.PackageManager.NameNotFoundException {
         if (tunnel == null) {
+            revoked = false;
             tunnel = new Builder()
                     .setSession("NetGuard fixture")
                     .setMtu(1500)
@@ -74,6 +76,7 @@ public class FixtureVpnService extends VpnService {
     @Override
     public void onRevoke() {
         closeFixture();
+        revoked = true;
         stopSelf();
     }
 

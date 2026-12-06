@@ -2,6 +2,7 @@ package com.bobsome1.watchdawg.netguardfixture;
 
 import android.app.UiAutomation;
 import android.app.Activity;
+import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.AccessibilityServiceInfo;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -14,6 +15,7 @@ import android.net.VpnService;
 import android.os.Build;
 import android.os.Process;
 import android.os.SystemClock;
+import android.provider.Settings;
 import android.test.ActivityInstrumentationTestCase2;
 import android.view.View;
 import android.view.ViewGroup;
@@ -37,7 +39,7 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
         super(FixtureVpnActivity.class);
     }
 
-    public void testConsentAndScopedDualStackRouting() throws Exception {
+    public void testConsentRoutingAndLifecycle() throws Exception {
         assertTrue("Scope this test to the disposable Android emulator",
                 "ranchu".equals(Build.HARDWARE) || "goldfish".equals(Build.HARDWARE));
         FixtureVpnActivity activity = getActivity();
@@ -71,9 +73,59 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
             assertTrue("The fixture VPN did not stop", awaitVpn(connectivity, false));
             assertNull(FixtureVpnService.tunnel);
             assertWorkerDeathRemovesVpn(activity, connectivity);
+            assertSettingsRevocation(activity, connectivity, ui);
         } finally {
             getInstrumentation().runOnMainSync(activity::stopVpn);
         }
+    }
+
+    private void assertSettingsRevocation(FixtureVpnActivity activity, ConnectivityManager connectivity,
+            UiAutomation ui) {
+        getInstrumentation().runOnMainSync(() ->
+                assertNull("Existing fixture consent is required", VpnService.prepare(activity)));
+        click(activity, "Request fixture VPN");
+        assertTrue("Android did not activate the fixture VPN for revocation", awaitVpn(connectivity, true));
+        Network network = connectivity.getActiveNetwork();
+        assertNotNull(network);
+        String label = activity.getApplicationInfo().loadLabel(activity.getPackageManager()).toString();
+        getInstrumentation().runOnMainSync(() -> activity.startActivity(new Intent(Settings.ACTION_VPN_SETTINGS)));
+        try {
+            clickSettingsText(ui, label);
+            clickSettingsText(ui, "Disconnect");
+            long deadline = SystemClock.elapsedRealtime() + 7000;
+            while (SystemClock.elapsedRealtime() < deadline && (!FixtureVpnService.revoked
+                    || connectivity.getNetworkCapabilities(network) != null)) {
+                SystemClock.sleep(100);
+            }
+            assertTrue("Android did not deliver VpnService.onRevoke", FixtureVpnService.revoked);
+            assertNull("Android Settings must remove the revoked network", connectivity.getNetworkCapabilities(network));
+            assertNull("The service must close the revoked interface", FixtureVpnService.tunnel);
+            assertFalse(isVpnActive(connectivity));
+        } finally {
+            AccessibilityNodeInfo root = ui.getRootInActiveWindow();
+            if (root != null && "com.android.settings".contentEquals(root.getPackageName())) {
+                ui.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);
+            }
+        }
+    }
+
+    private static void clickSettingsText(UiAutomation ui, String text) {
+        long deadline = SystemClock.elapsedRealtime() + 7000;
+        while (SystemClock.elapsedRealtime() < deadline) {
+            AccessibilityNodeInfo root = ui.getRootInActiveWindow();
+            if (root != null && "com.android.settings".contentEquals(root.getPackageName())) {
+                for (AccessibilityNodeInfo match : root.findAccessibilityNodeInfosByText(text)) {
+                    if (match.getText() == null || !text.equalsIgnoreCase(match.getText().toString())) continue;
+                    AccessibilityNodeInfo button = match;
+                    while (button != null) {
+                        if (button.isClickable() && button.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return;
+                        button = button.getParent();
+                    }
+                }
+            }
+            SystemClock.sleep(100);
+        }
+        fail("Android Settings did not offer " + text);
     }
 
     private void assertWorkerDeathRemovesVpn(FixtureVpnActivity activity, ConnectivityManager connectivity)
