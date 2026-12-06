@@ -537,7 +537,7 @@ class DeepSentinelActivity : Activity() {
             DatagramSocket().use { client ->
                 network.bindSocket(client)
                 client.connect(address, port)
-                client.soTimeout = if (!deniedPortTest && target.requestLease != null) 2500 else 1200
+                client.soTimeout = 1200
                 if (!ready()) return "The preview changed before the test datagram was sent."
                 val authorizer = target.requestLease
                 val grant = if (!deniedPortTest && authorizer != null) {
@@ -549,17 +549,28 @@ class DeepSentinelActivity : Activity() {
                 }
                 try {
                     if (!ready() || grant?.isClosed == true) return "VPN test authorization ended."
+                    if (grant != null) {
+                        val remaining = grant.expiresAtMillis - SystemClock.elapsedRealtime()
+                        if (remaining <= 0) return "VPN test authorization expired."
+                        client.soTimeout = remaining.toInt()
+                    }
                     client.send(DatagramPacket(request, request.size))
                     val reply = DatagramPacket(response, response.size)
                     client.receive(reply)
                     when {
                         grant?.isClosed == true -> "VPN test authorization ended."
+                        grant != null && SystemClock.elapsedRealtime() >= grant.expiresAtMillis ->
+                            "VPN test authorization expired."
                         !ready() -> "The preview changed during the test."
                         deniedPortTest -> "Unexpected reply from the denied test port."
                         reply.length == request.size && request.indices.all { request[it] == response[it] } ->
                             "VPN test reply matched."
                         else -> "The test listener returned a different reply."
                     }
+                } catch (error: SocketTimeoutException) {
+                    if (grant != null && SystemClock.elapsedRealtime() >= grant.expiresAtMillis) {
+                        "VPN test authorization expired."
+                    } else throw error
                 } catch (error: SocketException) {
                     if (grant?.isClosed == true) "VPN test authorization ended." else throw error
                 } finally {
