@@ -91,9 +91,20 @@ The new correlation tests and CI workflow passed GitHub Actions reference tests 
 - Staged `deep-sentinel/site/index.html` in the task's isolated preview. Chromium checked navigation and width at 320, 390, 768 and 1280 pixels. The staging page remains private and contains no production download links.
 - At `3dd2ec4`, hosted Sentinel, Android Sensor, backend integration, operations recovery and reference validation passed. Follow the latest branch head for final check statuses.
 
+## December 6 release-variant validation
+
+- The API 35 hosted emulator passed both dashboard and BlackBox instrumentation at `3dd2ec4`. All 11 reported checks passed at `8a5b564`. Emulator coverage verifies initial lock state, the secure-window flag, encrypted retention, signed export, and ciphertext modification handling. Physical-device capture behavior and recovery remain pending.
+- Added an offline export verifier requiring an independently enrolled signing fingerprint. All 18 Node policy, correlation and export verification tests passed. The separate repository Node suite passed 58 tests. The Python operations suite passed 39 tests with one existing deprecation warning.
+- Added local review of visible Android camera, microphone, approximate and precise location, and background location permission grants. These views report permission state and do not establish live sensor use.
+- Built unsigned release APK and App Bundle variants and checked ZIP integrity. The existing LiteRT-LM dependency contains Kotlin 2.4 metadata. Pinned Google's R8 9.1.29, which removed the Kotlin metadata warnings. R8 emitted two compatibility advisories about fallback from asynchronous class parsing. The unsigned build completed.
+- Generated a CycloneDX 1.6 inventory of the ten resolved release components and locked the release runtime classpath. Trivy reported zero vulnerabilities for the Java packages it analyzed. It warned about third-party SBOM coverage and hash algorithms it does not consume. The tracked-tree secret scan reported zero findings, and npm audit reported zero findings. These checks do not establish coverage of all native dependencies or the full supply chain.
+- Latest local preview APK SHA-256 is `f48523bac5f72a9a9dc5d8c12418ed8dd6dedfda109dfa108d305149d7e04447`. Build, test and SBOM artifacts in the task workspace are development evidence.
+- Added hosted gates for unsigned release packaging, dependency inventory creation, high and critical SBOM findings, and tracked-source secret findings. These checks are engineering evidence. A release still requires signed production artifacts and physical acceptance.
+- The `main` branch remained at `3448fec397958dea3058976d739b0d337c779611`. GitHub reported no classic protection or ruleset applying to `main`. The draft and explicit release gates remain in use.
+
 ## Next action
 
-Verify the BlackBox and dashboard instrumentation results and the Sentinel image scan on the latest PR head. Use the preview acceptance checklist in `deep-sentinel/README.md` for physical device testing. Implement the native GateKeeper lease store and its trusted Android identity and enforcement adapters. Extend the evidence schema as validated native modules begin emitting events, then implement and test NetGuard forwarding and policy enforcement. Preserve the API, recovery, and security checks.
+Verify the BlackBox and dashboard instrumentation results and the Sentinel image scan on the latest PR head. Use the preview acceptance checklist in `deep-sentinel/README.md` for physical device testing. Implement and exercise GateKeeper with a Kotlin in-memory lease store, trusted Android UID and signing identity, monotonic expiration, and lock/reboot revocation. Integrate the first enforceable path before labeling any permission as enforced. Extend the evidence schema as validated native modules begin emitting events. NetGuard has no native VPN adapter. The existing `feature/sentinel-network-guardian-v1` branch is an offline policy evaluator for an OpenWrt gateway. Reuse the validated default-deny and exact-destination semantics where they fit Android and validate forwarding independently. Preserve the API, recovery, and security checks.
 
 ## Release gates not yet passed
 
