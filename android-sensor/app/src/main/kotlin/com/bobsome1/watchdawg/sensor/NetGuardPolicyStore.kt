@@ -21,7 +21,11 @@ internal class NetGuardPolicyStore(file: File, private val policy: NetGuardPolic
     @Synchronized
     fun install(payload: ByteArray, signature: ByteArray): Boolean {
         if (!restoreAttempted) restore()
-        return policy.installEncodedSignedRules(payload, signature, ::write)
+        return policy.installEncodedSignedRules(payload, signature) { verifiedPayload, verifiedSignature ->
+            val committed = write(verifiedPayload, verifiedSignature)
+            if (!committed) restoreAttempted = false
+            committed
+        }
     }
 
     private data class Snapshot(val payload: ByteArray, val signature: ByteArray)

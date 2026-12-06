@@ -35,6 +35,7 @@ import android.widget.TextView;
 
 import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStreamReader;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
@@ -81,8 +82,16 @@ public final class DeepSentinelActivityTest
             NetGuardPolicyStore store = new NetGuardPolicyStore(checkpoint, writer);
             assertTrue(store.install(canonical, signPolicyBytes(keys, canonical)));
             assertFalse(store.install(canonical, new byte[] { 1 }));
+            // Close a partial stream without committing it, as on an interrupted write.
+            try (FileOutputStream interrupted = new android.util.AtomicFile(checkpoint).startWrite()) {
+                interrupted.write(new byte[] { 1, 2, 3 });
+                interrupted.getFD().sync();
+            }
             NetGuardPolicy reader = new NetGuardPolicy(() -> 100L, 1000L, keys.getPublic(), 2L);
             assertTrue(new NetGuardPolicyStore(checkpoint, reader).restore());
+            NetGuardPolicy freshUpdater = new NetGuardPolicy(() -> 100L, 1000L, keys.getPublic(), 1L);
+            byte[] older = NetGuardPolicy.Companion.signedPayload(1L, java.util.Collections.emptyList());
+            assertFalse(new NetGuardPolicyStore(checkpoint, freshUpdater).install(older, signPolicyBytes(keys, older)));
             NetGuardPolicy newerFloor = new NetGuardPolicy(() -> 100L, 1000L, keys.getPublic(), 3L);
             assertFalse(new NetGuardPolicyStore(checkpoint, newerFloor).restore());
             try (RandomAccessFile corrupt = new RandomAccessFile(checkpoint, "rw")) {
