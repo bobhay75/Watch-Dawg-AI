@@ -134,6 +134,9 @@ public final class DeepSentinelActivityTest
             assertTrue(dashboardHasTextContaining(activity, "System phone app · "));
             awaitDashboardText(activity, "Notification listener declarations");
             awaitDashboardText(activity, "Review actual notification access grants in Android Settings.");
+            assertTrue("The separate fixture listener must be discovered as a declaration",
+                    dashboardHasTextContaining(activity,
+                            "com.bobsome1.watchdawg.netguardfixture/.FixtureNotificationListener"));
             assertTrue(activity.getPackageManager().hasSystemFeature(PackageManager.FEATURE_TELEPHONY));
             awaitDashboardText(activity, "Disabled · Allow phone state access to review active SIM counts");
             assertFalse(dashboardHasTextContaining(activity, "visible active subscriptions"));
