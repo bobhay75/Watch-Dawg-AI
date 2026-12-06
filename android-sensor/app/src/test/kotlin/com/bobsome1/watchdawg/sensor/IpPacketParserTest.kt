@@ -1,0 +1,137 @@
+package com.bobsome1.watchdawg.sensor
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class IpPacketParserTest {
+    @Test
+    fun parsesIpv4TcpPortsWithOptionsWithoutExposingPayload() {
+        val packet = ipv4(headerLength = 24, protocol = TCP, transport = ports(4321, 443, payload = 4))
+
+        val metadata = IpPacketParser.parse(packet)
+
+        assertEquals(4, metadata?.ipVersion)
+        assertEquals("192.0.2.1", metadata?.sourceAddress)
+        assertEquals("198.51.100.2", metadata?.destinationAddress)
+        assertEquals(TCP, metadata?.protocolNumber)
+        assertEquals(4321, metadata?.sourcePort)
+        assertEquals(443, metadata?.destinationPort)
+        assertFalse(metadata?.fragmented ?: true)
+        assertEquals(packet.size, metadata?.packetLength)
+    }
+
+    @Test
+    fun parsesIpv4UdpPortsOnFirstFragmentAndHidesPortsOnLaterFragments() {
+        val first = ipv4(protocol = UDP, transport = ports(53000, 53, payload = 4), fragment = IPV4_MORE)
+        val later = ipv4(protocol = UDP, transport = ports(0, 0, payload = 4), fragment = 1)
+
+        val firstMetadata = IpPacketParser.parse(first)
+        val laterMetadata = IpPacketParser.parse(later)
+
+        assertEquals(53000, firstMetadata?.sourcePort)
+        assertEquals(53, firstMetadata?.destinationPort)
+        assertTrue(firstMetadata?.fragmented == true)
+        assertNull(laterMetadata?.sourcePort)
+        assertNull(laterMetadata?.destinationPort)
+        assertTrue(laterMetadata?.nonInitialFragment == true)
+    }
+
+    @Test
+    fun parsesIpv6UdpAfterHopByHopExtension() {
+        val packet = ipv6(nextHeader = IPV6_HOP_BY_HOP, payload = byteArrayOf(
+            UDP.toByte(), 0, 0, 0, 0, 0, 0, 0,
+            0x14, 0xe9.toByte(), 0, 53, 0, 8, 0, 0,
+        ))
+
+        val metadata = IpPacketParser.parse(packet)
+
+        assertEquals(6, metadata?.ipVersion)
+        assertEquals(UDP, metadata?.protocolNumber)
+        assertEquals(5353, metadata?.sourcePort)
+        assertEquals(53, metadata?.destinationPort)
+    }
+
+    @Test
+    fun parsesIpv6NonInitialFragmentWithoutReadingPorts() {
+        val packet = ipv6(nextHeader = IPV6_FRAGMENT, payload = byteArrayOf(
+            UDP.toByte(), 0, 0x00, 0x08, 0, 0, 0, 1,
+            0x14, 0xe9.toByte(), 0, 53,
+        ))
+
+        val metadata = IpPacketParser.parse(packet)
+
+        assertEquals(UDP, metadata?.protocolNumber)
+        assertTrue(metadata?.fragmented == true)
+        assertTrue(metadata?.nonInitialFragment == true)
+        assertNull(metadata?.sourcePort)
+        assertNull(metadata?.destinationPort)
+    }
+
+    @Test
+    fun rejectsTruncatedAndInconsistentPackets() {
+        assertNull(IpPacketParser.parse(byteArrayOf(0x45)))
+        assertNull(IpPacketParser.parse(ipv4(protocol = TCP, transport = ports(1, 2)).also { it[2] = 0; it[3] = 100 }))
+        assertNull(IpPacketParser.parse(ipv6(nextHeader = IPV6_HOP_BY_HOP, payload = byteArrayOf(UDP.toByte()))))
+    }
+
+    private fun ipv4(
+        headerLength: Int = 20,
+        protocol: Int,
+        transport: ByteArray,
+        fragment: Int = 0,
+    ): ByteArray {
+        val packet = ByteArray(headerLength + transport.size)
+        packet[0] = ((4 shl 4) or (headerLength / 4)).toByte()
+        packet[2] = (packet.size ushr 8).toByte()
+        packet[3] = packet.size.toByte()
+        packet[6] = (fragment ushr 8).toByte()
+        packet[7] = fragment.toByte()
+        packet[9] = protocol.toByte()
+        packet[12] = 192.toByte()
+        packet[13] = 0
+        packet[14] = 2
+        packet[15] = 1
+        packet[16] = 198.toByte()
+        packet[17] = 51
+        packet[18] = 100
+        packet[19] = 2
+        transport.copyInto(packet, headerLength)
+        return packet
+    }
+
+    private fun ipv6(nextHeader: Int, payload: ByteArray): ByteArray {
+        val packet = ByteArray(40 + payload.size)
+        packet[0] = 0x60
+        packet[4] = (payload.size ushr 8).toByte()
+        packet[5] = payload.size.toByte()
+        packet[6] = nextHeader.toByte()
+        packet[8] = 0x20
+        packet[9] = 0x01
+        packet[23] = 1
+        packet[24] = 0x20
+        packet[25] = 0x01
+        packet[39] = 2
+        payload.copyInto(packet, 40)
+        return packet
+    }
+
+    private fun ports(source: Int, destination: Int, payload: Int = 0): ByteArray =
+        ByteArray(4 + payload).also {
+            it[0] = (source ushr 8).toByte()
+            it[1] = source.toByte()
+            it[2] = (destination ushr 8).toByte()
+            it[3] = destination.toByte()
+            for (index in 4 until it.size) it[index] = 0x5a
+        }
+
+    companion object {
+        private const val TCP = 6
+        private const val UDP = 17
+        private const val IPV4_MORE = 0x2000
+        private const val IPV6_HOP_BY_HOP = 0
+        private const val IPV6_FRAGMENT = 44
+    }
+}
