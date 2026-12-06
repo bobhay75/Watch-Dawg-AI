@@ -159,8 +159,10 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
                     Process.myUid(), result.getIntExtra("uid", Process.INVALID_UID));
             assertEquals(sender.getLocalPort(), result.getIntExtra("localPort", 0));
             assertEquals(PORT, result.getIntExtra("remotePort", 0));
-            assertTrue(InetAddress.getByName("198.18.0.1").equals(
-                    InetAddress.getByName(result.getStringExtra("localAddress"))));
+            InetAddress fixtureSource = InetAddress.getByName(target.getAddress().length == 4
+                    ? "198.18.0.1" : "fd00::1");
+            assertEquals("Source address must match the fixture interface for " + destination,
+                    fixtureSource, InetAddress.getByName(result.getStringExtra("localAddress")));
             assertTrue(target.equals(InetAddress.getByName(result.getStringExtra("remoteAddress"))));
         } finally {
             activity.unregisterReceiver(receiver);

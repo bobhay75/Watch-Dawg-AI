@@ -248,19 +248,31 @@ public final class NetGuardTunnelDeviceTest extends InstrumentationTestCase {
         StructPollfd poll = new StructPollfd();
         poll.fd = peer;
         poll.events = (short) OsConstants.POLLIN;
-        assertEquals("tunnel must return a packet", 1, Os.poll(new StructPollfd[] {poll}, TIMEOUT_MS));
-        byte[] received = new byte[256];
-        int size = Os.read(peer, received, 0, received.length);
-        assertEquals(transport + 8 + expectedReply.length, size);
-        assertTrue(Arrays.equals(Arrays.copyOfRange(packet, destination, transport),
-                Arrays.copyOfRange(received, source, destination)));
-        assertTrue(Arrays.equals(Arrays.copyOfRange(packet, source, destination),
-                Arrays.copyOfRange(received, destination, transport)));
-        assertTrue(Arrays.equals(Arrays.copyOfRange(packet, transport + 2, transport + 4),
-                Arrays.copyOfRange(received, transport, transport + 2)));
-        assertTrue(Arrays.equals(Arrays.copyOfRange(packet, transport, transport + 2),
-                Arrays.copyOfRange(received, transport + 2, transport + 4)));
-        assertTrue(Arrays.equals(expectedReply, Arrays.copyOfRange(received, transport + 8, size)));
+        byte[] received = new byte[1500];
+        long deadline = SystemClock.elapsedRealtime() + TIMEOUT_MS;
+        long remaining;
+        while ((remaining = deadline - SystemClock.elapsedRealtime()) > 0
+                && Os.poll(new StructPollfd[] {poll}, (int) remaining) > 0) {
+            int size = Os.read(peer, received, 0, received.length);
+            if (size < transport + 8 || (received[0] & 0xf0) != (packet[0] & 0xf0)
+                    || received[transport == 20 ? 9 : 6] != OsConstants.IPPROTO_UDP) {
+                continue;
+            }
+            ByteBuffer expected = ByteBuffer.wrap(packet);
+            ByteBuffer candidate = ByteBuffer.wrap(received);
+            if (!Arrays.equals(Arrays.copyOfRange(packet, destination, transport),
+                    Arrays.copyOfRange(received, source, destination))
+                    || !Arrays.equals(Arrays.copyOfRange(packet, source, destination),
+                    Arrays.copyOfRange(received, destination, transport))
+                    || expected.getShort(transport) != candidate.getShort(transport + 2)
+                    || expected.getShort(transport + 2) != candidate.getShort(transport)) {
+                continue;
+            }
+            assertEquals(transport + 8 + expectedReply.length, size);
+            assertArrayEquals(expectedReply, Arrays.copyOfRange(received, transport + 8, size));
+            return;
+        }
+        fail("Native tunnel did not return the expected UDP reply");
     }
 
     private static boolean containsZero(byte[] values) {
