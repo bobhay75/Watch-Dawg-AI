@@ -269,3 +269,11 @@ python3 android-sensor/scripts/ci/prepare-distribution-staging.py \
 The output path must be new. The command verifies the source and staged
 copies, links all four artifacts and their checksums, and keeps the page's
 `noindex` directive. Use existing staging access controls when hosting it.
+
+Staging and production should each serve a release from its own versioned
+directory. Keep the previous verified directory and trusted manifest
+available. Before switching the product route, record the current target.
+After switching, compare the page's version and all four HTTPS downloads
+with the intended manifest. If a check fails, restore the previous product
+route target and verify its page and downloads against its retained
+manifest. Apply the change only to the dedicated Deep Sentinel route.
