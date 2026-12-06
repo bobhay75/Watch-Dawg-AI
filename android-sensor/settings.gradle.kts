@@ -20,7 +20,13 @@ pluginManagement {
             maven("https://maven-central.storage-download.googleapis.com/maven2") {
                 content {
                     includeVersion("org.apache.maven", "maven-core", "3.10.0")
+                    includeVersion("org.apache.maven", "maven", "3.10.0")
+                    includeVersion("org.apache.maven", "maven-parent", "50")
+                    includeVersion("org.apache", "apache", "40")
                     includeVersion("org.cyclonedx", "cyclonedx-core-java", "13.4.0")
+                    includeVersion("com.fasterxml.jackson", "jackson-bom", "2.22.3")
+                    includeVersion("com.fasterxml.jackson", "jackson-parent", "2.22")
+                    includeVersion("com.fasterxml", "oss-parent", "79")
                     includeVersion("com.github.package-url", "packageurl-java", "1.5.0")
                     includeVersion("org.jspecify", "jspecify", "1.0.1")
                 }

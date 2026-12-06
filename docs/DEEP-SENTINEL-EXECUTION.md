@@ -136,6 +136,12 @@ The new correlation tests and CI workflow passed GitHub Actions reference tests 
 - All six workflows passed at `9cd44a373081eeb1b511de002e3c7b907caf24ea`, including API 35 dashboard instrumentation, Android builds, dependency scans and release SBOM generation. [Deep Sentinel run](https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47614533918).
 - The [debug-signed APK and checksum](https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47614533918/artifacts/15973215524) are the test inputs for authorized Pixel 7 Pro acceptance. ZIP SHA-256: `09c26872a8531f2f95ace68a3c2e7fea42eb68d8309098908f662afab6777ae4`. Physical acceptance and release signing remain pending.
 
+## Android identity review and dependency resolution
+
+- The credential-gated sensor grant review now displays Android-reported UIDs and SHA-256 fingerprints for the installed packages' signing certificates. Shared UIDs and missing metadata remain visible as limits. The app does not retain these rows or use them to authorize cross-app actions.
+- Added an instrumentation check against the permission inventory's entry for the installed test app. It checks the OS UID and signer fingerprint format. The 91 JVM tests, lint, and debug build passed locally. Execution of the new instrumentation check awaits hosted CI.
+- On `eaf8bbc`, hosted Android validation reached the Maven Central mirror but hit HTTP 429 resolving the Maven and Jackson POM parent chains. Added the exact parent versions to the CI-only mirror filter. All six mirrored parent POMs matched the local Central cache byte for byte. The CI-mode Gradle buildscript dependency report resolved the classpath locally.
+
 ## Next action
 
 Verify the latest CI results. The bounded Gradle retries apply only to the observed Maven Central HTTP 429; if the build reaches instrumentation and crashes, download the captured failure artifact and fix the cause. Once a current-head preview artifact passes, update the Pixel 7 Pro test request with it. Continue validating BlackBox and the dashboard, exercise the in-app GateKeeper credential and document-picker lifecycle in the hosted emulator, and test trusted Android identity before any cross-app enforcement. Keep all enforcement status accurate. The native VPN and remaining acceptance gates remain open.
