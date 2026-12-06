@@ -485,6 +485,7 @@ public final class DeepSentinelActivityTest
             assertTrue(dashboardHasTextContaining(activity, "Location sharing restriction · "));
             assertTrue(dashboardHasText(activity, "Location grant changes are compared when you reopen this review."));
             assertFalse(dashboardHasTextContaining(activity, "Visible grant list changed"));
+            if (Build.VERSION.SDK_INT >= 30) verifyLiveLocationSetting(activity, ui);
             verifyLocationGrantChanges(activity, ui);
             tapDashboardButton(activity, "Return to dashboard");
             tapDashboardButton(activity, "Review remote-access posture");
@@ -1214,6 +1215,20 @@ public final class DeepSentinelActivityTest
         awaitDashboardText(activity, "Monitoring only · No baseline saved");
         assertFalse(new OwnerAppBaseline(activity).savedPackages().contains(fixture));
         tapDashboardButton(activity, "Return to dashboard");
+    }
+
+    private void verifyLiveLocationSetting(DeepSentinelActivity activity, UiAutomation ui) throws Exception {
+        android.location.LocationManager manager = activity.getSystemService(android.location.LocationManager.class);
+        boolean initial = manager.isLocationEnabled();
+        String prefix = "Monitoring only · Android reports location ";
+        awaitDashboardText(activity, prefix + (initial ? "enabled" : "disabled"));
+        try {
+            runShell(ui, "cmd location set-location-enabled " + !initial);
+            awaitDashboardText(activity, prefix + (initial ? "disabled" : "enabled"));
+        } finally {
+            runShell(ui, "cmd location set-location-enabled " + initial);
+        }
+        awaitDashboardText(activity, prefix + (initial ? "enabled" : "disabled"));
     }
 
     private void verifyLocationGrantChanges(DeepSentinelActivity activity, UiAutomation ui) throws Exception {

@@ -81,6 +81,7 @@ class DeepSentinelActivity : Activity() {
     private var defaultNetworkCallback: ConnectivityManager.NetworkCallback? = null
     private var screenRecordingCallback: Consumer<Int>? = null
     private var debuggingObserver: ContentObserver? = null
+    private var locationReceiver: BroadcastReceiver? = null
     private var previousDebugging: GhostWatchDebugging? = null
     private var credentialRequest: CredentialRequest? = null
     private val activeVpnProbe = AtomicReference<NetGuardVpnStartRequest.ProbeLease?>()
@@ -140,6 +141,7 @@ class DeepSentinelActivity : Activity() {
         stopSubscriptionObservation()
         stopScreenRecordingObservation()
         stopDebuggingObservation()
+        stopLocationObservation()
         previousDebugging = null
         previousSubscriptions = null
         previousCommunicationRoles = null
@@ -256,6 +258,7 @@ class DeepSentinelActivity : Activity() {
         stopSubscriptionObservation()
         stopScreenRecordingObservation()
         stopDebuggingObservation()
+        stopLocationObservation()
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(24), dp(20), dp(24))
@@ -1052,7 +1055,6 @@ class DeepSentinelActivity : Activity() {
                 cameraPolicy = reportAdminRestriction {
                     getSystemService(DevicePolicyManager::class.java).getCameraDisabled(null)
                 },
-                locationStatus = readLocationStatus(),
                 locationRestriction = readLocationRestriction(),
                 grants = readSensorGrants(),
             )
@@ -1063,7 +1065,8 @@ class DeepSentinelActivity : Activity() {
                 "Live sensor use and enforcement are unavailable.")
             content.line("Android administrator camera policy · ${review.cameraPolicy}")
             content.heading("Android location settings")
-            content.line(review.locationStatus)
+            val locationStatus = content.line(readLocationStatus())
+            startLocationObservation(locationStatus)
             content.line("Location sharing restriction · ${review.locationRestriction}")
             content.line("Location grant changes are compared when you reopen this review.")
             content.button("Review location in Android Settings") {
@@ -1089,7 +1092,6 @@ class DeepSentinelActivity : Activity() {
 
     private data class SensorReview(
         val cameraPolicy: String,
-        val locationStatus: String,
         val locationRestriction: String,
         val grants: List<SensorGrant>,
     )
@@ -1100,6 +1102,34 @@ class DeepSentinelActivity : Activity() {
         val location: Boolean = false,
         val visiblePackages: Set<String>? = null,
     )
+
+    private fun startLocationObservation(status: TextView) {
+        if (Build.VERSION.SDK_INT < 28) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (intent.action != LocationManager.MODE_CHANGED_ACTION ||
+                    locationReceiver !== this || !status.isAttachedToWindow || !isUnlocked()
+                ) return
+                status.text = readLocationStatus()
+            }
+        }
+        val filter = IntentFilter(LocationManager.MODE_CHANGED_ACTION)
+        try {
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(receiver, filter, RECEIVER_NOT_EXPORTED)
+            else registerReceiver(receiver, filter)
+        } catch (_: SecurityException) {
+            status.text = "${readLocationStatus()} · Error registering for live updates"
+            return
+        }
+        locationReceiver = receiver
+        status.text = readLocationStatus()
+    }
+
+    private fun stopLocationObservation() {
+        val receiver = locationReceiver ?: return
+        locationReceiver = null
+        unregisterReceiver(receiver)
+    }
 
     private fun readLocationStatus(): String {
         return if (Build.VERSION.SDK_INT >= 28) {
