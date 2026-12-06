@@ -9,6 +9,7 @@ node --test deep-sentinel/*.test.mjs
 ```
 
 See the [security architecture and current trust boundaries](../docs/DEEP-SENTINEL-SECURITY-ARCHITECTURE.md) and the [execution ledger](../docs/DEEP-SENTINEL-EXECUTION.md) for verified progress and remaining release gates.
+See the [preview privacy policy](../docs/DEEP-SENTINEL-PRIVACY.md) for evidence retention and export details.
 
 `policy.mjs` is a deterministic deny-by-default policy example. Its caller-supplied inputs are synthetic and must not be treated as authenticated Android state. `correlate.mjs` accepts only explicitly verified, allow-listed metadata observations and emits `inferred_risk` findings. It neither proves compromise nor attributes activity to a person. These two reference modules are not integrated with Android event sources.
 
@@ -36,6 +37,20 @@ Use the [Sensor build instructions](../android-sensor/README.md) for development
 builds. A device with an Android screen lock is required for the dashboard.
 The reference policy and correlation engine are not wired to Android in this
 preview. The dashboard reports the unavailable enforcement capabilities.
+
+### Preview recovery
+
+If the dashboard locks while you are reviewing settings, reopen it and confirm
+the current Android screen-lock credential. If Android will not accept the
+credential, use the device owner's documented Android account or device
+recovery procedure. Deep Sentinel cannot reset the device credential.
+
+If evidence verification fails, preserve any previously exported copies and
+report the affected app version and error. If the app is still able to verify
+and export the journal, save the signed export before reinstalling. Clearing
+Watch-Dawg Sensor storage or uninstalling it can remove data used by other
+Watch-Dawg features as well. Store exported copies separately before removing
+the test installation.
 
 ### Pixel 7 Pro preview acceptance
 

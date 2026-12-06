@@ -1,0 +1,21 @@
+# Deep Sentinel preview privacy
+
+The Deep Sentinel preview is a local security posture dashboard inside Watch-Dawg Sensor. Opening the dashboard requires Android device-credential confirmation. The dashboard requires no cloud account. These disclosures cover Deep Sentinel's dashboard and BlackBox evidence. Watch-Dawg Sensor's other features have their own settings and data flows.
+
+## Settings the dashboard reads
+
+The dashboard reads Android-reported security settings for the current Android user. The visible results can include credential presence, permission grants, app identities and signer fingerprints, enabled accessibility services, active device administrators, debugging settings, and default dialer and messaging apps. The dashboard reads these settings when opened or refreshed and when you request a review. It does not collect the contents of credentials, messages, calls, recordings, photographs, or screens.
+
+## Local records and retention
+
+BlackBox adds an entry when you choose **Record current posture**. The entry includes its sequence, device timestamp, policy version, whether a device credential is configured, and counts of enabled accessibility services and active device administrators. The journal is encrypted with an Android Keystore-backed key and lives in the app's no-backup storage.
+
+Retention defaults to 32 records. You can choose 16, 32, or 128. When the journal exceeds the limit, it drops the oldest records. Reducing retention can permanently remove older records. Export first if you need to preserve them.
+
+## Exporting and removing evidence
+
+**Export signed evidence** asks you to select a storage provider through Android. The JSON export is readable and includes the retained entries and an installation signing-key identifier. A provider you choose may sync that file according to its own settings. Exported copies follow that provider's retention and sharing controls.
+
+Removing Watch-Dawg Sensor or clearing its storage removes local app data and can also remove settings and records from other Watch-Dawg features. Preserve the data you need first. Copies exported to another location must be managed there.
+
+For questions about the preview, use the repository's issue tracker. Send sensitive security or privacy reports through the private reporting route in the [repository security policy](../SECURITY.md).
