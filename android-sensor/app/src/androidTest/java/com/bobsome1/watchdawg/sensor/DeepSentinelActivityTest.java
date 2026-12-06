@@ -483,12 +483,46 @@ public final class DeepSentinelActivityTest
             android.os.UserManager users = activity.getSystemService(android.os.UserManager.class);
             verifyManagedPolicy(ui, activity, "location sharing",
                     () -> users.hasUserRestriction(android.os.UserManager.DISALLOW_SHARE_LOCATION), verifyDialer);
+            verifyManagedMicrophonePolicy(ui, activity, policies, verifyDialer);
             tapDashboardButton(activity, "Lock dashboard");
             assertFalse(dashboardHasText(activity, "Managed policy preview"));
         } finally {
             runShell(ui, "locksettings clear --old " + FIXTURE_PIN);
             assertFalse(keyguard.isDeviceSecure());
         }
+    }
+
+    private void verifyManagedMicrophonePolicy(UiAutomation ui, DeepSentinelActivity activity,
+            DevicePolicyManager policies, Runnable verifyDialer) {
+        String peer = "com.bobsome1.watchdawg.netguardfixture.competitor";
+        String permission = Manifest.permission.RECORD_AUDIO;
+        android.content.ComponentName admin = new android.content.ComponentName(activity,
+                "com.bobsome1.watchdawg.sensor.DeepSentinelAdminReceiver");
+        PackageManager packages = activity.getPackageManager();
+        assertEquals(PackageManager.PERMISSION_GRANTED, packages.checkPermission(permission, peer));
+        tapDashboardButton(activity, "Review an app’s microphone permission");
+        getInstrumentation().runOnMainSync(() -> {
+            android.widget.EditText field = activity.findViewById(android.R.id.edit);
+            assertNotNull(field);
+            field.setText(peer);
+        });
+        tapDashboardButton(activity, "Review microphone permission");
+        awaitDashboardText(activity, "Android reports permission granted");
+        tapDashboardButton(activity, "Deny microphone permission");
+        clickDialogButton(ui, "Cancel");
+        assertEquals(PackageManager.PERMISSION_GRANTED, packages.checkPermission(permission, peer));
+        tapDashboardButton(activity, "Deny microphone permission");
+        clickDialogButton(ui, "Confirm");
+        awaitDashboardText(activity, "Device-owner denial set");
+        assertEquals(PackageManager.PERMISSION_DENIED, packages.checkPermission(permission, peer));
+        verifyDialer.run();
+        tapDashboardButton(activity, "Clear microphone denial");
+        clickDialogButton(ui, "Confirm");
+        awaitDashboardText(activity, "Device-owner denial clear");
+        assertEquals(DevicePolicyManager.PERMISSION_GRANT_STATE_DEFAULT,
+                policies.getPermissionGrantState(admin, peer, permission));
+        assertEquals(PackageManager.PERMISSION_DENIED, packages.checkPermission(permission, peer));
+        verifyDialer.run();
     }
 
     private DeepSentinelActivity recreateDashboard(DeepSentinelActivity activity) {
@@ -591,8 +625,7 @@ public final class DeepSentinelActivityTest
     }
 
     private void authenticateDashboard(DeepSentinelActivity activity, UiAutomation ui) throws Exception {
-        openCredentialPrompt(activity, ui);
-        AccessibilityNodeInfo field = awaitCredentialField(ui);
+        AccessibilityNodeInfo field = openCredentialPrompt(activity, ui);
         Bundle text = new Bundle();
         text.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, FIXTURE_PIN);
         if (!field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, text)) {
@@ -613,7 +646,7 @@ public final class DeepSentinelActivityTest
     }
 
     private static AccessibilityNodeInfo awaitCredentialField(UiAutomation ui) {
-        long deadline = SystemClock.elapsedRealtime() + 7000;
+        long deadline = SystemClock.elapsedRealtime() + 12000;
         do {
             for (AccessibilityWindowInfo window : ui.getWindows()) {
                 if (!window.isFocused()) continue;
@@ -629,21 +662,11 @@ public final class DeepSentinelActivityTest
         throw new AssertionError("Android SystemUI credential field must be focused");
     }
 
-    private void openCredentialPrompt(DeepSentinelActivity activity, UiAutomation ui) throws Exception {
+    private AccessibilityNodeInfo openCredentialPrompt(DeepSentinelActivity activity, UiAutomation ui) {
         Log.i(CREDENTIAL_TEST_TAG, "Opening Android credential prompt");
         tapDashboardButton(activity, dashboardHasText(activity, "Deadbolt is active")
                 ? "Recover Deadbolt with Android screen lock" : "Unlock with Android screen lock");
-        long deadline = SystemClock.elapsedRealtime() + 7000;
-        String focus;
-        do {
-            focus = runShell(ui, "dumpsys window windows | grep mCurrentFocus");
-            if (focus.contains("BiometricPrompt")) break;
-            SystemClock.sleep(100);
-        } while (SystemClock.elapsedRealtime() < deadline);
-        assertTrue("The Android SystemUI credential prompt must have input focus",
-                focus.contains("BiometricPrompt"));
-        // Wait for SystemUI to finish installing the credential input view after the focus change.
-        ui.waitForIdle(400, 3000);
+        return awaitCredentialField(ui);
     }
 
     private static void awaitSettingsFocus(UiAutomation ui) {

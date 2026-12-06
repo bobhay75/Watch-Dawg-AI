@@ -2,6 +2,11 @@
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <application android:label="NetGuard VPN Test Peer" tools:replace="android:label">
-        <activity android:name=".ConflictVpnActivity" android:exported="true" />
+        <activity android:name=".ConflictVpnActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
     </application>
 </manifest>

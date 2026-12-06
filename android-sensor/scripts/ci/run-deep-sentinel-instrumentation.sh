@@ -254,6 +254,7 @@ if [ "$result" -eq 0 ]; then
        :app:assembleManagedPreview :app:assembleManagedPreviewAndroidTest &&
      timeout 60s adb install -r -t app/build/outputs/apk/managedPreview/app-managedPreview.apk &&
      timeout 60s adb install -r -t app/build/outputs/apk/androidTest/managedPreview/app-managedPreview-androidTest.apk &&
+     timeout 30s adb shell pm grant --user 0 "$managed_permission_peer" android.permission.RECORD_AUDIO &&
      timeout 30s adb shell dpm set-device-owner --user 0 "$preview_admin"; then
     timeout --kill-after=10s 90s adb shell am instrument -w \
       -e class "$dashboard_test#testManagedPreviewPoliciesRequireCredentialAndRoundTrip" \
@@ -261,6 +262,10 @@ if [ "$result" -eq 0 ]; then
     preview_status=${PIPESTATUS[0]}
     if [ "$preview_status" -ne 0 ] || ! grep -Eq '^OK \(1 test\)[[:space:]]*$' "$preview_result"; then
       echo "The enrolled Watch-Dawg Managed preview fixture did not pass." >&2
+      result=1
+    fi
+    if ! timeout 30s adb shell pm revoke --user 0 "$managed_permission_peer" android.permission.RECORD_AUDIO; then
+      echo "Android did not clear the Managed preview test microphone permission." >&2
       result=1
     fi
     if ! timeout 30s adb shell dpm remove-active-admin --user 0 "$preview_admin" ||
