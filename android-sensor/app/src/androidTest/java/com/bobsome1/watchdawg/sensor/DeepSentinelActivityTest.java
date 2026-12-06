@@ -495,6 +495,13 @@ public final class DeepSentinelActivityTest
             } else {
                 awaitDashboardText(activity, "Camera availability · Unsupported on this device");
             }
+            if (activity.getPackageManager().hasSystemFeature(PackageManager.FEATURE_MICROPHONE)) {
+                await("Android must report the visible audio configuration count",
+                        () -> dashboardHasTextContaining(activity,
+                                "Audio recording activity · Monitoring only · Android reports "));
+            } else {
+                awaitDashboardText(activity, "Audio recording activity · Unsupported on this device");
+            }
             awaitDashboardText(activity, "Android location settings");
             assertTrue(dashboardHasTextContaining(activity, "Location sharing restriction · "));
             assertTrue(dashboardHasText(activity, "Location grant changes are compared when you reopen this review."));
