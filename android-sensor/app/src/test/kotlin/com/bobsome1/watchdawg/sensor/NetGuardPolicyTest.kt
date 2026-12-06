@@ -117,6 +117,22 @@ class NetGuardPolicyTest {
     }
 
     @Test
+    fun rejectsNewGrantsAtCapacityAndReusesExpiredSlotsWithoutEvictingLiveFlows() {
+        val first = NetGuardLocalEndpoint("192.0.2.4", 50_000)
+        for (offset in 0 until NetGuardPolicy.MAX_ACTIVE_TEMPORARY_AUTHORIZATIONS) {
+            assertTrue(policy.authorizeTemporarily(app, destination, 1000, true, true, true, true,
+                first.copy(port = first.port + offset)))
+        }
+        val extra = first.copy(port = first.port + NetGuardPolicy.MAX_ACTIVE_TEMPORARY_AUTHORIZATIONS)
+        assertFalse(policy.authorizeTemporarily(app, destination, 1000, true, true, true, true, extra))
+        assertTrue(policy.hasTemporaryFlowAuthorization(app, destination, first))
+        assertTrue(policy.authorizeTemporarily(app, destination, 2000, true, true, true, true, first))
+        now += 1000
+        assertTrue(policy.authorizeTemporarily(app, destination, 1000, true, true, true, true, extra))
+        assertEquals(2, policy.activeTemporaryAuthorizationCount())
+    }
+
+    @Test
     fun malformedOrNonInitialFragmentNeverPasses() {
         assertEquals(NetGuardDecisionReason.MALFORMED_PACKET,
             policy.decide(null, app, true, true, true).reason)

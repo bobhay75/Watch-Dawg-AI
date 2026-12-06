@@ -100,6 +100,9 @@ internal class NetGuardPolicy(
         val sameDestination = leases.filter { it.app == app && it.destination == normalizedDestination }
         // A broad lease would continue to authorize a flow after its narrower lease is removed.
         if (sameDestination.any { (it.localEndpoint == null) != (local == null) }) return false
+        if (leases.size >= MAX_ACTIVE_TEMPORARY_AUTHORIZATIONS &&
+            sameDestination.none { it.localEndpoint == local }
+        ) return false
         leases.removeAll { it.app == app && it.destination == normalizedDestination && it.localEndpoint == local }
         leases += TemporaryLease(app, normalizedDestination, local, now + durationMillis)
         return true
@@ -210,6 +213,7 @@ internal class NetGuardPolicy(
     companion object {
         const val DEFAULT_MAXIMUM_LEASE_MILLIS = 5 * 60_000L
         const val MAXIMUM_ALLOWED_LEASE_MILLIS = 15 * 60_000L
+        const val MAX_ACTIVE_TEMPORARY_AUTHORIZATIONS = 128
         private const val TCP = 6
         private const val UDP = 17
     }
