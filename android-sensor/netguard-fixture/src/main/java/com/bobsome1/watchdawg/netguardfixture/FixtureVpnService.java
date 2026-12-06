@@ -4,25 +4,33 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.content.Intent;
+import android.net.ConnectivityManager;
 import android.net.VpnService;
 import android.os.ParcelFileDescriptor;
+import android.system.OsConstants;
 import android.util.Log;
 
+import java.io.FileInputStream;
 import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 
 public final class FixtureVpnService extends VpnService {
     static final String IPV4_DESTINATION = "198.51.100.7";
     static final String IPV6_DESTINATION = "2001:db8::7";
     static final String ACTION_STOP = "com.bobsome1.watchdawg.netguardfixture.STOP";
+    static final String ACTION_FLOW = "com.bobsome1.watchdawg.netguardfixture.FLOW_ATTRIBUTION";
     private static final String CHANNEL = "netguard-fixture";
     static volatile ParcelFileDescriptor tunnel;
+    private volatile boolean stopping;
+    private volatile Thread reader;
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
             closeFixture();
             stopForeground(STOP_FOREGROUND_REMOVE);
-            stopSelf();
+            stopSelf(startId);
             return START_NOT_STICKY;
         }
         NotificationManager notifications = getSystemService(NotificationManager.class);
@@ -34,7 +42,13 @@ public final class FixtureVpnService extends VpnService {
                 .build());
         try {
             establishFixture();
-            if (tunnel == null) stopSelf();
+            if (tunnel == null) {
+                stopSelf();
+            } else if (reader == null || !reader.isAlive()) {
+                stopping = false;
+                reader = new Thread(this::readTunnel, "netguard-flow-attribution-fixture");
+                reader.start();
+            }
         } catch (RuntimeException | android.content.pm.PackageManager.NameNotFoundException error) {
             Log.e("FixtureVpnService", "Could not establish test VPN", error);
             stopSelf();
@@ -70,6 +84,7 @@ public final class FixtureVpnService extends VpnService {
     }
 
     private synchronized void closeFixture() {
+        stopping = true;
         ParcelFileDescriptor current = tunnel;
         tunnel = null;
         if (current != null) {
@@ -78,6 +93,93 @@ public final class FixtureVpnService extends VpnService {
             } catch (IOException error) {
                 Log.w("FixtureVpnService", "Could not close fixture descriptor", error);
             }
+        }
+        Thread currentReader = reader;
+        reader = null;
+        if (currentReader != null && currentReader != Thread.currentThread()) {
+            currentReader.interrupt();
+            try {
+                currentReader.join(1000);
+            } catch (InterruptedException error) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    private void readTunnel() {
+        byte[] packet = new byte[32768];
+        ParcelFileDescriptor current = tunnel;
+        if (current == null) return;
+        try (FileInputStream input = new FileInputStream(current.getFileDescriptor())) {
+            while (!stopping) {
+                int length = input.read(packet);
+                if (length <= 0) continue;
+                Flow flow = parseUdpFlow(packet, length);
+                if (flow == null) continue;
+                int owner = getSystemService(ConnectivityManager.class).getConnectionOwnerUid(
+                        OsConstants.IPPROTO_UDP, flow.local, flow.remote);
+                Intent evidence = new Intent(ACTION_FLOW).setPackage(getPackageName())
+                        .putExtra("uid", owner)
+                        .putExtra("localAddress", flow.local.getAddress().getHostAddress())
+                        .putExtra("localPort", flow.local.getPort())
+                        .putExtra("remoteAddress", flow.remote.getAddress().getHostAddress())
+                        .putExtra("remotePort", flow.remote.getPort());
+                sendBroadcast(evidence);
+            }
+        } catch (Exception error) {
+            if (!stopping) Log.e("FixtureVpnService", "Active VPN flow attribution failed", error);
+        }
+    }
+
+    private static Flow parseUdpFlow(byte[] packet, int size) throws Exception {
+        if (size < 28) return null;
+        int version = (packet[0] >>> 4) & 0x0f;
+        int addressOffset;
+        int addressLength;
+        int transportOffset;
+        if (version == 4) {
+            int headerLength = (packet[0] & 0x0f) * 4;
+            int totalLength = u16(packet, 2);
+            if (headerLength < 20 || totalLength > size || totalLength < headerLength + 8
+                    || (packet[9] & 0xff) != OsConstants.IPPROTO_UDP
+                    || (u16(packet, 6) & 0x3fff) != 0) return null;
+            addressOffset = 16;
+            addressLength = 4;
+            transportOffset = headerLength;
+        } else if (version == 6) {
+            int totalLength = 40 + u16(packet, 4);
+            if (size < 48 || totalLength > size || (packet[6] & 0xff) != OsConstants.IPPROTO_UDP) return null;
+            addressOffset = 24;
+            addressLength = 16;
+            transportOffset = 40;
+        } else {
+            return null;
+        }
+
+        byte[] source = new byte[addressLength];
+        byte[] destination = new byte[addressLength];
+        System.arraycopy(packet, version == 4 ? 12 : 8, source, 0, addressLength);
+        System.arraycopy(packet, addressOffset, destination, 0, addressLength);
+        InetAddress destinationAddress = InetAddress.getByAddress(destination);
+        if (!destinationAddress.equals(InetAddress.getByName(IPV4_DESTINATION))
+                && !destinationAddress.equals(InetAddress.getByName(IPV6_DESTINATION))) return null;
+        int sourcePort = u16(packet, transportOffset);
+        int destinationPort = u16(packet, transportOffset + 2);
+        if (sourcePort == 0 || destinationPort != 5300) return null;
+        return new Flow(new InetSocketAddress(InetAddress.getByAddress(source), sourcePort),
+                new InetSocketAddress(destinationAddress, destinationPort));
+    }
+
+    private static int u16(byte[] bytes, int offset) {
+        return ((bytes[offset] & 0xff) << 8) | (bytes[offset + 1] & 0xff);
+    }
+
+    private static final class Flow {
+        final InetSocketAddress local;
+        final InetSocketAddress remote;
+        Flow(InetSocketAddress local, InetSocketAddress remote) {
+            this.local = local;
+            this.remote = remote;
         }
     }
 }

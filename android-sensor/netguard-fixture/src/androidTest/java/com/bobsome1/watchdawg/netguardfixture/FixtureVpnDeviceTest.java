@@ -3,16 +3,16 @@ package com.bobsome1.watchdawg.netguardfixture;
 import android.app.UiAutomation;
 import android.app.Activity;
 import android.accessibilityservice.AccessibilityServiceInfo;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.os.Build;
-import android.os.ParcelFileDescriptor;
 import android.os.Process;
 import android.os.SystemClock;
-import android.system.Os;
-import android.system.OsConstants;
-import android.system.StructPollfd;
 import android.test.ActivityInstrumentationTestCase2;
 import android.view.View;
 import android.view.ViewGroup;
@@ -22,9 +22,10 @@ import android.widget.Button;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
-import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
-import java.util.Arrays;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 @SuppressWarnings("deprecation")
 public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2<FixtureVpnActivity> {
@@ -56,15 +57,14 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
             click(activity, "Request fixture VPN");
             consent(ui, "android:id/button1");
             assertTrue("Android did not activate the fixture VPN", awaitVpn(connectivity, true));
-            ParcelFileDescriptor tunnel = FixtureVpnService.tunnel;
-            assertNotNull(tunnel);
+            assertNotNull(FixtureVpnService.tunnel);
             Network fixtureNetwork = connectivity.getActiveNetwork();
             assertNotNull(fixtureNetwork);
             NetworkCapabilities capabilities = connectivity.getNetworkCapabilities(fixtureNetwork);
             assertNotNull(capabilities);
             assertTrue(capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN));
-            assertCaptured(connectivity, tunnel, fixtureNetwork, FixtureVpnService.IPV4_DESTINATION, 16, 20);
-            assertCaptured(connectivity, tunnel, fixtureNetwork, FixtureVpnService.IPV6_DESTINATION, 24, 40);
+            assertAttributed(activity, fixtureNetwork, FixtureVpnService.IPV4_DESTINATION);
+            assertAttributed(activity, fixtureNetwork, FixtureVpnService.IPV6_DESTINATION);
 
             click(activity, "Stop fixture VPN");
             assertTrue("The fixture VPN did not stop", awaitVpn(connectivity, false));
@@ -131,45 +131,39 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
         return false;
     }
 
-    private static void assertCaptured(ConnectivityManager connectivity, ParcelFileDescriptor tunnel, Network network,
-            String destination, int addressOffset, int transportOffset) throws Exception {
+    private void assertAttributed(Activity activity, Network network,
+            String destination) throws Exception {
         InetAddress target = InetAddress.getByName(destination);
-        byte[] targetAddress = target.getAddress();
-        int version = targetAddress.length == 4 ? 4 : 6;
-        int protocolOffset = version == 4 ? 9 : 6;
+        CountDownLatch received = new CountDownLatch(1);
+        AtomicReference<Intent> observation = new AtomicReference<>();
+        BroadcastReceiver receiver = new BroadcastReceiver() {
+            @Override public void onReceive(Context context, Intent intent) {
+                if (intent.getIntExtra("remotePort", 0) == PORT &&
+                        target.getHostAddress().equals(intent.getStringExtra("remoteAddress"))) {
+                    observation.set(intent);
+                    received.countDown();
+                }
+            }
+        };
+        IntentFilter filter = new IntentFilter(FixtureVpnService.ACTION_FLOW);
+        if (Build.VERSION.SDK_INT >= 33) activity.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        else activity.registerReceiver(receiver, filter);
         try (DatagramSocket sender = new DatagramSocket()) {
             network.bindSocket(sender);
             sender.send(new DatagramPacket(PROBE, PROBE.length, target, PORT));
-            StructPollfd poll = new StructPollfd();
-            poll.fd = tunnel.getFileDescriptor();
-            poll.events = (short) OsConstants.POLLIN;
-            byte[] packet = new byte[1500];
-            long deadline = SystemClock.elapsedRealtime() + 5000;
-            long remaining;
-            while ((remaining = deadline - SystemClock.elapsedRealtime()) > 0
-                    && Os.poll(new StructPollfd[] {poll}, (int) remaining) > 0) {
-                int length = Os.read(tunnel.getFileDescriptor(), packet, 0, packet.length);
-                if (length < transportOffset + 8 || (packet[0] & 255) >>> 4 != version
-                        || packet[protocolOffset] != OsConstants.IPPROTO_UDP
-                        || !Arrays.equals(targetAddress, Arrays.copyOfRange(packet, addressOffset, transportOffset))) {
-                    continue;
-                }
-                int port = ((packet[transportOffset + 2] & 255) << 8) | (packet[transportOffset + 3] & 255);
-                if (port == PORT) {
-                    assertEquals(transportOffset + 8 + PROBE.length, length);
-                    assertTrue(Arrays.equals(PROBE, Arrays.copyOfRange(packet, transportOffset + 8, length)));
-                    int localPort = ((packet[transportOffset] & 255) << 8)
-                            | (packet[transportOffset + 1] & 255);
-                    InetAddress local = InetAddress.getByAddress(
-                            Arrays.copyOfRange(packet, version == 4 ? 12 : 8, addressOffset));
-                    int owner = connectivity.getConnectionOwnerUid(OsConstants.IPPROTO_UDP,
-                            new InetSocketAddress(local, localPort), new InetSocketAddress(target, port));
-                    assertEquals("Android must attribute the active VPN tuple to the app socket",
-                            Process.myUid(), owner);
-                    return;
-                }
-            }
-            fail("UDP probe did not reach the TUN descriptor for " + destination);
+            assertTrue("Active VPN did not attribute the UDP flow for " + destination,
+                    received.await(5000, TimeUnit.MILLISECONDS));
+            Intent result = observation.get();
+            assertNotNull("Flow-owner observation missing", result);
+            assertEquals("Android must attribute the active VPN tuple to the app socket",
+                    Process.myUid(), result.getIntExtra("uid", Process.INVALID_UID));
+            assertEquals(sender.getLocalPort(), result.getIntExtra("localPort", 0));
+            assertEquals(PORT, result.getIntExtra("remotePort", 0));
+            assertTrue(InetAddress.getByName("198.18.0.1").equals(
+                    InetAddress.getByName(result.getStringExtra("localAddress"))));
+            assertTrue(target.equals(InetAddress.getByName(result.getStringExtra("remoteAddress"))));
+        } finally {
+            activity.unregisterReceiver(receiver);
         }
     }
 }
