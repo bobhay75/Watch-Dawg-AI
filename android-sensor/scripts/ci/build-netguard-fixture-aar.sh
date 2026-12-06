@@ -53,7 +53,6 @@ b85b9044525f1766096add275f56bcf28ad2d106fc938d11ceb06de8699ee485  x86_64/libhev-
 CHECKSUMS
 )
 "$java_bin/javac" --release 8 -d "$work/classes" "$source_dir/android/hev/htproxy/TProxyService.java"
-"$java_bin/jar" --create --file "$stage/classes.jar" --date=2020-01-01T00:00:00Z -C "$work/classes" .
 printf '%s\n' '-keep class hev.htproxy.** { *; }' > "$stage/proguard.txt"
 cat > "$stage/AndroidManifest.xml" <<'MANIFEST'
 <?xml version="1.0" encoding="utf-8"?>
@@ -62,15 +61,27 @@ cat > "$stage/AndroidManifest.xml" <<'MANIFEST'
 </manifest>
 MANIFEST
 
-python3 - "$stage" "$work/fixture.aar" <<'PYTHON'
+python3 - "$work/classes" "$stage" "$work/fixture.aar" <<'PYTHON'
 from pathlib import Path
 import sys
-from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+from zipfile import ZIP_STORED, ZipFile, ZipInfo
 
-staging, archive = map(Path, sys.argv[1:])
+classes, staging, archive = map(Path, sys.argv[1:])
+
+def write_entry(bundle, name, data):
+    entry = ZipInfo(name, (2020, 1, 1, 0, 0, 0))
+    bundle.writestr(entry, data, compress_type=ZIP_STORED)
+
+def write_files(bundle, root):
+    for file in sorted(path for path in root.rglob("*") if path.is_file()):
+        write_entry(bundle, file.relative_to(root).as_posix(), file.read_bytes())
+
+# Store both archives so vendor-specific manifests and compression libraries
+# cannot change the fixture bundle's bytes.
+with ZipFile(staging / "classes.jar", "w") as jar:
+    write_entry(jar, "META-INF/MANIFEST.MF", b"Manifest-Version: 1.0\r\n\r\n")
+    write_files(jar, classes)
 with ZipFile(archive, "w") as bundle:
-    for file in sorted(path for path in staging.rglob("*") if path.is_file()):
-        entry = ZipInfo(file.relative_to(staging).as_posix(), (2020, 1, 1, 0, 0, 0))
-        bundle.writestr(entry, file.read_bytes(), compress_type=ZIP_DEFLATED)
+    write_files(bundle, staging)
 PYTHON
 install -m 0644 "$work/fixture.aar" "$output"
