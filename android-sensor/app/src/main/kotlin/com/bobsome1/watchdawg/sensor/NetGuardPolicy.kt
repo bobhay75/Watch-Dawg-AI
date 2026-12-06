@@ -2,6 +2,7 @@ package com.bobsome1.watchdawg.sensor
 
 import java.security.PublicKey
 import java.security.Signature
+import org.json.JSONObject
 
 /** Identity fields must come from PackageManager, never from an app's packet or UI claim. */
 internal data class NetGuardAppIdentity(
@@ -91,18 +92,50 @@ internal class NetGuardPolicy(
             !SIGNED_PACKAGE.matches(it.app.packageName) || it.destination.address.length > 45
         }) return false
         val normalized = supplied.map { normalizeRule(it) ?: return false }
-        val verified = runCatching {
-            Signature.getInstance(DeviceIdentity.ALGORITHM).run {
-                initVerify(key)
-                update(signedPayload(revision, supplied))
-                verify(signature)
-            }
-        }.getOrDefault(false)
-        if (!verified) return false
+        if (!verifies(key, signedPayload(revision, supplied), signature)) return false
         installRules(normalized)
         signedRevision = revision
         return true
     }
+
+    /** Loads the exact canonical bytes accepted by the signer, such as from a stored snapshot. */
+    @Synchronized
+    fun installEncodedSignedRules(payload: ByteArray, signature: ByteArray): Boolean {
+        val key = trustedPolicyKey ?: return false
+        if (payload.size !in 1..MAX_SIGNED_PAYLOAD_BYTES || signature.size !in 1..144) return false
+        val stablePayload = payload.copyOf()
+        val stableSignature = signature.copyOf()
+        if (!verifies(key, stablePayload, stableSignature)) return false
+        val decoded = try {
+            val json = JSONObject(stablePayload.toString(Charsets.UTF_8))
+            val revision = json.getLong("revision")
+            val entries = json.getJSONArray("rules")
+            if (entries.length() > 512) return false
+            val rules = List(entries.length()) { index ->
+                val rule = entries.getJSONObject(index)
+                NetGuardRule(
+                    NetGuardAppIdentity(rule.getInt("uid"), rule.getString("package"), rule.getString("signer_sha256")),
+                    NetGuardDestination(rule.getInt("ip_version"), rule.getString("address"),
+                        rule.getInt("protocol"), rule.getInt("port")),
+                    rule.getBoolean("allow_in_background"),
+                )
+            }
+            revision to rules
+        } catch (_: Exception) {
+            return false
+        }
+        val (revision, decodedRules) = decoded
+        if (!stablePayload.contentEquals(signedPayload(revision, decodedRules))) return false
+        return installSignedRules(revision, decodedRules, stableSignature)
+    }
+
+    private fun verifies(key: PublicKey, payload: ByteArray, signature: ByteArray): Boolean = runCatching {
+        Signature.getInstance(DeviceIdentity.ALGORITHM).run {
+            initVerify(key)
+            update(payload)
+            verify(signature)
+        }
+    }.getOrDefault(false)
 
     private fun normalizeRule(rule: NetGuardRule): NetGuardRule? {
         val destination = rule.destination.normalizedOrNull() ?: return null
@@ -287,6 +320,7 @@ internal class NetGuardPolicy(
         const val MAX_ACTIVE_TEMPORARY_AUTHORIZATIONS = 128
         private const val TCP = 6
         private const val UDP = 17
+        private const val MAX_SIGNED_PAYLOAD_BYTES = 320 * 1024
         private val SIGNED_PACKAGE = Regex("[A-Za-z0-9_.]{1,255}")
 
         fun signedPayload(revision: Long, rules: List<NetGuardRule>): ByteArray = CanonicalJson.encode(mapOf(

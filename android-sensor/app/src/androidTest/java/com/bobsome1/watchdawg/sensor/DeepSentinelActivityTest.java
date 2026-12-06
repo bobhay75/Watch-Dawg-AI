@@ -36,6 +36,10 @@ import android.widget.TextView;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.Signature;
+import java.security.spec.ECGenParameterSpec;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BooleanSupplier;
@@ -48,6 +52,31 @@ public final class DeepSentinelActivityTest
 
     public DeepSentinelActivityTest() {
         super(DeepSentinelActivity.class);
+    }
+
+    public void testSignedPolicyImportRequiresExactCanonicalBytes() throws Exception {
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
+        generator.initialize(new ECGenParameterSpec("secp256r1"));
+        KeyPair keys = generator.generateKeyPair();
+        NetGuardPolicy policy = new NetGuardPolicy(() -> 100L, 1000L, keys.getPublic(), 2L);
+        byte[] canonical = NetGuardPolicy.Companion.signedPayload(2L, java.util.Collections.emptyList());
+        String json = new String(canonical, StandardCharsets.UTF_8);
+        for (String invalid : new String[] { json + "\n", json.replace("\"rules\":[]", "\"rules\":[],\"extra\":0"),
+                json.replace("\"revision\":2", "\"revision\":2,\"revision\":2"),
+                json.replace("\"revision\":2", "\"revision\":\"2\"") }) {
+            byte[] payload = invalid.getBytes(StandardCharsets.UTF_8);
+            assertFalse(policy.installEncodedSignedRules(payload, signPolicyBytes(keys, payload)));
+        }
+        assertFalse(policy.installEncodedSignedRules(canonical, new byte[] { 1 }));
+        assertTrue(policy.installEncodedSignedRules(canonical, signPolicyBytes(keys, canonical)));
+        assertFalse(policy.installEncodedSignedRules(canonical, signPolicyBytes(keys, canonical)));
+    }
+
+    private static byte[] signPolicyBytes(KeyPair keys, byte[] payload) throws Exception {
+        Signature signer = Signature.getInstance(DeviceIdentity.ALGORITHM);
+        signer.initSign(keys.getPrivate());
+        signer.update(payload);
+        return signer.sign();
     }
 
     public void testStartsLockedWithSecureWindow() {
