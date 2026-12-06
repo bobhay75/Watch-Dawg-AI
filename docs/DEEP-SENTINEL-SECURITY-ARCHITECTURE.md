@@ -9,7 +9,7 @@ Deep Sentinel is currently a local Android posture dashboard with explicit capab
 | Tier | Current state | Enforcement boundary |
 | --- | --- | --- |
 | Consumer | Preview | Reads Android-reported settings on demand; secure-window protection applies only to Deep Sentinel's own screen. |
-| Managed | Test preview | Camera, screen capture, and location sharing restrictions are implemented in a separate test build. Physical-device acceptance remains pending. |
+| Managed | Test preview | A separate test build includes camera, screen capture, location sharing, and per-app microphone restrictions. MicLock dashboard instrumentation and physical-device acceptance remain pending. |
 | Hardened | Unsupported | No AOSP image, system service, SELinux policy, or kernel integration is implemented or validated. |
 
 Every capability is labeled Enforced, Monitoring only, Disabled, Unsupported, Unverified, or Error based on the available evidence. A status shown for one boundary does not imply coverage of another boundary.
@@ -94,6 +94,10 @@ The preflight records Android build and security patch information and the insta
 The separately built `managedPreview` variant has its own application ID and a test-only Android device administrator. After an authorized test device is provisioned with this app as device owner, an Android credential unlocks the dashboard. The **Review Managed preview policies** screen lets the owner explicitly apply or clear camera, screen capture, and location sharing restrictions. Watch-Dawg reads back its own settings from Android after each change. The location control applies Android's user restriction for sharing location and can affect navigation. The controls appear only when Android reports the exact Watch-Dawg administrator as active and device owner.
 
 To recover, unlock the dashboard, open **Review Managed preview policies**, and clear the applicable restrictions. Android policy settings can persist across an app restart. Managed preview controls are for authorized test devices pending Managed acceptance. The Consumer release archives exclude the preview administrator.
+
+For per-app microphone review, open **Review Managed preview policies**, choose **Review an app’s microphone permission**, and enter the Android package name of an eligible test app. Confirm the displayed package, UID, and signer before choosing **Deny microphone permission**. A new restriction requires an authenticated dashboard session and a separate confirmation. The preview checks the selected app and Android's policy again before changing it. It excludes shared-UID and system apps, default and system dialers, accessibility providers, and active administrators from new restrictions. Choose a test app that you do not rely on for communications or accessibility.
+
+To reverse a microphone denial, return to the same package and choose **Clear microphone denial**. This clears the device-owner policy. The app may need to request microphone permission again through Android. Changes to app roles after denial, third-party communications dependencies, and emergency calling compatibility still require validation. Live microphone monitoring and temporary microphone authorization remain unimplemented. The permission review does not open the microphone.
 
 ### Signed NetGuard rule snapshots
 

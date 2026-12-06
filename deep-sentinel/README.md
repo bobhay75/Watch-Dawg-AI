@@ -47,6 +47,12 @@ the current Android screen-lock credential. If Android will not accept the
 credential, use the device owner's documented Android account or device
 recovery procedure. Deep Sentinel cannot reset the device credential.
 
+If you applied a microphone denial in the enrolled Managed test preview, unlock
+the dashboard and open **Review Managed preview policies**. Select **Review an
+app’s microphone permission**, enter the same package, and confirm **Clear
+microphone denial**. The affected app may need to request the permission again
+through Android. See the [Managed preview scope and recovery guidance](../docs/DEEP-SENTINEL-SECURITY-ARCHITECTURE.md#managed-preview).
+
 To review an unexpected VPN or a changed default phone or messaging app, use
 the relevant Android Settings link from the dashboard or communication
 posture screen. Opening Settings locks the dashboard. Android manages VPN
