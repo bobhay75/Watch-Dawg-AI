@@ -267,11 +267,12 @@ The API 35 fixture verifies active-VpnService UID attribution, explicit VPN tear
 - Added an API 35 assertion that the isolated VPN fixture exposes its intended reserved IPv4 `/32` and IPv6 `/128` routes and does not install either IP family's default route. This protects the emulator fixture from capturing general device traffic while its lifecycle and attribution tests run.
 - This is a test-harness boundary check only. It does not validate Consumer product routing, VPN failure behavior, transition handling or leak prevention. The product's NetGuard state remains Unsupported.
 - At `beaa305`, all six repository workflows completed successfully, including API 35 instrumentation, Android release-variant builds, SBOM generation, and dependency/source scans. That run predates this route-boundary assertion and the native tunnel negative tests.
-- Local `node --test deep-sentinel/*.test.mjs` passed 18/18, and `npm test` passed 58/58 plus the Watch-Dawg test script. This workspace has no Android SDK/Gradle installation, so the new Java assertion is awaiting hosted API 35 instrumentation.
-- Hosted runs for proxy-denial tests (`47623941567`) and the combined route-boundary revision (`47624030864`) are still in Gradle build at the time of this update. Do not mark those newer Android assertions passed until emulator results complete.
+- Local `node --test deep-sentinel/*.test.mjs` passed 18/18, and `npm test` passed 58/58 plus the Watch-Dawg test script. The route assertion was verified in hosted API 35 instrumentation.
+- Hosted API 35 run `47623824633` passed the native proxy-denial case. Run `47623941567` passed all six instrumentation tests, including the separate no-listener test. Run `47624030864` also passed with the scoped VPN route assertions enabled.
 - Next: assess a controlled second-VPN conflict, test network transitions and leakage at the product boundary, and build the product forwarding path with OS-owned flow attribution before claiming any enforcement.
 
 ## NetGuard lease handling during VPN failure
 
 - When the policy engine evaluates a packet and its VPN readiness input is false, it now discards all temporary leases before returning `VPN_NOT_READY`. A regression test confirms that restoring readiness does not reactivate the former exception. All 112 local Android JVM tests and lint passed using the staged Android SDK and Gradle tools.
 - The product still needs a trusted operating-system readiness callback that revokes leases at the time of a VPN failure, including intervals without packets. This change is in the policy core and does not terminate live flows or provide rollout evidence.
+- Hosted validation at `34f3d4222fef364279394034d7955510ff973451` passed all PR checks. API 35 run `47624328838` includes the dashboard, lifecycle, scoped routes and both native failure cases. No physical-device, lockdown, or product egress verification was performed.
