@@ -13,6 +13,8 @@ bundle_pin=${4,,}
 version_code=$5
 version_name=$6
 application_id=com.bobsome1.watchdawg.sensor
+min_sdk=26
+target_sdk=35
 java="${JAVA_HOME:+$JAVA_HOME/bin/}java"
 bundletool=${BUNDLETOOL_JAR:?Set BUNDLETOOL_JAR to the verified bundletool-all-1.17.1.jar}
 bundletool_digest=$(sha256sum -- "$bundletool")
@@ -21,7 +23,7 @@ if [[ ${bundletool_digest%% *} != 45881ead13388872d82c4255b195488b7fc33f2cac5a9a
   exit 1
 fi
 
-signer_report=$("${APKSIGNER:-apksigner}" verify --min-sdk-version 26 --print-certs "$1")
+signer_report=$("${APKSIGNER:-apksigner}" verify --min-sdk-version "$min_sdk" --print-certs "$1")
 actual_pin=$(awk -F ': ' '/^Signer #[0-9]+ certificate SHA-256 digest: / { print tolower($2) }' <<< "$signer_report")
 if [[ "$actual_pin" != "$apk_pin" ]]; then
   echo 'APK signer does not match the approved certificate or there are multiple signers.' >&2
@@ -35,6 +37,11 @@ if [[ "$apk_manifest" != "package: name='$application_id' versionCode='$version_
   echo 'APK package or version does not match the expected release.' >&2
   exit 1
 fi
+if ! grep -Fxq "sdkVersion:'$min_sdk'" <<< "$apk_manifest" ||
+   ! grep -Fxq "targetSdkVersion:'$target_sdk'" <<< "$apk_manifest"; then
+  echo 'APK Android SDK levels do not match the expected release.' >&2
+  exit 1
+fi
 "$java" -jar "$bundletool" validate --bundle="$2"
 bundle_package=$("$java" -jar "$bundletool" dump manifest --bundle="$2" --xpath=/manifest/@package)
 bundle_code=$("$java" -jar "$bundletool" dump manifest --bundle="$2" --xpath=/manifest/@android:versionCode)
@@ -44,5 +51,11 @@ if [[ "$bundle_package" != "$application_id" || "$bundle_code" != "$version_code
   echo 'App Bundle package or version does not match the expected release.' >&2
   exit 1
 fi
-echo 'APK and App Bundle match the expected Watch-Dawg package and version'
+bundle_min_sdk=$("$java" -jar "$bundletool" dump manifest --bundle="$2" --xpath=/manifest/uses-sdk/@android:minSdkVersion)
+bundle_target_sdk=$("$java" -jar "$bundletool" dump manifest --bundle="$2" --xpath=/manifest/uses-sdk/@android:targetSdkVersion)
+if [[ "$bundle_min_sdk" != "$min_sdk" || "$bundle_target_sdk" != "$target_sdk" ]]; then
+  echo 'App Bundle Android SDK levels do not match the expected release.' >&2
+  exit 1
+fi
+echo 'APK and App Bundle match the expected Watch-Dawg package, version, and Android SDK levels'
 python3 "$script_dir/check-release-vpn-exclusion.py" "$1" "$2"
