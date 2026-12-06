@@ -28,6 +28,12 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         google()
+        if (System.getenv("GITHUB_ACTIONS") == "true") {
+            // The instrumentation provider also resolves coroutines outside pluginManagement.
+            maven("https://maven-central.storage-download.googleapis.com/maven2") {
+                content { includeModule("org.jetbrains.kotlinx", "kotlinx-coroutines-core") }
+            }
+        }
         mavenCentral()
     }
 }
