@@ -169,12 +169,13 @@ class NetGuardOwnerVpnService : VpnService() {
                 ownerAuthenticated = ownerStillAuthorized(), deviceUnlocked = ownerAvailable(),
                 appForeground = appIsForeground(), vpnReady = vpnReady(), localEndpoint = endpoint)
         ) return null
-        val deadline = policy.exactTemporaryFlowExpiry(rule.app, destination, endpoint) ?: return null
-        NetGuardVpnStartRequest.ProbeLease(deadline) {
+        val grant = policy.exactTemporaryFlowAuthorization(rule.app, destination, endpoint) ?: return null
+        NetGuardVpnStartRequest.ProbeLease(grant.expiresAt) {
             synchronized(lock) {
-                policy.revokeTemporaryFlow(rule.app, destination, endpoint)
+                policy.revokeTemporaryFlow(rule.app, destination, endpoint, grant.generation)
                 activeSockets.entries.firstOrNull { (flow, _) ->
-                    flow.app == rule.app && flow.tuple.local == endpoint && flow.tuple.remote == destination
+                    flow.leaseGeneration == grant.generation && flow.app == rule.app &&
+                        flow.tuple.local == endpoint && flow.tuple.remote == destination
                 }?.value?.socket?.close()
                 socket.close()
             }

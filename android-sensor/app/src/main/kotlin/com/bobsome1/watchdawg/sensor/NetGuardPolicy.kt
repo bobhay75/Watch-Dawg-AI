@@ -372,13 +372,16 @@ internal class NetGuardPolicy(
         }
     }
 
+    data class ExactFlowAuthorization(val expiresAt: Long, val generation: Long)
+
     @Synchronized
-    fun exactTemporaryFlowExpiry(app: NetGuardAppIdentity, destination: NetGuardDestination,
-        endpoint: NetGuardLocalEndpoint): Long? {
+    fun exactTemporaryFlowAuthorization(app: NetGuardAppIdentity, destination: NetGuardDestination,
+        endpoint: NetGuardLocalEndpoint): ExactFlowAuthorization? {
         purgeExpired() ?: return null
         val remote = destination.normalizedOrNull() ?: return null
         val local = endpoint.normalizedOrNull(remote.ipVersion) ?: return null
-        return leases.firstOrNull { it.app == app && it.destination == remote && it.localEndpoint == local }?.expiresAt
+        return leases.firstOrNull { it.app == app && it.destination == remote && it.localEndpoint == local }
+            ?.let { ExactFlowAuthorization(it.expiresAt, it.generation) }
     }
 
     @Synchronized
