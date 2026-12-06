@@ -8,6 +8,7 @@ import android.net.VpnService;
 import android.os.Build;
 import android.os.ParcelFileDescriptor;
 import android.os.Process;
+import android.os.SystemClock;
 import android.system.Os;
 import android.system.OsConstants;
 import android.system.StructPollfd;
@@ -26,6 +27,7 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Arrays;
@@ -38,6 +40,8 @@ final class FixtureTcpPath {
     static final int HOST_OBSERVER_PORT = 51884;
     static final byte[] REQUEST = "NETGUARD-TCP".getBytes(StandardCharsets.US_ASCII);
     static final byte[] REPLY = "NETGUARD-TCP-RETURN".getBytes(StandardCharsets.US_ASCII);
+    private static final int FIXTURE_IDLE_LIMIT_MILLIS = 5000;
+    private static final int IDLE_AUTHORIZATION_CHECK_MILLIS = 250;
     private static final String TAG = "FixtureTcpPath";
     private final VpnService service;
     private final int observerPort;
@@ -204,10 +208,26 @@ final class FixtureTcpPath {
             new DataInputStream(upstream.getInputStream()).readFully(reply);
             if (!authorized.getAsBoolean() || !Arrays.equals(REPLY, reply)) return;
             control.getOutputStream().write(REPLY);
-            request.read(); // Keep the established fixture flow open until the client or service closes it.
+            waitForClientOrRevocation(control, request, authorized);
         } catch (IOException error) {
             synchronized (this) {
                 if (!closed) Log.w(TAG, "Fixture TCP exchange ended", error);
+            }
+        }
+    }
+
+    private static void waitForClientOrRevocation(Socket control, DataInputStream request,
+            BooleanSupplier authorized) throws IOException {
+        long deadline = SystemClock.elapsedRealtime() + FIXTURE_IDLE_LIMIT_MILLIS;
+        while (authorized.getAsBoolean()) {
+            long remaining = deadline - SystemClock.elapsedRealtime();
+            if (remaining <= 0) return;
+            control.setSoTimeout((int) Math.min(remaining, IDLE_AUTHORIZATION_CHECK_MILLIS));
+            try {
+                request.read();
+                return;
+            } catch (SocketTimeoutException idle) {
+                // Recheck the owner and bound route even when the client sends nothing.
             }
         }
     }
