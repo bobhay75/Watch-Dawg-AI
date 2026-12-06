@@ -400,6 +400,17 @@ class DeepSentinelActivity : Activity() {
         }
         content.line("These counters cover the Watch-Dawg Android UID.")
         content.button("Refresh outbound total") { showNetworkActivity(sample) }
+        if (packageManager.resolveService(vpnPreviewIntent(), 0) != null && NetGuardVpnStartRequest.status.tunnelOpened) {
+            val traffic = NetGuardVpnStartRequest.traffic
+            content.heading("NetGuard VPN preview activity")
+            content.line("Monitoring only · %,d UDP datagrams sent · %,d payload bytes".format(
+                traffic.forwardedDatagrams, traffic.forwardedPayloadBytes
+            ))
+            content.line("%,d UDP replies returned · %,d frames denied by policy".format(
+                traffic.returnedDatagrams, traffic.policyDeniedFrames
+            ))
+            content.line("Current preview session · Watch-Dawg routes only")
+        }
         content.heading("Network coverage")
         content.line("Production outbound filtering and other apps' traffic · Unsupported")
         content.line("Bluetooth, USB, NFC, and tethered traffic · Unsupported")

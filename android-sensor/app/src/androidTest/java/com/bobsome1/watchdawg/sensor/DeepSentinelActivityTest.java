@@ -652,7 +652,14 @@ public final class DeepSentinelActivityTest
                 await("The dashboard must regain focus after granting VPN consent",
                         () -> dashboardHasFocus(activity));
                 authenticateDashboard(activity, ui);
-                openVpnPolicyScreen(activity);
+                tapDashboardButton(activity, "Review network activity");
+                awaitDashboardText(activity, "NetGuard VPN preview activity");
+                NetGuardVpnStartRequest.Traffic traffic = NetGuardVpnStartRequest.INSTANCE.getTraffic();
+                assertTrue("The session must count only actual sends", traffic.getForwardedDatagrams() >= 3);
+                assertTrue("The session must count authorized payload bytes", traffic.getForwardedPayloadBytes() >= 99);
+                assertTrue("The session must count the two verified replies", traffic.getReturnedDatagrams() >= 2);
+                assertTrue("The policy must count the rejected DNS question", traffic.getPolicyDeniedFrames() >= 1);
+                tapDashboardButton(activity, "Review NetGuard policy signer");
                 awaitDashboardText(activity, "Tunnel opened · limited UDP preview");
                 tapDashboardButton(activity, "Engage Deadbolt");
                 awaitDashboardText(activity, "Deadbolt is active");

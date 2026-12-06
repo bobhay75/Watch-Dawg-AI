@@ -21,7 +21,39 @@ internal object NetGuardVpnStartRequest {
         TUNNEL_FAILED("Error · The VPN preview tunnel closed unexpectedly"),
     }
 
+    data class Traffic(
+        val forwardedDatagrams: Long = 0,
+        val forwardedPayloadBytes: Long = 0,
+        val returnedDatagrams: Long = 0,
+        val policyDeniedFrames: Long = 0,
+    )
+
     @Volatile var status = Status.CLOSED
+    @Volatile var traffic = Traffic()
+        private set
+
+    @Synchronized
+    fun resetTraffic() {
+        traffic = Traffic()
+    }
+
+    @Synchronized
+    fun datagramForwarded(payloadBytes: Int) {
+        traffic = traffic.copy(
+            forwardedDatagrams = traffic.forwardedDatagrams + 1,
+            forwardedPayloadBytes = traffic.forwardedPayloadBytes + payloadBytes,
+        )
+    }
+
+    @Synchronized
+    fun datagramReturned() {
+        traffic = traffic.copy(returnedDatagrams = traffic.returnedDatagrams + 1)
+    }
+
+    @Synchronized
+    fun recordPolicyDenial() {
+        traffic = traffic.copy(policyDeniedFrames = traffic.policyDeniedFrames + 1)
+    }
 
     @Synchronized
     fun offer(plan: NetGuardPolicyTrust.VpnPlan, deadline: Long): String =

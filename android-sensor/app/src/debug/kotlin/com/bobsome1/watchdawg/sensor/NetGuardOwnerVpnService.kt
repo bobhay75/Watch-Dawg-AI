@@ -67,6 +67,7 @@ class NetGuardOwnerVpnService : VpnService() {
             requested.scope.routes.forEach { builder.addRoute(it.address, it.prefixLength) }
             check(ownerAvailable() && generation == NetGuardPolicyTrust.policyChangeGeneration)
             val descriptor = checkNotNull(builder.establish())
+            NetGuardVpnStartRequest.resetTraffic()
             tunnel = descriptor
             report(Status.OPEN)
             val gate = NetGuardPacketGate(identity, policy,
@@ -119,6 +120,10 @@ class NetGuardOwnerVpnService : VpnService() {
                 val payloadOffset = assessment.udpPayloadOffset
                 if (flow != null && payloadOffset != null) {
                     exchange(descriptor, upstream, gate, frame, length, flow, payloadOffset)
+                } else if (!assessment.decision.allowed) {
+                    synchronized(lock) {
+                        if (tunnel === descriptor) NetGuardVpnStartRequest.recordPolicyDenial()
+                    }
                 }
             }
         } catch (_: Exception) {
@@ -156,7 +161,9 @@ class NetGuardOwnerVpnService : VpnService() {
         } ?: return
         try {
             val sent = synchronized(lock) {
-                NetGuardUdpTransport.sendPacket(current, flow, frame, length, authorized)
+                val forwarded = NetGuardUdpTransport.sendPacket(current, flow, frame, length, authorized)
+                if (forwarded) NetGuardVpnStartRequest.datagramForwarded(length - payloadOffset)
+                forwarded
             }
             if (!sent) return
             val dns = remote.requiresDnsPolicy()
@@ -169,6 +176,7 @@ class NetGuardOwnerVpnService : VpnService() {
                 isAuthorized = authorized,
             ) {
                 AndroidNetGuardTun.writeFrame(descriptor.fileDescriptor, it, MTU)
+                NetGuardVpnStartRequest.datagramReturned()
             }
         } catch (_: IOException) {
             // Drop traffic when the protected upstream socket becomes unavailable.
@@ -189,6 +197,7 @@ class NetGuardOwnerVpnService : VpnService() {
         socket = null
         val descriptor = tunnel
         tunnel = null
+        NetGuardVpnStartRequest.resetTraffic()
         if (NetGuardVpnStartRequest.status.tunnelOpened) report(Status.CLOSED)
         runCatching { descriptor?.close() }
     }
