@@ -46,6 +46,12 @@ class NetGuardPolicyTest {
         assertFalse(restarted.authorizeTemporarily(app, destination, 1000, true, true, true, true))
         assertTrue(restarted.installSignedRules(2, emptyList(), sign(2, emptyList())))
         assertFalse(restarted.installSignedRules(2, emptyList(), sign(2, emptyList())))
+
+        val resolver = rule.copy(destination = destination.copy(protocolNumber = 17, port = 53),
+            dnsNames = setOf("fixture.invalid"), requireDnsLease = true)
+        val signedResolver = sign(3, listOf(resolver))
+        assertFalse(restarted.installSignedRules(3, listOf(resolver.copy(requireDnsLease = false)), signedResolver))
+        assertTrue(restarted.installSignedRules(3, listOf(resolver), signedResolver))
     }
 
     @Test

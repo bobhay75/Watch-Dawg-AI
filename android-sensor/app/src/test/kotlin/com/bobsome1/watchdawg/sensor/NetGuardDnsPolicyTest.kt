@@ -66,6 +66,33 @@ class NetGuardDnsPolicyTest {
     }
 
     @Test
+    fun leaseOnlyResolverRulesDenyOtherTuplesAndExpireWithoutAStandingFallback() {
+        var now = 100L
+        val owner = NetGuardAppIdentity(10_123, "org.example.dns", "a".repeat(64))
+        val endpoint = NetGuardDestination(4, "192.0.2.53", 17, 53)
+        val local = NetGuardLocalEndpoint("192.0.2.1", 50_001)
+        val flow = NetGuardFlowKey(owner, NetGuardTransportTuple(local, endpoint))
+        val policy = NetGuardPolicy({ now })
+        val rule = NetGuardRule(owner, endpoint, dnsNames = approved, requireDnsLease = true)
+        // A standing rule must not weaken a conflicting requirement for a lease.
+        policy.replaceRules(listOf(rule.copy(requireDnsLease = false), rule))
+        val query = question("fixture", 28)
+        val packet = IpPacketParser.Metadata(4, local.address, endpoint.address, 17, local.port,
+            endpoint.port, false, false, 28 + query.size)
+        fun permits(flow: NetGuardFlowKey) = policy.permitsDnsQuery(flow, query, 0, query.size)
+
+        assertFalse(policy.decide(packet, owner, true, true, true).allowed)
+        assertFalse(policy.authorizeTemporarily(owner, endpoint, 100, true, true, true, true))
+        assertTrue(policy.authorizeTemporarily(owner, endpoint, 100, true, true, true, true, local))
+        assertTrue(policy.decide(packet, owner, true, true, true).allowed)
+        assertTrue(permits(flow))
+        assertFalse(permits(flow.copy(tuple = flow.tuple.copy(local = local.copy(port = 50_002)))))
+        now += 100
+        assertFalse(permits(flow))
+        assertFalse(policy.decide(packet, owner, true, true, true).allowed)
+    }
+
+    @Test
     fun positiveResponseRequiresCompleteDirectAnswersForTheApprovedQuestion() {
         val query = question("fixture", 1)
         val response = query.copyOf().apply { this[2] = 0x81.toByte(); this[3] = 0x80.toByte(); this[7] = 1 }

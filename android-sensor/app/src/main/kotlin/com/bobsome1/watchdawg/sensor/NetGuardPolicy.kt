@@ -28,6 +28,7 @@ internal data class NetGuardRule(
     val destination: NetGuardDestination,
     val allowInBackground: Boolean = false,
     val dnsNames: Set<String> = emptySet(),
+    val requireDnsLease: Boolean = false,
 )
 
 internal enum class NetGuardDecisionReason {
@@ -121,6 +122,7 @@ internal class NetGuardPolicy(
                         rule.getInt("protocol"), rule.getInt("port")),
                     rule.getBoolean("allow_in_background"),
                     if (names == null) emptySet() else (0 until names.length()).map { names.getString(it) }.toSet(),
+                    rule.optBoolean("require_dns_lease", false),
                 )
             }
             revision to rules
@@ -155,7 +157,8 @@ internal class NetGuardPolicy(
         val destination = rule.destination.normalizedOrNull() ?: return null
         val names = rule.dnsNames
         if (names.size > MAX_DNS_NAMES || names.isNotEmpty() && !destination.requiresDnsPolicy() ||
-            names.any { name -> name.length > 253 || !DNS_NAME.matches(name) }
+            names.any { name -> name.length > 253 || !DNS_NAME.matches(name) } ||
+            rule.requireDnsLease && (names.isEmpty() || rule.allowInBackground)
         ) return null
         return rule.takeIf { it.app.isWellFormed() }?.copy(destination = destination, dnsNames = names.toSet())
     }
@@ -165,7 +168,8 @@ internal class NetGuardPolicy(
         val replacement = normalized.groupBy { it.app to it.destination }.values.map { matching ->
             val first = matching.first()
             first.copy(allowInBackground = matching.all { it.allowInBackground },
-                dnsNames = matching.drop(1).fold(first.dnsNames) { names, rule -> names intersect rule.dnsNames })
+                dnsNames = matching.drop(1).fold(first.dnsNames) { names, rule -> names intersect rule.dnsNames },
+                requireDnsLease = matching.any { it.requireDnsLease })
         }
         rules.clear()
         rules.addAll(replacement)
@@ -177,6 +181,7 @@ internal class NetGuardPolicy(
     fun permitsDnsQuery(flow: NetGuardFlowKey, packet: ByteArray, offset: Int, length: Int): Boolean {
         val destination = flow.tuple.remote.normalizedOrNull() ?: return false
         val rule = rules.firstOrNull { it.app == flow.app && it.destination == destination } ?: return false
+        if (rule.requireDnsLease && !hasTemporaryFlowAuthorization(flow.app, destination, flow.tuple.local)) return false
         return NetGuardDnsPolicy.permitsQuery(packet, offset, length, rule.dnsNames)
     }
 
@@ -199,9 +204,11 @@ internal class NetGuardPolicy(
             durationMillis !in 1..maximumLeaseMillis
         ) return false
         val normalizedDestination = destination.normalizedOrNull() ?: return false
-        if (normalizedDestination.requiresDnsPolicy()) return false
         val local = localEndpoint?.let { it.normalizedOrNull(destination.ipVersion) ?: return false }
-        if (rules.any { it.app == app && it.destination == normalizedDestination }) return false
+        val existingRule = rules.firstOrNull { it.app == app && it.destination == normalizedDestination }
+        if (normalizedDestination.requiresDnsPolicy()) {
+            if (existingRule?.requireDnsLease != true || existingRule.dnsNames.isEmpty() || local == null) return false
+        } else if (existingRule != null) return false
         if (now > Long.MAX_VALUE - durationMillis) return false
         val sameDestination = leases.filter { it.app == app && it.destination == normalizedDestination }
         // A broad lease would continue to authorize a flow after its narrower lease is removed.
@@ -263,6 +270,7 @@ internal class NetGuardPolicy(
         }
         val rule = rules.firstOrNull { it.app == app && it.destination == destination }
             ?: return deny(NetGuardDecisionReason.DEFAULT_DENY)
+        if (rule.requireDnsLease) return deny(NetGuardDecisionReason.DEFAULT_DENY)
         if (!foreground && !rule.allowInBackground) {
             return deny(NetGuardDecisionReason.BACKGROUND_NOT_ALLOWED)
         }
@@ -370,6 +378,7 @@ internal class NetGuardPolicy(
                         "allow_in_background" to rule.allowInBackground,
                     ))
                     if (rule.dnsNames.isNotEmpty()) put("dns_names", rule.dnsNames.sorted())
+                    if (rule.requireDnsLease) put("require_dns_lease", true)
                 }
             },
         )).toByteArray(Charsets.UTF_8)

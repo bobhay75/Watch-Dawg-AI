@@ -52,6 +52,10 @@ the original transaction and question before tunnel reinjection. Alias
 resolution, extra sections, DNS over TCP or encrypted transports, and DNSSEC
 validation remain outside the fixture's coverage.
 
+Resolver rules can require a short-lived authorization for an exact local
+socket. This mode denies DNS before the lease and after its expiry. An
+overlapping standing rule cannot bypass it.
+
 Managed restrictions must be implemented and verified one API at a time under Android Enterprise device-owner enrollment. Hardened mode requires a reproducible AOSP-compatible build and separate validation of SELinux, kernel, modem, hardware sensor isolation and update/recovery boundaries. Neither tier may be advertised as available until those checks pass.
 
 ## Reporting and release
