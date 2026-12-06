@@ -4,6 +4,7 @@ import socket
 import sys
 from pathlib import Path
 from threading import Thread
+from time import monotonic
 
 
 result_dir = Path(sys.argv[1])
@@ -39,6 +40,8 @@ probes = {
     b"NETGUARD-POLICY-REJECTED": "policy-rejected",
     b"NETGUARD-POLICY-RECOVERED-NO-LEASE": "policy-recovered-no-lease",
 }
+
+
 def observe_tcp(listener):
     while True:
         connection, _ = listener.accept()
@@ -49,9 +52,12 @@ def observe_tcp(listener):
                     if stream.read(len(b"NETGUARD-TCP")) != b"NETGUARD-TCP":
                         continue
                     (result_dir / "tcp-host-forwarded").touch()
+                    started = monotonic()
                     connection.sendall(b"NETGUARD-TCP-RETURN")
                     if stream.read(1) == b"":
                         (result_dir / "tcp-host-closed").touch()
+                        elapsed_ms = round((monotonic() - started) * 1000)
+                        (result_dir / "tcp-host-close-ms").write_text(str(elapsed_ms), encoding="ascii")
             except OSError:
                 continue
 

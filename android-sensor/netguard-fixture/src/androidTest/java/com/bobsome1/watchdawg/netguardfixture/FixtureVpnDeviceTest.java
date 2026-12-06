@@ -146,6 +146,13 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
                 byte[] response = new byte[FixtureTcpPath.REPLY.length];
                 new DataInputStream(client.getInputStream()).readFully(response);
                 assertTrue(Arrays.equals(FixtureTcpPath.REPLY, response));
+                client.setSoTimeout(150);
+                try {
+                    client.getInputStream().read();
+                    fail("The authorized TCP stream must stay open before revocation");
+                } catch (SocketTimeoutException expected) {
+                    // The stream is still open and has no further approved payload.
+                }
 
                 try (Socket denied = new Socket()) {
                     vpn.bindSocket(denied);

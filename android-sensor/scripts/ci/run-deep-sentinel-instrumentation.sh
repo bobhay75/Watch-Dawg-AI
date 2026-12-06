@@ -40,11 +40,14 @@ for phase in forwarded dns-ipv4 leased leased-peer survivor tcp-host-forwarded t
   [ ! -f "$fixture_dir/$phase" ] || observed=yes
   printf '%s %s\n' "$phase" "$observed"
 done > "$results_dir/netguard-host-observations.txt"
-if [ ! -f "$fixture_dir/tcp-host-forwarded" ] || [ ! -f "$fixture_dir/tcp-host-closed" ]; then
-  echo "The TCP host observer did not verify the bound exchange and stream closure." >&2
+tcp_close_ms=$(cat "$fixture_dir/tcp-host-close-ms" 2>/dev/null)
+# The fixture can close an idle socket after five seconds. Require earlier host-observed EOF.
+if [ ! -f "$fixture_dir/tcp-host-forwarded" ] || [ ! -f "$fixture_dir/tcp-host-closed" ] ||
+   [[ ! "$tcp_close_ms" =~ ^[0-9]{1,5}$ ]] || [ "$tcp_close_ms" -ge 3500 ]; then
+  echo "The TCP host observer did not verify the bound exchange and early stream closure." >&2
   result=1
 else
-  printf '%s\n' 'Observed the fixed IPv4 TCP request and end-of-stream on the emulator host.' \
+  printf 'Observed the fixed IPv4 TCP request and end-of-stream after %s ms on the emulator host.\n' "$tcp_close_ms" \
     | tee "$results_dir/netguard-tcp-host.txt"
 fi
 if [ "$result" -eq 124 ] || [ "$result" -eq 137 ]; then
