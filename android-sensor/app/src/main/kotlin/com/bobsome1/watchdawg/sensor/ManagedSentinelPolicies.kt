@@ -96,8 +96,15 @@ internal class ManagedSentinelPolicies(context: Context) {
         val systemPhone = checkNotNull(phones.systemDialerPackage) { "Android did not identify the system phone app" }
         val defaultPhone = checkNotNull(phones.defaultDialerPackage) { "Android did not identify the default phone app" }
         val installedAccessibility = checkNotNull(accessibility?.installedAccessibilityServiceList)
+        val services = packages.getPackageInfo(packageName, PackageManager.GET_SERVICES).services.orEmpty()
+        val essentialServicePermissions = setOf(
+            Manifest.permission.BIND_ACCESSIBILITY_SERVICE,
+            Manifest.permission.BIND_TELECOM_CONNECTION_SERVICE,
+            Manifest.permission.BIND_INCALL_SERVICE,
+        )
         check(packageName != systemPhone && packageName != defaultPhone &&
             installedAccessibility.none { it.resolveInfo.serviceInfo.packageName == packageName } &&
+            services.none { it.permission in essentialServicePermissions } &&
             manager.activeAdmins.orEmpty().none { it.packageName == packageName }) {
             "Phone, accessibility, and administrator apps are excluded from Managed MicLock"
         }
