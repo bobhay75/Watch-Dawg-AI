@@ -860,6 +860,14 @@ public final class DeepSentinelActivityTest
                     () -> AndroidVpnPosture.read(connectivity) == AndroidVpnPosture.VPN);
             Network vpn = connectivity.getActiveNetwork();
             assertNotNull(vpn);
+            LinkProperties vpnLinks = connectivity.getLinkProperties(vpn);
+            assertNotNull("Android must report the established VPN routes", vpnLinks);
+            InetAddress fixtureHost = InetAddress.getByName("10.0.2.2");
+            assertTrue("The VPN must install an exact route to the signed fixture destination",
+                    vpnLinks.getRoutes().stream().anyMatch(route ->
+                            route.getDestination().getPrefixLength() == 32 && route.matches(fixtureHost)));
+            assertFalse("Neither IP family may have a default route in the split preview",
+                    vpnLinks.getRoutes().stream().anyMatch(RouteInfo::isDefaultRoute));
             verifyOwnerVpnDns(vpn);
             verifyParallelOwnerExchanges(vpn);
             try (DatagramSocket client = new DatagramSocket()) {
