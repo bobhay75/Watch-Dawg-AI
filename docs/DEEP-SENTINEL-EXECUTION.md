@@ -179,10 +179,11 @@ The new correlation tests and CI workflow passed GitHub Actions reference tests 
 - Local fixture debug assembly, instrumentation APK assembly, and lint passed. Archive inspection found all four HEV ABIs in the instrumentation APK. The hosted API 35 emulator run will validate native loading and the packet round trip.
 
 - The first hosted fixture run passed the three dashboard tests and failed to load HEV in the separate fixture process with `UnsatisfiedLinkError`. Moved the AAR from the instrumentation APK to the fixture target APK so the target classloader has access to its native libraries. Watch-Dawg Sensor still excludes the AAR.
+- The corrected API 35 run `47618117438` passed all three dashboard instrumentation cases and the new native tunnel fixture: 4 tests, 0 failures/errors. The fixture exercised synthetic IPv4 and IPv6 UDP packets through HEV and a loopback SOCKS relay; it did not create a VpnService interface, route device traffic, test TCP/DNS or establish leakage/fail-closed behavior. All six repository workflows completed successfully at commit `d4c023e`.
 
 ## Next action
 
-Run the NetGuard policy tests in CI and inspect the Android native tunnel instrumentation result. Then extend the pinned HEV fixture to TCP/DNS, consent and readiness, teardown-on-revoke, fail-closed behavior, and IPv4/IPv6 leak checks. Maintain NetGuard as Unsupported until end-to-end enforcement is verified. Integrate the pending Pixel 7 Pro results. Managed enforcement, signing, physical acceptance and production distribution remain open.
+Verify the policy and attribution regression suites after the JVM protocol fix, then test `ConnectivityManager.getConnectionOwnerUid` against actual tuples captured by an active VpnService. Extend the pinned HEV fixture to TCP/DNS, consent and readiness, teardown-on-revoke, fail-closed behavior, and IPv4/IPv6 leak checks. Maintain NetGuard as Unsupported until end-to-end enforcement is verified. Integrate the pending Pixel 7 Pro results. Managed enforcement, signing, physical acceptance and production distribution remain open.
 
 ## Release gates not yet passed
 
