@@ -433,44 +433,63 @@ class DeepSentinelActivity : Activity() {
     }
 
     private fun showSensorPermissions() {
-        runDashboardTask({ readSensorGrants() }) { grants ->
+        runDashboardTask({
+            SensorReview(
+                cameraPolicy = reportAdminRestriction {
+                    getSystemService(DevicePolicyManager::class.java).getCameraDisabled(null)
+                },
+                locationStatus = readLocationStatus(),
+                locationRestriction = readLocationRestriction(),
+                grants = readSensorGrants(),
+            )
+        }) { review ->
             val content = dashboardScreen("Sensor permission review")
             content.line("Monitoring only. Grants apply to packages visible to this Android user. " +
                 "UIDs can be shared. Signer fingerprints identify certificates reported by Android. " +
                 "Live sensor use and enforcement are unavailable.")
-            content.line("Android administrator camera policy · " + reportAdminRestriction {
-                getSystemService(DevicePolicyManager::class.java).getCameraDisabled(null)
-            })
+            content.line("Android administrator camera policy · ${review.cameraPolicy}")
             content.heading("Android location settings")
-            val location = if (Build.VERSION.SDK_INT >= 28) {
-                observe {
-                    val manager = getSystemService(LocationManager::class.java)
-                    when (manager?.isLocationEnabled) {
-                        true -> "Monitoring only · Android reports location enabled"
-                        false -> "Monitoring only · Android reports location disabled"
-                        null -> "Unverified · Android did not report the location service"
-                    }
-                }
-            } else {
-                "Unsupported · Location status requires Android 9 or newer"
-            }
-            content.line(location)
-            content.line("Location sharing restriction · " + observe {
-                val restrictions = getSystemService(UserManager::class.java)
-                when (restrictions?.hasUserRestriction(UserManager.DISALLOW_SHARE_LOCATION)) {
-                    true -> "Monitoring only · Android reports restricted"
-                    false -> "Monitoring only · Android reports no user restriction"
-                    null -> "Unverified · Android did not report user restrictions"
-                }
-            })
+            content.line(review.locationStatus)
+            content.line("Location sharing restriction · ${review.locationRestriction}")
             content.button("Review location in Android Settings") {
                 openSettings(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
             }
-            for ((label, result) in grants) {
+            for ((label, result) in review.grants) {
                 content.heading(label)
                 content.line(result)
             }
             content.button("Return to dashboard") { showDashboard() }
+        }
+    }
+
+    private data class SensorReview(
+        val cameraPolicy: String,
+        val locationStatus: String,
+        val locationRestriction: String,
+        val grants: List<Pair<String, String>>,
+    )
+
+    private fun readLocationStatus(): String {
+        return if (Build.VERSION.SDK_INT >= 28) {
+            observe {
+                val manager = getSystemService(LocationManager::class.java)
+                when (manager?.isLocationEnabled) {
+                    true -> "Monitoring only · Android reports location enabled"
+                    false -> "Monitoring only · Android reports location disabled"
+                    null -> "Unverified · Android did not report the location service"
+                }
+            }
+        } else {
+            "Unsupported · Location status requires Android 9 or newer"
+        }
+    }
+
+    private fun readLocationRestriction(): String = observe {
+        val restrictions = getSystemService(UserManager::class.java)
+        when (restrictions?.hasUserRestriction(UserManager.DISALLOW_SHARE_LOCATION)) {
+            true -> "Monitoring only · Android reports restricted"
+            false -> "Monitoring only · Android reports no user restriction"
+            null -> "Unverified · Android did not report user restrictions"
         }
     }
 
