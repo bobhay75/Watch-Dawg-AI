@@ -5,12 +5,16 @@ import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
 import android.system.Os
@@ -34,6 +38,30 @@ class NetGuardProbeService : VpnService() {
     private val outbound = NetGuardFlowTable<DatagramSocket>(MAX_RELAY_FLOWS, RELAY_IDLE_MILLIS,
         SystemClock::elapsedRealtime)
     private var relayApp: NetGuardAppIdentity? = null
+    private val screenOffReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != Intent.ACTION_SCREEN_OFF) return
+            synchronized(relayLock) {
+                policy?.revokeAllTemporaryAuthorizations()
+                outbound.retireWhere { true }
+                expireRelayIfNeeded()
+            }
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(screenOffReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(screenOffReceiver, filter)
+        }
+    }
+
+    private fun isDeviceAvailable(): Boolean =
+        getSystemService(PowerManager::class.java).isInteractive &&
+            !getSystemService(KeyguardManager::class.java).isDeviceLocked
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == STOP || Build.HARDWARE !in setOf("ranchu", "goldfish")) {
@@ -63,7 +91,6 @@ class NetGuardProbeService : VpnService() {
             .setSmallIcon(android.R.drawable.stat_sys_warning)
             .build())
         val connectivity = getSystemService(ConnectivityManager::class.java)
-        val keyguard = getSystemService(KeyguardManager::class.java)
         val identity = AndroidNetGuardIdentitySource(connectivity, packageManager)
         val policy = NetGuardPolicy(SystemClock::elapsedRealtime)
         try {
@@ -99,7 +126,6 @@ class NetGuardProbeService : VpnService() {
                 relayLeaseStarted = false
                 relayExpired = false
                 relayFlowRevoked = false
-                relayFlowRevoked = false
             }
             val gate = NetGuardPacketGate(identity, policy,
                 isVpnReady = {
@@ -107,7 +133,7 @@ class NetGuardProbeService : VpnService() {
                     tunnel === descriptor && active != null &&
                         connectivity.getNetworkCapabilities(active)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
                 },
-                isDeviceUnlocked = { !keyguard.isDeviceLocked },
+                isDeviceUnlocked = ::isDeviceAvailable,
                 isForeground = { it.uid == Process.myUid() && isOwnAppForeground() },
             )
             reader = Thread({ readPackets(descriptor, gate) }, "netguard-authorization-test").also { it.start() }
@@ -234,7 +260,7 @@ class NetGuardProbeService : VpnService() {
             probePolicy.authorizeTemporarily(
                 identity, relayDestination, LEASE_MILLIS,
                 ownerAuthenticated = true,
-                deviceUnlocked = !getSystemService(KeyguardManager::class.java).isDeviceLocked,
+                deviceUnlocked = isDeviceAvailable(),
                 appForeground = isOwnAppForeground(),
                 vpnReady = vpnReady,
                 localEndpoint = NetGuardLocalEndpoint(RELAY_SOURCE, port),
@@ -306,6 +332,7 @@ class NetGuardProbeService : VpnService() {
     }
 
     override fun onDestroy() {
+        unregisterReceiver(screenOffReceiver)
         stopProbe()
         super.onDestroy()
     }
