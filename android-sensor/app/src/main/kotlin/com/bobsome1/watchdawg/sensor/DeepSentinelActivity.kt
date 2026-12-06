@@ -39,7 +39,9 @@ import java.util.concurrent.Executors
 
 class DeepSentinelActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
-    private val expireSession = Runnable { lockDashboard() }
+    private var countdownLabel: TextView? = null
+    private val updateCountdown = Runnable { renderCountdown() }
+    private val isManagedPreview get() = packageName == "com.bobsome1.watchdawg.sensor.managed"
     private val gateKeeper = GateKeeper(SystemClock::elapsedRealtime) {
         !getSystemService(PowerManager::class.java).isInteractive ||
             getSystemService(KeyguardManager::class.java).isDeviceLocked
@@ -84,7 +86,7 @@ class DeepSentinelActivity : Activity() {
         unregisterReceiver(screenOff)
         gateKeeper.revokeAll()
         discardPendingExport()
-        handler.removeCallbacks(expireSession)
+        clearCountdown()
         super.onDestroy()
     }
 
@@ -106,8 +108,6 @@ class DeepSentinelActivity : Activity() {
             credentialRequest = null
             if (request == CredentialRequest.PENDING && resultCode == RESULT_OK) {
                 gateKeeper.credentialConfirmed()
-                handler.removeCallbacks(expireSession)
-                handler.postDelayed(expireSession, GateKeeper.SESSION_MILLIS)
                 showDashboard()
             }
         }
@@ -125,11 +125,12 @@ class DeepSentinelActivity : Activity() {
     }
 
     private fun showLockedDashboard() {
-        handler.removeCallbacks(expireSession)
+        clearCountdown()
         dismissEvidenceDialog()
         val content = screen()
         content.heading("Deep Sentinel")
-        content.line("Consumer preview. Confirm your Android screen lock to review security posture. " +
+        val edition = if (isManagedPreview) "Managed test preview" else "Consumer preview"
+        content.line("$edition. Confirm your Android screen lock to review security posture. " +
             "Posture is read locally. You can choose to record or export the displayed types of observations.")
         content.button("Unlock with Android screen lock") { confirmCredential() }
     }
@@ -157,6 +158,7 @@ class DeepSentinelActivity : Activity() {
     }
 
     private fun screen(): LinearLayout {
+        clearCountdown()
         stopDefaultNetworkObservation()
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -172,6 +174,25 @@ class DeepSentinelActivity : Activity() {
     private fun dashboardScreen(title: String) = screen().apply {
         heading(title)
         button("Lock dashboard") { lockDashboard() }
+        countdownLabel = line("")
+        renderCountdown()
+    }
+
+    private fun clearCountdown() {
+        handler.removeCallbacks(updateCountdown)
+        countdownLabel = null
+    }
+
+    private fun renderCountdown() {
+        val label = countdownLabel ?: return
+        val remaining = (gateKeeper.dashboardLease()?.expiresAt ?: 0L) - SystemClock.elapsedRealtime()
+        if (remaining <= 0) {
+            lockDashboard()
+            return
+        }
+        val seconds = (remaining + 999L) / 1000L
+        label.text = "Dashboard locks in ${seconds}s"
+        handler.postDelayed(updateCountdown, remaining - (seconds - 1) * 1000L)
     }
 
     private fun showDashboard() {
@@ -180,7 +201,7 @@ class DeepSentinelActivity : Activity() {
             return
         }
         val content = dashboardScreen("Deep Sentinel")
-        val managedPreview = packageName == "com.bobsome1.watchdawg.sensor.managed"
+        val managedPreview = isManagedPreview
         val managedEnrollment = if (managedPreview) {
             runCatching { managedPolicies.isEnrolled() }.getOrNull()
         } else null
