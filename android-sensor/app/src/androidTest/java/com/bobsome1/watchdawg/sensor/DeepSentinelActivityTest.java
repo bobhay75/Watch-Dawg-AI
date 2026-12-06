@@ -347,6 +347,7 @@ public final class DeepSentinelActivityTest
                 int current = remainingDashboardSeconds(activity);
                 return current > 0 && current < initialSeconds;
             });
+            verifyNetGuardPolicyUi(activity, ui);
             tapDashboardButton(activity, "Return to dashboard");
             verifyAppBaselineUi(activity, ui);
             tapDashboardButton(activity, "Review sensor permissions");
@@ -465,6 +466,75 @@ public final class DeepSentinelActivityTest
             runShell(ui, "locksettings clear --old " + FIXTURE_PIN);
             assertFalse("The fixture credential must be removed", keyguard.isDeviceSecure());
         }
+    }
+
+    private void verifyNetGuardPolicyUi(DeepSentinelActivity activity, UiAutomation ui) throws Exception {
+        File directory = activity.getNoBackupFilesDir();
+        File enrollmentFile = new File(directory, "deep-sentinel-netguard-trust-v1");
+        File rulesFile = new File(directory, "deep-sentinel-netguard-rules-v1");
+        for (File file : new File[] { enrollmentFile, rulesFile }) {
+            for (String suffix : new String[] { "", ".bak", ".new" }) {
+                assertFalse("Use an emulator without existing NetGuard policy data",
+                        new File(file.getPath() + suffix).exists());
+            }
+        }
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
+        generator.initialize(new ECGenParameterSpec("secp256r1"));
+        KeyPair keys = generator.generateKeyPair();
+        byte[] payload = NetGuardPolicy.Companion.signedPayload(42L, java.util.Collections.emptyList());
+        NetGuardPolicyTrust trust = new NetGuardPolicyTrust(activity);
+        try {
+            tapDashboardButton(activity, "Review NetGuard policy signer");
+            awaitDashboardText(activity, "Review signer enrollment");
+            setPolicyField(activity, "P-256 public key in Base64 DER format",
+                    java.util.Base64.getEncoder().encodeToString(keys.getPublic().getEncoded()));
+            setPolicyField(activity, "Minimum policy revision", "42");
+            tapDashboardButton(activity, "Review signer enrollment");
+            clickDialogButton(ui, "Cancel");
+            assertNull(trust.read());
+            tapDashboardButton(activity, "Review signer enrollment");
+            clickDialogButton(ui, "Enroll signer");
+            awaitDashboardText(activity, "No signed policy staged");
+            assertEquals(DeviceIdentity.sha256Hex(keys.getPublic().getEncoded()), trust.read().getFingerprint());
+
+            tapDashboardButton(activity, "Import signed NetGuard rules");
+            setPolicyField(activity, "Signed policy JSON", new String(payload, StandardCharsets.UTF_8));
+            setPolicyField(activity, "Base64 signature",
+                    java.util.Base64.getEncoder().encodeToString(signPolicyBytes(keys, payload)));
+            tapDashboardButton(activity, "Review policy import");
+            clickDialogButton(ui, "Cancel");
+            assertNull(trust.stagedRevision());
+            tapDashboardButton(activity, "Review policy import");
+            clickDialogButton(ui, "Import policy");
+            awaitDashboardText(activity, "Verified staged policy revision 42");
+            assertEquals(Long.valueOf(42L), trust.stagedRevision());
+            tapDashboardButton(activity, "Return to network activity");
+        } finally {
+            new android.util.AtomicFile(rulesFile).delete();
+            new android.util.AtomicFile(enrollmentFile).delete();
+        }
+    }
+
+    private void setPolicyField(DeepSentinelActivity activity, String hint, String value) {
+        getInstrumentation().runOnMainSync(() -> {
+            EditText field = findEditTextByHint(activity.getWindow().getDecorView(), hint);
+            assertNotNull("Expected policy field " + hint, field);
+            field.setText(value);
+        });
+    }
+
+    private static EditText findEditTextByHint(View view, String hint) {
+        if (view instanceof EditText && hint.equals(String.valueOf(((EditText) view).getHint()))) {
+            return (EditText) view;
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int index = 0; index < group.getChildCount(); index++) {
+                EditText field = findEditTextByHint(group.getChildAt(index), hint);
+                if (field != null) return field;
+            }
+        }
+        return null;
     }
 
     @DeviceCredentialFixture
