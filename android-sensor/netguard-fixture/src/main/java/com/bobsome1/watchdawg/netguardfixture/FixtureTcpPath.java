@@ -227,7 +227,7 @@ final class FixtureTcpPath {
         }
     }
 
-    private static boolean authenticateProxy(DataInputStream request, byte[] password) throws IOException {
+    static boolean authenticateProxy(DataInputStream request, byte[] password) throws IOException {
         if (request.readUnsignedByte() != 1) return false;
         byte[] username = new byte[request.readUnsignedByte()];
         request.readFully(username);

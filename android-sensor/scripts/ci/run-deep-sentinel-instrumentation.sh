@@ -320,13 +320,14 @@ if [ "$result" -eq 0 ]; then
       echo "The required managed policy fixture did not pass." >&2
       result=1
     fi
-    tcp_read_result="$results_dir/tcp-read-revocation.txt"
+    tcp_read_result="$results_dir/tcp-proxy-and-revocation.txt"
+    tcp_fixture_class=com.bobsome1.watchdawg.netguardfixture.NetGuardTunnelDeviceTest
     timeout --kill-after=10s 60s adb shell am instrument -w \
-      -e class 'com.bobsome1.watchdawg.netguardfixture.NetGuardTunnelDeviceTest#testTcpRevocationRejectsAnIncompleteReply' \
+      -e class "$tcp_fixture_class#testTcpRevocationRejectsAnIncompleteReply,$tcp_fixture_class#testTcpProxyRejectsIncorrectSessionCredential" \
       "$managed_target" | tee "$tcp_read_result"
     tcp_read_status=${PIPESTATUS[0]}
-    if [ "$tcp_read_status" -ne 0 ] || ! grep -Eq '^OK \(1 test\)[[:space:]]*$' "$tcp_read_result"; then
-      echo "The TCP partial-read revocation fixture did not pass." >&2
+    if [ "$tcp_read_status" -ne 0 ] || ! grep -Eq '^OK \(2 tests\)[[:space:]]*$' "$tcp_read_result"; then
+      echo "The TCP authentication and partial-read revocation fixtures did not pass." >&2
       result=1
     fi
     if ! timeout 30s adb shell pm revoke --user 0 "$managed_permission_peer" android.permission.RECORD_AUDIO; then

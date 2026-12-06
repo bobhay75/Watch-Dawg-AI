@@ -10,6 +10,7 @@ import android.test.InstrumentationTestCase;
 
 import hev.htproxy.TProxyService;
 
+import java.io.ByteArrayInputStream;
 import java.io.DataInputStream;
 import java.io.File;
 import java.io.FileDescriptor;
@@ -83,6 +84,16 @@ public final class NetGuardTunnelDeviceTest extends InstrumentationTestCase {
         } finally {
             fixture.shutdownNow();
         }
+    }
+
+    public void testTcpProxyRejectsIncorrectSessionCredential() throws Exception {
+        byte[] password = {42, 43};
+        byte[] request = {1, 8, 'n', 'e', 't', 'g', 'u', 'a', 'r', 'd', 2, 42, 44};
+        assertFalse(FixtureTcpPath.authenticateProxy(
+                new DataInputStream(new ByteArrayInputStream(request)), password));
+        request[request.length - 1] = 43;
+        assertTrue(FixtureTcpPath.authenticateProxy(
+                new DataInputStream(new ByteArrayInputStream(request)), password));
     }
 
     public void testTcpRevocationRejectsAnIncompleteReply() throws Exception {
