@@ -12,6 +12,8 @@ dns_reply = dns_query[:2] + bytes.fromhex("81800001000100000000") + dns_query[12
 )
 probes = {
     dns_query: "dns-ipv4",
+    dns_query[:1] + b"\x45" + dns_query[2:]: "dns-ipv4-before-lease",
+    dns_query[:1] + b"\x44" + dns_query[2:]: "dns-ipv4-after-lease",
     b"NETGUARD-BEFORE": "before",
     b"NETGUARD-MANAGED-BEFORE": "managed-before",
     b"NETGUARD-MANAGED-ACTIVE": "managed-active",

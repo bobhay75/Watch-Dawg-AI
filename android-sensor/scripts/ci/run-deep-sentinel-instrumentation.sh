@@ -74,6 +74,10 @@ if [ "$result" -eq 0 ] && [ ! -f "$fixture_dir/dns-ipv4" ]; then
   echo "The independent host did not observe the approved IPv4 DNS query." >&2
   result=1
 fi
+if [ -f "$fixture_dir/dns-ipv4-before-lease" ] || [ -f "$fixture_dir/dns-ipv4-after-lease" ]; then
+  echo "The independent host received a DNS query outside its lease." >&2
+  result=1
+fi
 if [ "$result" -eq 0 ] && { [ ! -s "$fixture_dir/leased-peer" ] || cmp -s "$fixture_dir/leased" "$fixture_dir/leased-peer"; }; then
   echo "The host did not observe both leased relay flows on separate sockets" >&2
   result=1

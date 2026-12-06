@@ -106,7 +106,7 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
             ipv6.setSoTimeout(450);
             assertRelayDenied(ipv6, dnsQuery("blocked", 0x49), "DNS_QUERY_DENIED");
             assertIpv6DnsRoundTrip(ipv6, observer);
-            assertIpv4DnsRoundTrip(vpn, target);
+            assertIpv4DnsRoundTrip(activity, service, vpn, target);
 
             byte[] pendingQuestion = dnsQuery("fixture", 0x48);
             ipv6.send(new DatagramPacket(pendingQuestion, pendingQuestion.length));
@@ -287,7 +287,8 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
         positiveReply.get(5, TimeUnit.SECONDS);
     }
 
-    private static void assertIpv4DnsRoundTrip(Network vpn, InetAddress target) throws Exception {
+    private void assertIpv4DnsRoundTrip(DeepSentinelActivity activity, Intent service, Network vpn,
+            InetAddress target) throws Exception {
         byte[] question = dnsQuery("fixture", 0x46);
         question[question.length - 3] = 1;
         byte[] positive = Arrays.copyOf(question, question.length + 16);
@@ -300,7 +301,19 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
             vpn.bindSocket(dns);
             dns.connect(target, NetGuardProbeService.DNS_PORT);
             dns.setSoTimeout(450);
+            byte[] tooEarly = question.clone();
+            tooEarly[1] = 0x45;
+            assertRelayDenied(dns, tooEarly, "DEFAULT_DENY");
+            getInstrumentation().runOnMainSync(() -> activity.startService(
+                    new Intent(service).setAction(NetGuardProbeService.START_DNS_LEASE)
+                            .putExtra(NetGuardProbeService.LOCAL_PORT, dns.getLocalPort())));
+            awaitRelayState("The fixture must authorize the exact DNS socket", () -> NetGuardProbeService.dnsLeaseGranted);
             assertReply(dns, question, positive, "IPv4 positive A response");
+            awaitRelayState("An idle DNS relay socket must be retired when its lease expires",
+                    () -> NetGuardProbeService.relayIdleFlowRetired);
+            byte[] expired = question.clone();
+            expired[1] = 0x44;
+            assertRelayDenied(dns, expired, "DEFAULT_DENY");
         }
     }
 

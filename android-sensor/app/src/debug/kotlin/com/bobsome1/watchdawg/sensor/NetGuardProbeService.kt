@@ -92,6 +92,10 @@ class NetGuardProbeService : VpnService() {
             startFixtureLease(intent.getIntExtra(LOCAL_PORT, 0), intent.getIntExtra(PEER_PORT, 0))
             return START_NOT_STICKY
         }
+        if (intent?.action == START_DNS_LEASE) {
+            authorizeFixtureDns(intent.getIntExtra(LOCAL_PORT, 0))
+            return START_NOT_STICKY
+        }
         if (intent?.action == REVOKE_FIXTURE_FLOW) {
             revokeFixtureFlow(intent.getIntExtra(LOCAL_PORT, 0))
             return START_NOT_STICKY
@@ -126,8 +130,8 @@ class NetGuardProbeService : VpnService() {
             check(installFixtureRules(decisionOnlyRules +
                 listOf(
                     NetGuardRule(ownApp, relayDestination, allowInBackground = true),
-                    NetGuardRule(ownApp, NetGuardDestination(4, RELAY_HOST, 17, DNS_PORT),
-                        allowInBackground = true, dnsNames = setOf("fixture.invalid")),
+                    NetGuardRule(ownApp, relayIpv4Resolver,
+                        dnsNames = setOf("fixture.invalid"), requireDnsLease = true),
                     NetGuardRule(ownApp, NetGuardDestination(6, RELAY_IPV6, 17, DNS_PORT),
                         allowInBackground = true, dnsNames = setOf("fixture.invalid")),
                 ),
@@ -155,8 +159,10 @@ class NetGuardProbeService : VpnService() {
                 relayPolicyUpdateRejected = false
                 relayUpstreamArrivals = 0
                 relayLeaseStarted = false
+                dnsLeaseGranted = false
                 relayExpired = false
                 relayFlowRevoked = false
+                relayIdleFlowRetired = false
             }
             val gate = NetGuardPacketGate(identity, policy,
                 isVpnReady = {
@@ -215,9 +221,13 @@ class NetGuardProbeService : VpnService() {
                 synchronized(relayLock) {
                     if (!gate.mayKeepFlows()) {
                         outbound.retireWhere { true }
-                    } else if (relayUsesLease && now - lastIdleCheck >= 250) {
+                    } else if (now - lastIdleCheck >= 250) {
                         lastIdleCheck = now
-                        if (outbound.retireWhere { !gate.mayKeepTemporaryFlow(it) } > 0) {
+                        if (outbound.retireWhere {
+                                (relayUsesLease || it.tuple.remote == relayIpv4Resolver) &&
+                                    !gate.mayKeepTemporaryFlow(it)
+                            } > 0
+                        ) {
                             relayIdleFlowRetired = true
                         }
                     }
@@ -347,6 +357,17 @@ class NetGuardProbeService : VpnService() {
         val state = ActivityManager.RunningAppProcessInfo()
         ActivityManager.getMyMemoryState(state)
         return state.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+    }
+
+    private fun authorizeFixtureDns(port: Int) = synchronized(relayLock) {
+        val probePolicy = policy ?: return@synchronized
+        val identity = relayApp ?: return@synchronized
+        if (!fixturePolicyReady || !relayEnabled || relayUsesLease || tunnel == null) return@synchronized
+        val connectivity = getSystemService(ConnectivityManager::class.java)
+        dnsLeaseGranted = probePolicy.authorizeTemporarily(identity, relayIpv4Resolver, LEASE_MILLIS,
+            ownerAuthenticated = true, deviceUnlocked = isDeviceAvailable(), appForeground = isOwnAppForeground(),
+            vpnReady = AndroidVpnPosture.read(connectivity) == AndroidVpnPosture.VPN,
+            localEndpoint = NetGuardLocalEndpoint(RELAY_SOURCE, port))
     }
 
     private fun startFixtureLease(primaryPort: Int, peerPort: Int) = synchronized(relayLock) {
@@ -479,6 +500,7 @@ class NetGuardProbeService : VpnService() {
     companion object {
         const val STOP = "com.bobsome1.watchdawg.sensor.STOP_NETGUARD_PROBE"
         const val REVOKE_RELAY = "com.bobsome1.watchdawg.sensor.REVOKE_NETGUARD_RELAY"
+        const val START_DNS_LEASE = "com.bobsome1.watchdawg.sensor.START_NETGUARD_DNS_LEASE"
         const val REVOKE_WITH_BAD_SIGNATURE = "com.bobsome1.watchdawg.sensor.REVOKE_NETGUARD_BAD_SIGNATURE"
         const val START_RELAY_LEASE = "com.bobsome1.watchdawg.sensor.START_NETGUARD_RELAY_LEASE"
         const val REVOKE_FIXTURE_FLOW = "com.bobsome1.watchdawg.sensor.REVOKE_NETGUARD_FIXTURE_FLOW"
@@ -493,6 +515,7 @@ class NetGuardProbeService : VpnService() {
         const val RELAY_PORT = 51883
         private const val RELAY_SOURCE = "198.18.0.1"
         private val relayDestination = NetGuardDestination(4, RELAY_HOST, 17, RELAY_PORT)
+        private val relayIpv4Resolver = NetGuardDestination(4, RELAY_HOST, 17, DNS_PORT)
         private val relayIpv6HostAddress = checkNotNull(NetGuardIpLiteral.parse(RELAY_IPV6, 6)).hostAddress
         private val relayIpv6Peer = NetGuardDestination(6, "::1", 17, RELAY_PORT)
         private const val CHANNEL = "netguard-authorization-test"
@@ -512,10 +535,12 @@ class NetGuardProbeService : VpnService() {
         private val DNS_QUERY = byteArrayOf(0x4e, 0x47, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 7) +
             "fixture".encodeToByteArray() + byteArrayOf(7) + "invalid".encodeToByteArray() + byteArrayOf(0, 0, 28, 0, 1)
         private val IPV6_DNS_PROBES = listOf(DNS_QUERY, DNS_QUERY.copyOf().apply { this[1] = 0x48 })
-        private val IPV4_DNS_PROBES = listOf(DNS_QUERY.copyOf().apply {
-            this[1] = 0x46
-            this[size - 3] = 1
-        })
+        private val IPV4_DNS_PROBES = listOf(0x44, 0x45, 0x46).map { id ->
+            DNS_QUERY.copyOf().apply {
+                this[1] = id.toByte()
+                this[size - 3] = 1
+            }
+        }
         private val RELAY_PROBES = listOf(
             ALLOWED_PROBE, REVOKED_PROBE, LEASE_PROBE, PEER_PROBE, SURVIVOR_PROBE,
             "NETGUARD-FLOW-REVOKED".encodeToByteArray(),
@@ -534,6 +559,7 @@ class NetGuardProbeService : VpnService() {
         @JvmField @Volatile var relayRevoked = false
         @JvmField @Volatile var relayPolicyUpdateRejected = false
         @JvmField @Volatile var relayLeaseStarted = false
+        @JvmField @Volatile var dnsLeaseGranted = false
         @JvmField @Volatile var relayExpired = false
         @JvmField @Volatile var relayUpstreamLeaseRevoked = false
         @JvmField @Volatile var relayUpstreamArrivals = 0
