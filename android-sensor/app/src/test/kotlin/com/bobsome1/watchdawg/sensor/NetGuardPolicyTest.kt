@@ -225,6 +225,7 @@ class NetGuardPolicyTest {
     fun rejectsHostnamesAbbreviatedIpv4AndOutOfRangeOctets() {
         listOf(destination.copy(address = "127.1"), destination.copy(address = "198.51.100.256"),
             destination.copy(ipVersion = 6, address = "cafe"),
+            destination.copy(ipVersion = 6, address = "::ffff:198.51.100.2"),
             destination.copy(ipVersion = 6, address = "2001::db8::2"),
             destination.copy(ipVersion = 6, address = "1:2:3:4:5:6:7::8")).forEach { invalid ->
             assertFalse(policy.authorizeTemporarily(app, invalid, 1000, true, true, true, true))

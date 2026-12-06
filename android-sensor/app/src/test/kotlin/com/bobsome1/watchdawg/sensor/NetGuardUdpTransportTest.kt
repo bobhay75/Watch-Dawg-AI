@@ -42,6 +42,13 @@ class NetGuardUdpTransportTest {
     }
 
     @Test
+    fun rejectsMappedIpv6BeforeExemptingAnySocket() {
+        assertNull(NetGuardUdpTransport.open(destination.copy(ipVersion = 6, address = "::ffff:127.0.0.1"), 200) {
+            error("Mapped IPv6 addresses must never reach socket protection")
+        })
+    }
+
+    @Test
     fun dropsOversizedRepliesInsteadOfReturningTheValidPrefix() {
         val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
         DatagramSocket(0, loopback).use { peer ->

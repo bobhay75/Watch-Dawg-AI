@@ -15,10 +15,15 @@ internal object NetGuardIpLiteral {
                 bytes[index * 2] = (words[index] ushr 8).toByte()
                 bytes[index * 2 + 1] = words[index].toByte()
             }
-            Inet6Address.getByAddress(null, bytes, -1)
+            if (isIpv4Mapped(bytes, 0)) null else Inet6Address.getByAddress(null, bytes, -1)
         }
         else -> null
     }
+
+    // A mapped literal can select an IPv4 socket path despite its IPv6 representation.
+    fun isIpv4Mapped(bytes: ByteArray, offset: Int): Boolean =
+        (offset until offset + 10).all { bytes[it] == 0.toByte() } &&
+            bytes[offset + 10] == (-1).toByte() && bytes[offset + 11] == (-1).toByte()
 
     private fun ipv4Octets(address: String): List<Int>? {
         if (address.length !in 7..15 || !IPV4_LITERAL.matches(address)) return null

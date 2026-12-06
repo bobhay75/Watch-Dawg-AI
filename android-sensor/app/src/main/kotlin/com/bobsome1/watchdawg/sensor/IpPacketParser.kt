@@ -64,7 +64,7 @@ internal object IpPacketParser {
 
         var nextHeader = packet[6].toInt() and 0xff
         if (strict && (totalLength != frameLength ||
-                isIpv4Mapped(packet, 8) || isIpv4Mapped(packet, 24) ||
+                NetGuardIpLiteral.isIpv4Mapped(packet, 8) || NetGuardIpLiteral.isIpv4Mapped(packet, 24) ||
                 !validTransport(packet, IPV6_HEADER_LENGTH, totalLength, nextHeader))) return null
         var offset = IPV6_HEADER_LENGTH
         var extensionCount = 0
@@ -126,11 +126,6 @@ internal object IpPacketParser {
         if (protocol != TCP && protocol != UDP || offset < 0 || offset + 4 > end) return null
         return u16(packet, offset) to u16(packet, offset + 2)
     }
-
-    // An IPv4-mapped literal can select an IPv4 socket path despite its IPv6 header.
-    private fun isIpv4Mapped(packet: ByteArray, offset: Int): Boolean =
-        (offset until offset + 10).all { packet[it] == 0.toByte() } &&
-            u16(packet, offset + 10) == 0xffff
 
     private fun address(packet: ByteArray, offset: Int, length: Int): String {
         val bytes = packet.copyOfRange(offset, offset + length)
