@@ -347,7 +347,7 @@ class DeepSentinelActivity : Activity() {
             .setItems(arrayOf("16", "32", "128")) { _, index ->
                 val limit = intArrayOf(16, 32, DeepSentinelEvidence.MAX_RECORDS)[index]
                 AlertDialog.Builder(this)
-                    .setTitle("Keep up to \$limit records?")
+                    .setTitle("Keep up to $limit records?")
                     .setMessage("Reducing retention permanently removes older records from this device.")
                     .setPositiveButton("Apply") { _, _ ->
                         runDashboardTask({
@@ -372,7 +372,7 @@ class DeepSentinelActivity : Activity() {
             val posture = record.posture
             val credential = if (posture.credentialConfigured) "configured" else "absent"
             "#${record.sequence} · ${Instant.ofEpochMilli(record.recordedAtMillis)}\n" +
-                "Credential \$credential · ${posture.accessibilityServices} accessibility services · " +
+                "Credential $credential · ${posture.accessibilityServices} accessibility services · " +
                 "${posture.deviceAdmins} administrators"
         }
         val dialog = AlertDialog.Builder(this)
