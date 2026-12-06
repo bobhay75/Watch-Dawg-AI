@@ -17,7 +17,7 @@ P256_PUBLIC_KEY_PREFIX = bytes.fromhex("3059301306072a8648ce3d020106082a8648ce3d
 REQUIRED_RULE_FIELDS = {
     "uid", "package", "signer_sha256", "ip_version", "address", "protocol", "port", "allow_in_background",
 }
-OPTIONAL_RULE_FIELDS = {"dns_names", "require_dns_lease", "require_udp_lease"}
+OPTIONAL_RULE_FIELDS = {"dns_names", "require_dns_lease", "require_udp_lease", "require_tcp_lease"}
 
 
 def base64_text(data):
@@ -60,7 +60,9 @@ def canonical_rule(rule, number):
     names = rule.get("dns_names", [])
     dns_lease = rule.get("require_dns_lease", False)
     udp_lease = rule.get("require_udp_lease", False)
-    require(type(dns_lease) is bool and type(udp_lease) is bool, "lease requirements must be boolean")
+    tcp_lease = rule.get("require_tcp_lease", False)
+    require(all(type(value) is bool for value in (dns_lease, udp_lease, tcp_lease)),
+            "lease requirements must be boolean")
     require(isinstance(names, list) and len(names) <= 16 and all(
         isinstance(name, str) and len(name) <= 253 and re.fullmatch(r"[a-z0-9-]{1,63}(\.[a-z0-9-]{1,63})*", name)
         for name in names
@@ -70,6 +72,8 @@ def canonical_rule(rule, number):
     require(not dns_lease or (names and not rule["allow_in_background"]), "DNS leases require names and foreground access")
     require(not udp_lease or (rule["protocol"] == 17 and not resolver and not rule["allow_in_background"]),
             "UDP leases require a non-DNS UDP destination and foreground access")
+    require(not tcp_lease or (rule["protocol"] == 6 and not rule["allow_in_background"]),
+            "TCP leases require a TCP destination and foreground access")
     canonical = {key: rule[key] for key in REQUIRED_RULE_FIELDS}
     if names:
         canonical["dns_names"] = sorted(set(names))
@@ -77,6 +81,8 @@ def canonical_rule(rule, number):
         canonical["require_dns_lease"] = True
     if udp_lease:
         canonical["require_udp_lease"] = True
+    if tcp_lease:
+        canonical["require_tcp_lease"] = True
     return canonical
 
 

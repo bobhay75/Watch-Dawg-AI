@@ -79,6 +79,17 @@ class NetGuardSigningTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "UDP leases"):
                 signer.canonical_rule(invalid, 1)
 
+    def test_tcp_lease_requires_foreground_tcp_rule(self):
+        rule = {
+            "uid": 10123, "package": "org.example.tcp", "signer_sha256": "a" * 64,
+            "ip_version": 4, "address": "192.0.2.5", "protocol": 6, "port": 51884,
+            "allow_in_background": False, "require_tcp_lease": True,
+        }
+        self.assertIs(signer.canonical_rule(rule, 1)["require_tcp_lease"], True)
+        for invalid in (dict(rule, protocol=17), dict(rule, allow_in_background=True)):
+            with self.assertRaisesRegex(ValueError, "TCP leases"):
+                signer.canonical_rule(invalid, 1)
+
     def test_duplicate_policy_field_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             config = Path(directory) / "input.json"

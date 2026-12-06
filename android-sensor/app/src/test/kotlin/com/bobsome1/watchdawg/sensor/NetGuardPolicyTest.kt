@@ -70,6 +70,33 @@ class NetGuardPolicyTest {
     }
 
     @Test
+    fun signedTcpLeaseRequiresAnExactSocketAndWinsOverAStandingDuplicate() {
+        val keys = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }
+            .generateKeyPair()
+        val signedPolicy = NetGuardPolicy({ now }, trustedPolicyKey = keys.public)
+        val rule = NetGuardRule(app, destination, requireTcpLease = true)
+        val standing = rule.copy(requireTcpLease = false, allowInBackground = true)
+        val payload = NetGuardPolicy.signedPayload(1, listOf(rule, standing))
+        val signature = Signature.getInstance(DeviceIdentity.ALGORITHM).run {
+            initSign(keys.private)
+            update(payload)
+            sign()
+        }
+        assertFalse(signedPolicy.installSignedRules(1, listOf(standing), signature))
+        assertTrue(signedPolicy.installSignedRules(1, listOf(rule, standing), signature))
+        val packet = metadata()
+        val local = NetGuardLocalEndpoint(packet.sourceAddress, checkNotNull(packet.sourcePort))
+        assertFalse(signedPolicy.decide(packet, app, true, true, true).allowed)
+        assertFalse(signedPolicy.authorizeTemporarily(app, destination, 1000, true, true, true, true))
+        assertTrue(signedPolicy.authorizeTemporarily(app, destination, 1000, true, true, true, true, local))
+        assertEquals(NetGuardDecisionReason.ALLOWED_BY_TEMPORARY_LEASE,
+            signedPolicy.decide(packet, app, true, true, true).reason)
+        assertFalse(signedPolicy.decide(packet.copy(sourcePort = local.port + 1), app, true, true, true).allowed)
+        now += 1000
+        assertFalse(signedPolicy.decide(packet, app, true, true, true).allowed)
+    }
+
+    @Test
     fun signedUdpLeaseRequiresExactLocalEndpointAndExpires() {
         val keys = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }
             .generateKeyPair()
