@@ -14,9 +14,17 @@ Optional Android phone state permission enables active subscription counts and
 assignment comparisons, including eSIM counts where Android exposes them. While
 the communication review is visible and unlocked, Android subscription changes
 can refresh the view. Watch-Dawg compares Android-assigned subscription
-references and slot numbers in memory. It reads no phone numbers or ICCIDs.
+references and slot numbers in memory. It clears those references and slots
+when the dashboard locks or leaves focus. It reads no phone numbers or ICCIDs.
 The references, slot numbers, and counts are excluded from the evidence journal
 and exports. Revoke access in Android app permissions.
+
+Default phone and messaging app names and aggregate subscription counts can
+be compared on a fresh authenticated review after returning from Android
+Settings. Where Android reports a default app change and a visible
+subscription change, the screen suggests a low-severity review. The previous
+role observations stay in memory while the dashboard activity exists and are
+excluded from evidence storage and exports.
 
 ## Local records and retention
 

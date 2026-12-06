@@ -86,6 +86,7 @@ class DeepSentinelActivity : Activity() {
     private var pendingVpnDeadline = 0L
     private var pendingExport: PendingExport? = null
     private var previousSubscriptions: SignalGuardSubscriptions? = null
+    private var previousCommunicationRoles: SignalGuardRoles? = null
     private var subscriptionObservation: Pair<SubscriptionManager, SubscriptionManager.OnSubscriptionsChangedListener>? = null
     private val previousLocationGrants = mutableMapOf<String, Set<String>>()
     private var evidenceDialog: AlertDialog? = null
@@ -124,7 +125,7 @@ class DeepSentinelActivity : Activity() {
     }
 
     private fun leaveDashboard() {
-        previousSubscriptions = null
+        previousSubscriptions = previousSubscriptions?.copy(assignments = null)
         gateKeeper.background(pendingExport != null)
         showLockedDashboard()
     }
@@ -133,6 +134,7 @@ class DeepSentinelActivity : Activity() {
         stopDefaultNetworkObservation()
         stopSubscriptionObservation()
         previousSubscriptions = null
+        previousCommunicationRoles = null
         unregisterReceiver(screenOff)
         gateKeeper.revokeAll()
         discardPendingExport()
@@ -189,7 +191,7 @@ class DeepSentinelActivity : Activity() {
 
     private fun lockDashboard() {
         pendingVpnReview = null
-        previousSubscriptions = null
+        previousSubscriptions = previousSubscriptions?.copy(assignments = null)
         if (credentialRequest != null) {
             credentialRequest = CredentialRequest.INVALIDATED
         }
@@ -1208,22 +1210,32 @@ class DeepSentinelActivity : Activity() {
             content.line("Monitoring only. Android reports default apps and permission grants for visible " +
                 "packages in this user. This review reads no calls or messages.")
             val telecom = getSystemService(TelecomManager::class.java)
-            content.line("Default phone app · " + observe {
-                telecom?.defaultDialerPackage ?: "Unverified · Not reported"
-            })
+            val defaultPhone = runCatching { telecom?.defaultDialerPackage }
+            val messaging = runCatching { Telephony.Sms.getDefaultSmsPackage(this) }
+            fun describeRole(role: Result<String?>) =
+                role.fold({ it ?: "Unverified · Android did not report a default" }, { "Error · Android role unavailable" })
+            content.line("Default phone app · ${describeRole(defaultPhone)}")
             content.line("System phone app · " + observe {
                 telecom?.systemDialerPackage ?: "Unverified · Not reported"
             })
-            content.line("Messaging app · " + observe {
-                Telephony.Sms.getDefaultSmsPackage(this) ?: "Unverified · Not reported"
-            })
+            content.line("Messaging app · ${describeRole(messaging)}")
+            val currentRoles = SignalGuardRoles(defaultPhone.getOrNull(), messaging.getOrNull())
+            val changedRoles = currentRoles.changesSince(previousCommunicationRoles)
+            previousCommunicationRoles = currentRoles
+            if (changedRoles.isNotEmpty()) {
+                val roleNames = changedRoles.joinToString(" and ") { it.label }
+                content.line("Android reports a different default app for $roleNames since the previous review.")
+            }
             grants.forEach { (label, result) ->
                 content.heading(label)
                 content.line(result)
             }
             content.heading("SIM subscriptions")
-            val subscriptionStatus = content.line(readSubscriptionPosture())
-            observeSubscriptionChanges(subscriptionStatus, content)
+            val initialSubscriptions = readSubscriptionPosture()
+            val subscriptionStatus = content.line(initialSubscriptions.description)
+            val review = content.line("").apply { visibility = View.GONE }
+            showCommunicationReview(review, changedRoles, initialSubscriptions.change)
+            observeSubscriptionChanges(subscriptionStatus, content, review, changedRoles)
             if (packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY) &&
                 checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED
             ) {
@@ -1262,8 +1274,16 @@ class DeepSentinelActivity : Activity() {
             .ifEmpty { "Android reports no visible enabled apps declaring a notification listener service." }
     }
 
+    private fun showCommunicationReview(label: TextView, changedRoles: Set<SignalGuardRoles.Role>,
+        subscriptionChange: SignalGuardSubscriptions.Change?) {
+        val message = SignalGuardRoles.reviewMessage(changedRoles, subscriptionChange) ?: return
+        label.text = message
+        label.visibility = View.VISIBLE
+    }
+
     @Suppress("DEPRECATION")
-    private fun observeSubscriptionChanges(label: TextView, content: LinearLayout) {
+    private fun observeSubscriptionChanges(label: TextView, content: LinearLayout, review: TextView,
+        changedRoles: Set<SignalGuardRoles.Role>) {
         if (!packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY) ||
             checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED
         ) return
@@ -1273,7 +1293,8 @@ class DeepSentinelActivity : Activity() {
                 if (subscriptionObservation?.second !== this || !isUnlocked() || !label.isAttachedToWindow) return
                 val updated = readSubscriptionPosture()
                 // The initial listener callback can repeat the just-rendered snapshot.
-                if (updated != label.text.toString().substringBefore('\n')) label.text = updated
+                if (updated.description != label.text.toString().substringBefore('\n')) label.text = updated.description
+                showCommunicationReview(review, changedRoles, updated.change)
             }
         }
         subscriptionObservation = manager to listener
@@ -1293,18 +1314,23 @@ class DeepSentinelActivity : Activity() {
         runCatching { manager.removeOnSubscriptionsChangedListener(listener) }
     }
 
-    private fun readSubscriptionPosture(): String {
+    private data class SubscriptionReading(
+        val description: String,
+        val change: SignalGuardSubscriptions.Change? = null,
+    )
+
+    private fun readSubscriptionPosture(): SubscriptionReading {
         val previous = previousSubscriptions
         previousSubscriptions = null
         if (!packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)) {
-            return "Unsupported · Android does not report telephony support"
+            return SubscriptionReading("Unsupported · Android does not report telephony support")
         }
         if (checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) {
-            return "Disabled · Allow phone state access to review active SIM counts"
+            return SubscriptionReading("Disabled · Allow phone state access to review active SIM counts")
         }
-        return observe {
+        return try {
             val subscriptions = getSystemService(SubscriptionManager::class.java)?.activeSubscriptionInfoList
-                ?: return@observe "Unverified · Android did not report subscriptions"
+                ?: return SubscriptionReading("Unverified · Android did not report subscriptions")
             val embedded = if (Build.VERSION.SDK_INT >= 28) subscriptions.count { it.isEmbedded } else null
             val assignments = subscriptions.map {
                 SignalGuardSubscriptions.Assignment(it.subscriptionId, it.simSlotIndex)
@@ -1313,7 +1339,9 @@ class DeepSentinelActivity : Activity() {
             }
             val current = SignalGuardSubscriptions(subscriptions.size, embedded, assignments)
             previousSubscriptions = current
-            current.describe(previous)
+            SubscriptionReading(current.describe(previous), current.changeSince(previous))
+        } catch (_: SecurityException) {
+            SubscriptionReading("Error · Android denied access")
         }
     }
 

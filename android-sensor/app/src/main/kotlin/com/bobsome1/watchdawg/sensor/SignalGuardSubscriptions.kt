@@ -8,16 +8,22 @@ internal data class SignalGuardSubscriptions(
 ) {
     data class Assignment(val subscriptionId: Int, val slot: Int)
 
+    enum class Change { COUNTS, ASSIGNMENT }
+
+    fun changeSince(previous: SignalGuardSubscriptions?): Change? = when {
+        previous == null -> null
+        active != previous.active || embedded != previous.embedded -> Change.COUNTS
+        assignments != null && previous.assignments != null && assignments != previous.assignments -> Change.ASSIGNMENT
+        else -> null
+    }
+
     fun describe(previous: SignalGuardSubscriptions?): String {
         val details = embedded?.let { ", including $it eSIM" }.orEmpty()
-        val change = when {
-            previous == null -> ""
-            active != previous.active || embedded != previous.embedded ->
-                "\nAndroid reports different counts since the last review."
-            assignments != null && previous.assignments != null && assignments != previous.assignments ->
-                "\nAndroid reports a different visible subscription assignment. " +
-                    "Android can reassign subscription references during normal changes."
-            else -> ""
+        val change = when (changeSince(previous)) {
+            Change.COUNTS -> "\nAndroid reports different counts since the last review."
+            Change.ASSIGNMENT -> "\nAndroid reports a different visible subscription assignment. " +
+                "Android can reassign subscription references during normal changes."
+            null -> ""
         }
         return "Monitoring only · $active visible active subscriptions$details$change"
     }
