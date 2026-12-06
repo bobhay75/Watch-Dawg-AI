@@ -109,8 +109,9 @@ class NetGuardOwnerVpnService : VpnService() {
             }) { frame, length ->
                 val assessment = gate.inspect(frame, length)
                 val flow = assessment.flow
-                if (flow != null && assessment.udpPayloadOffset != null && !flow.tuple.remote.requiresDnsPolicy()) {
-                    exchange(descriptor, upstream, gate, frame, length, flow)
+                val payloadOffset = assessment.udpPayloadOffset
+                if (flow != null && payloadOffset != null) {
+                    exchange(descriptor, upstream, gate, frame, length, flow, payloadOffset)
                 }
             }
         } catch (_: Exception) {
@@ -127,7 +128,7 @@ class NetGuardOwnerVpnService : VpnService() {
     }
 
     private fun exchange(descriptor: ParcelFileDescriptor, upstream: Network, gate: NetGuardPacketGate,
-        frame: ByteArray, length: Int, flow: NetGuardFlowKey) {
+        frame: ByteArray, length: Int, flow: NetGuardFlowKey, payloadOffset: Int) {
         val remote = flow.tuple.remote
         val peer = NetGuardIpLiteral.parse(remote.address, remote.ipVersion) ?: return
         val routes = AndroidUpstreamRoute.matchingRoutes(connectivity.getLinkProperties(upstream), peer)
@@ -151,9 +152,15 @@ class NetGuardOwnerVpnService : VpnService() {
                 NetGuardUdpTransport.sendPacket(current, flow, frame, length, authorized)
             }
             if (!sent) return
+            val dns = remote.requiresDnsPolicy()
             val overhead = if (remote.ipVersion == 6) 48 else 28
-            NetGuardUdpTransport.forwardReply(current, flow, MTU - overhead, MTU, lock,
-                approveReply = { true }, isAuthorized = authorized) {
+            val maxReplyPayload = if (dns) 512 else MTU - overhead
+            NetGuardUdpTransport.forwardReply(current, flow, maxReplyPayload, MTU, lock,
+                approveReply = { reply ->
+                    !dns || NetGuardDnsPolicy.matchesApprovedReply(frame, payloadOffset, length - payloadOffset, reply)
+                },
+                isAuthorized = authorized,
+            ) {
                 AndroidNetGuardTun.writeFrame(descriptor.fileDescriptor, it, MTU)
             }
         } catch (_: IOException) {

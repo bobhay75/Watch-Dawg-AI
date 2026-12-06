@@ -33,6 +33,11 @@ internal object NetGuardDnsPolicy {
         return false
     }
 
+    /** Validates a reply against the exact already-authorized DNS question. */
+    fun matchesApprovedReply(query: ByteArray, offset: Int, length: Int, reply: ByteArray): Boolean =
+        matchesEmptyNegativeReply(query, offset, length, reply) ||
+            matchesDirectAddressReply(query, offset, length, reply)
+
     /** Checks the restricted NXDOMAIN path for an already approved query. */
     fun matchesEmptyNegativeReply(query: ByteArray, offset: Int, length: Int, reply: ByteArray): Boolean {
         return reply.size == length && matchesReplyQuestion(query, offset, length, reply, 0x8003) &&

@@ -351,8 +351,7 @@ class NetGuardProbeService : VpnService() {
         val result = NetGuardUdpTransport.forwardReply(socket, flow, maxReplyPayload, RELAY_MTU, relayLock, peer = peer,
             approveReply = { reply ->
                 if (dns) {
-                    NetGuardDnsPolicy.matchesEmptyNegativeReply(frame, udpPayloadOffset, payloadLength, reply) ||
-                        NetGuardDnsPolicy.matchesDirectAddressReply(frame, udpPayloadOffset, payloadLength, reply)
+                    NetGuardDnsPolicy.matchesApprovedReply(frame, udpPayloadOffset, payloadLength, reply)
                 } else {
                     expectedReply == null || expectedReply.contentEquals(reply)
                 }

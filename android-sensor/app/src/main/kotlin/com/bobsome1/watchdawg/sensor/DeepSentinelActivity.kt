@@ -422,7 +422,8 @@ class DeepSentinelActivity : Activity() {
         showProtectedDialog(AlertDialog.Builder(this)
             .setTitle("Start limited NetGuard VPN preview")
             .setMessage("This test build routes only Watch-Dawg traffic to the signed destination addresses. " +
-                "It forwards individual non-DNS UDP exchanges. Other traffic to those addresses may be interrupted. " +
+                "It forwards individual UDP exchanges. DNS is limited to signed names and direct A or AAAA answers. " +
+                "Other traffic to those addresses may be interrupted. " +
                 "Android always-on and lockdown are unavailable in this preview.")
             .setPositiveButton("Request VPN access") { _, _ ->
                 if (authorizedDashboardLease() == null) return@setPositiveButton
