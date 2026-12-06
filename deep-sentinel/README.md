@@ -95,3 +95,35 @@ node deep-sentinel/verify-evidence.mjs --key-id ENROLLED_SHA256 deep-sentinel-ev
 The verifier returns the retained sequence range and boundary hashes. Save
 the final sequence and hash if later exports need to be compared for
 continuity.
+
+## NetGuard tunnel candidate
+
+The offline policy can supply default-deny and exact-destination decisions.
+Android would still need to identify the source app, manage owner consent and
+VPN lifetime, and enforce those decisions before opening an outbound socket.
+
+The Linux smoke test exercises HEV Socks5 Tunnel 2.20.0 at
+`75dbc1e9ace6c70d3d1b94df7c283efe1de7effc`. It uses a Unix socket pair as
+the packet interface and a fixture SOCKS listener on loopback. Synthetic IPv4
+and IPv6 UDP packets make a round trip without sending them to a remote host.
+The fixture also verifies shutdown of the native worker.
+
+From a separate checkout of the pinned upstream source with its pinned
+submodules initialized, run `make shared`. From this repository, run the
+fixture with `hev` set to the absolute path of that upstream checkout:
+
+```sh
+LD_LIBRARY_PATH="$hev/third-part/yaml/bin:$hev/third-part/hev-task-system/bin:$hev/third-part/lwip/bin" \
+  timeout 20 python3 deep-sentinel/tools/test-netguard-tunnel.py "$hev/bin/libhev-socks5-tunnel.so"
+```
+
+The release AAR contains arm64-v8a and x86_64 libraries for Pixel and emulator
+testing, plus x86 and armeabi-v7a. The upstream Android build targets API 29.
+The JNI start result reports that the worker thread was created. Android
+readiness and teardown need separate verification before use.
+
+A standard SOCKS request carries the destination and lacks the original
+Android source UID. Any multi-app design needs attribution before forwarding.
+The first Android trial should use a dedicated test app, explicit VPN consent,
+protected outbound sockets, and the loopback fixture before testing external
+forwarding and DNS on an authorized device.

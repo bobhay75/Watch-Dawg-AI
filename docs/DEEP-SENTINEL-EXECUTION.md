@@ -160,6 +160,12 @@ The new correlation tests and CI workflow passed GitHub Actions reference tests 
 - [Current preview run and APK artifact](https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47616212024). Verified artifact ZIP SHA-256 `5dd4ed1c3eacfec108d5a1fd20775ff5743b3e5808491ae422b663633220fd0d`; internal `app-debug.apk` SHA-256 `e04400514fd177479cefb52ee070cbfb22be553e8b342ad8baf285fe3ec90e18`, matching the packaged `SHA256SUMS`. This is debug-signed, for testing only.
 - The isolated product page remains noindex and unstaged in production. No signed release, merge, deployment, or Pixel test result is claimed.
 
+## NetGuard tunnel candidate
+
+- Reviewed HEV Socks5 Tunnel 2.20.0 at upstream commit `75dbc1e9ace6c70d3d1b94df7c283efe1de7effc` with its pinned submodules. Built the Linux executable and shared library. The release Android AAR matched upstream SHA-256 `ae8a2e96b80b4eccccd037805a4bb4a278090c89dbcae8bc6fcb7634e9a255b9`; inspected its four ABIs and JNI start, stop, state, and statistics signatures.
+- Ran the new Linux socket-pair SOCKS fixture. Synthetic IPv4 and IPv6 UDP packets returned with matching endpoints and the native worker stopped and joined. No system route or Android VPN was created. Android consent, tunnel readiness, teardown on revoke, TCP, DNS and leak checks remain open.
+- Use the fixture to validate a dedicated Android test app and scoped routes on the emulator. Multi-app enforcement requires an attribution path that preserves trusted Android flow identity before translation to SOCKS.
+
 ## Next action
 
 Begin the NetGuard design and implementation against supported Android VpnService APIs, including a maintained user-space packet-forwarding engine, explicit consent, fail-closed teardown, and owned-device IPv4/IPv6/DNS tests. Keep NetGuard labeled unsupported until those tests pass. Integrate the pending Pixel 7 Pro acceptance results; exercise credential cancel/expiry, document-picker expiry, reboot, capture behavior, accessibility and Survival OS compatibility. Managed enforcement, physical-device validation, release signing and production distribution gates remain open.
