@@ -14,6 +14,7 @@ import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.RouteInfo
 import android.net.VpnService
 import android.os.Build
 import android.os.Handler
@@ -45,7 +46,7 @@ class NetGuardProbeService : VpnService() {
     @Volatile private var fixturePolicyReady = false
     private var decisionOnlyRules = emptyList<NetGuardRule>()
     private val relayLock = Any()
-    private val relayIpv4Upstreams = linkedSetOf<Network>()
+    private val relayIpv4Upstreams = linkedMapOf<Network, Set<RouteInfo>>()
     private var relayEnabled = false
     private var relayUsesLease = false
     private val outbound = NetGuardFlowTable<NetGuardUdpTransport.ProtectedSocket>(MAX_RELAY_FLOWS, RELAY_IDLE_MILLIS,
@@ -200,9 +201,10 @@ class NetGuardProbeService : VpnService() {
             }
 
             override fun onLinkPropertiesChanged(network: Network, links: LinkProperties) = updateCurrentUpstream {
-                val hasRoute = AndroidUpstreamRoute.hasUsableRoute(links, relayIpv4HostAddress)
-                val changed = if (hasRoute) relayIpv4Upstreams.add(network) else relayIpv4Upstreams.remove(network)
-                if (changed) revokeUpstreamFlows(arrival = false)
+                val routes = AndroidUpstreamRoute.matchingRoutes(links, relayIpv4HostAddress)
+                val previous = if (routes.isEmpty()) relayIpv4Upstreams.remove(network)
+                    else relayIpv4Upstreams.put(network, routes)
+                if (previous.orEmpty() != routes) revokeUpstreamFlows(arrival = false)
             }
 
             override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) = updateCurrentUpstream {
@@ -294,7 +296,7 @@ class NetGuardProbeService : VpnService() {
             if (!relayEnabled || gate.inspect(frame, length).flow != flow) return
             val peer = if (ipv6) relayIpv6Peer else relayDestination
             // The IPv6 observer runs on device loopback. Only the host relay needs an Android upstream.
-            val upstream = if (ipv6) null else relayIpv4Upstreams.firstOrNull() ?: run {
+            val upstream = if (ipv6) null else relayIpv4Upstreams.keys.firstOrNull() ?: run {
                 relayStage = "no upstream route"
                 return
             }
