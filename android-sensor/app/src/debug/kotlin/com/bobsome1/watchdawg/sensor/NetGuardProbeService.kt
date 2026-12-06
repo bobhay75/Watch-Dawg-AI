@@ -10,7 +10,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -129,9 +128,7 @@ class NetGuardProbeService : VpnService() {
             }
             val gate = NetGuardPacketGate(identity, policy,
                 isVpnReady = {
-                    val active = connectivity.activeNetwork
-                    tunnel === descriptor && active != null &&
-                        connectivity.getNetworkCapabilities(active)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+                    tunnel === descriptor && AndroidVpnPosture.read(connectivity) == AndroidVpnPosture.VPN
                 },
                 isDeviceUnlocked = ::isDeviceAvailable,
                 isForeground = { it.uid == Process.myUid() && isOwnAppForeground() },
@@ -269,8 +266,7 @@ class NetGuardProbeService : VpnService() {
         val identity = relayApp ?: return@synchronized
         if (relayEnabled || tunnel == null || primaryPort == peerPort) return@synchronized
         val connectivity = getSystemService(ConnectivityManager::class.java)
-        val active = connectivity.activeNetwork ?: return@synchronized
-        val vpnReady = connectivity.getNetworkCapabilities(active)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+        val vpnReady = AndroidVpnPosture.read(connectivity) == AndroidVpnPosture.VPN
         // The debug test supplies the authentication decision. The production owner gate is separate.
         relayUsesLease = listOf(primaryPort, peerPort).all { port ->
             probePolicy.authorizeTemporarily(

@@ -39,6 +39,7 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
         DeepSentinelActivity activity = getActivity();
         ConnectivityManager connectivity = activity.getSystemService(ConnectivityManager.class);
         assertNull("The emulator must start without an active VPN", activeVpn(connectivity));
+        assertFalse("Android posture must not invent a VPN", AndroidVpnPosture.read(connectivity) == AndroidVpnPosture.VPN);
         UiAutomation ui = getInstrumentation().getUiAutomation();
         AccessibilityServiceInfo info = ui.getServiceInfo();
         info.flags |= AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
@@ -59,6 +60,7 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
             });
             Network vpn = awaitVpn(connectivity, true);
             assertNotNull("Android did not activate the debug VPN", vpn);
+            assertEquals(AndroidVpnPosture.VPN, AndroidVpnPosture.read(connectivity));
             for (String destination : new String[] {NetGuardProbeService.IPV4, NetGuardProbeService.IPV6}) {
                 assertDecision(vpn, destination, NetGuardProbeService.ALLOWED_PORT, "ALLOWED_BY_RULE");
                 assertDecision(vpn, destination, NetGuardProbeService.ALLOWED_PORT + 1, "DEFAULT_DENY");

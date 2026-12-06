@@ -12,6 +12,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -184,6 +185,9 @@ class DeepSentinelActivity : Activity() {
         })
         content.line("Active device administrators · " + observe {
             "Monitoring only · ${adminCount()} reported"
+        })
+        content.line("Default network · " + observe {
+            AndroidVpnPosture.read(getSystemService(ConnectivityManager::class.java)).description
         })
         content.button("Review sensor permissions") { showSensorPermissions() }
         content.button("Review remote-access posture") { showRemoteAccessPosture() }
