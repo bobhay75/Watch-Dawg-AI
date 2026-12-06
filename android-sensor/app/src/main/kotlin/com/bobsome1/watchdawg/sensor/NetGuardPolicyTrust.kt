@@ -19,7 +19,11 @@ import java.util.Base64
 
 /** Owner-approved verification material stored locally outside Android backups. */
 internal class NetGuardPolicyTrust(context: Context) {
-    data class Enrollment(val key: ECPublicKey, val minimumRevision: Long) {
+    data class Enrollment @JvmOverloads constructor(
+        val key: ECPublicKey,
+        val minimumRevision: Long,
+        val lockedMinimum: Boolean = false,
+    ) {
         val fingerprint get() = DeviceIdentity.sha256Hex(key.encoded)
     }
 
@@ -54,13 +58,14 @@ internal class NetGuardPolicyTrust(context: Context) {
     fun read(): Enrollment? = synchronized(lock) {
         try {
             DataInputStream(file.openRead()).use { stream ->
-                check(stream.readInt() == FORMAT) { "Invalid NetGuard enrollment format" }
+                val format = stream.readInt()
+                check(format == FORMAT || format == RECOVERY_FORMAT) { "Invalid NetGuard enrollment format" }
                 val revision = stream.readLong()
                 val size = stream.readInt()
                 check(size in 1..MAX_DER_BYTES)
                 val der = ByteArray(size).also(stream::readFully)
                 check(stream.read() == -1)
-                decode(der, revision)
+                decode(der, revision).copy(lockedMinimum = format == RECOVERY_FORMAT)
             }
         } catch (missing: FileNotFoundException) {
             val absent = listOf(base, File(base.path + ".bak"), File(base.path + ".new")).all {
@@ -78,19 +83,22 @@ internal class NetGuardPolicyTrust(context: Context) {
 
     fun replaceBeforeImport(expected: Enrollment, replacement: Enrollment) = synchronized(lock) {
         val current = checkNotNull(read())
-        check(current.fingerprint == expected.fingerprint && current.minimumRevision == expected.minimumRevision) {
-            "The enrolled signer changed before confirmation"
-        }
+        check(current.fingerprint == expected.fingerprint && current.minimumRevision == expected.minimumRevision &&
+            current.lockedMinimum == expected.lockedMinimum) { "The enrolled signer changed before confirmation" }
         check(openPolicyStore(current).verifiedRevision() == null) { "A policy has already been staged" }
-        write(replacement)
+        check(!current.lockedMinimum || replacement.minimumRevision >= current.minimumRevision) {
+            "A recovered revision floor cannot be lowered"
+        }
+        write(replacement.copy(lockedMinimum = current.lockedMinimum))
     }
 
     private fun write(enrollment: Enrollment) {
         val checked = decode(enrollment.key.encoded, enrollment.minimumRevision)
+            .copy(lockedMinimum = enrollment.lockedMinimum)
         val raw = file.startWrite()
         try {
             val stream = DataOutputStream(raw)
-            stream.writeInt(FORMAT)
+            stream.writeInt(if (checked.lockedMinimum) RECOVERY_FORMAT else FORMAT)
             stream.writeLong(checked.minimumRevision)
             stream.writeInt(checked.key.encoded.size)
             stream.write(checked.key.encoded)
@@ -102,7 +110,8 @@ internal class NetGuardPolicyTrust(context: Context) {
             throw failure
         }
         val stored = checkNotNull(read())
-        check(stored.minimumRevision == checked.minimumRevision && stored.fingerprint == checked.fingerprint)
+        check(stored.minimumRevision == checked.minimumRevision && stored.fingerprint == checked.fingerprint &&
+            stored.lockedMinimum == checked.lockedMinimum)
     }
 
     fun reviewPolicy(expected: Enrollment, payload: ByteArray, signature: ByteArray): ReviewedPolicy? = synchronized(lock) {
@@ -145,7 +154,7 @@ internal class NetGuardPolicyTrust(context: Context) {
         if (reviewReset(enrolled, review.replacementMinimum) != review) return false
         // Commit the higher floor before removing the policy. An interrupted reset fails closed.
         policyChangeGeneration++
-        write(enrolled.copy(minimumRevision = review.replacementMinimum))
+        write(enrolled.copy(minimumRevision = review.replacementMinimum, lockedMinimum = true))
         AtomicFile(rules).delete()
         openPolicyStore(checkNotNull(read())).verifiedRevision() == null
     }
@@ -188,6 +197,7 @@ internal class NetGuardPolicyTrust(context: Context) {
         @Volatile var policyChangeGeneration = 0L
             private set
         private const val FORMAT = 0x57445431
+        private const val RECOVERY_FORMAT = 0x57445432
         private const val MAX_DER_BYTES = 128
 
         fun parse(base64: String, minimumRevision: Long): Enrollment {

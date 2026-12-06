@@ -244,6 +244,7 @@ public final class DeepSentinelActivityTest
             assertNotNull(stored);
             assertEquals(DeviceIdentity.sha256Hex(original.getPublic().getEncoded()), stored.getFingerprint());
             assertEquals(42L, stored.getMinimumRevision());
+            assertFalse(stored.getLockedMinimum());
             try {
                 reopened.enroll(new NetGuardPolicyTrust.Enrollment(
                         (java.security.interfaces.ECPublicKey) replacement.getPublic(), 1L));
@@ -336,7 +337,20 @@ public final class DeepSentinelActivityTest
             NetGuardPolicyTrust.Enrollment afterReset = recovered.read();
             assertEquals(fingerprint, afterReset.getFingerprint());
             assertEquals(44L, afterReset.getMinimumRevision());
+            assertTrue(afterReset.getLockedMinimum());
             assertNull(recovered.stagedRevision());
+            try {
+                recovered.replaceBeforeImport(afterReset, stored);
+                fail("Replacing a signer after recovery must not lower the minimum revision");
+            } catch (IllegalStateException expected) {
+                assertEquals(44L, recovered.read().getMinimumRevision());
+            }
+            recovered.replaceBeforeImport(afterReset, new NetGuardPolicyTrust.Enrollment(
+                    (java.security.interfaces.ECPublicKey) replacement.getPublic(), 44L));
+            NetGuardPolicyTrust.Enrollment rotated = recovered.read();
+            assertTrue(rotated.getLockedMinimum());
+            assertEquals(DeviceIdentity.sha256Hex(replacement.getPublic().getEncoded()), rotated.getFingerprint());
+            recovered.replaceBeforeImport(rotated, afterReset);
             assertNull(recovered.reviewPolicy(afterReset, newer, newerSignature));
             byte[] replacementPolicy = NetGuardPolicy.Companion.signedPayload(44L, java.util.Collections.emptyList());
             byte[] replacementSignature = signPolicyBytes(original, replacementPolicy);

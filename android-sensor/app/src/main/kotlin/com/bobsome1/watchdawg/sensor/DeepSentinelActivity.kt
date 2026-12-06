@@ -606,7 +606,10 @@ class DeepSentinelActivity : Activity() {
             } else {
                 if (enrolled != null) {
                     content.line("Current signer SHA-256\n${enrolled.fingerprint}")
-                    content.line("Signer replacement is available before the first successful policy import.")
+                    content.line("Signer replacement is available when there is no staged policy.")
+                    if (enrolled.lockedMinimum) {
+                        content.line("The recovery minimum is ${enrolled.minimumRevision} and can only increase.")
+                    }
                 }
                 val key = EditText(this).apply {
                     hint = "P-256 public key in Base64 DER format"
@@ -626,6 +629,8 @@ class DeepSentinelActivity : Activity() {
                     }
                     if (candidate == null) {
                         showMessage("Enter a P-256 public key and a positive policy revision.")
+                    } else if (enrolled?.lockedMinimum == true && candidate.minimumRevision < enrolled.minimumRevision) {
+                        showMessage("The recovery minimum cannot be lowered.")
                     } else {
                         showProtectedDialog(AlertDialog.Builder(this)
                             .setTitle(if (enrolled == null) "Enroll NetGuard policy signer" else "Replace NetGuard policy signer")
