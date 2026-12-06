@@ -68,9 +68,13 @@ internal class NetGuardPolicy(
     @Synchronized
     fun replaceRules(newRules: Collection<NetGuardRule>) {
         rules.clear()
-        rules.addAll(newRules.mapNotNull { rule ->
+        val normalized = newRules.mapNotNull { rule ->
             val destination = rule.destination.normalizedOrNull()
             if (rule.app.isWellFormed() && destination != null) rule.copy(destination = destination) else null
+        }
+        // Conflicting entries must require foreground regardless of their input order.
+        rules.addAll(normalized.groupBy { it.app to it.destination }.values.map { matching ->
+            matching.first().copy(allowInBackground = matching.all { it.allowInBackground })
         })
         // A trust-policy change invalidates any temporary exception bound to the old rules.
         leases.clear()

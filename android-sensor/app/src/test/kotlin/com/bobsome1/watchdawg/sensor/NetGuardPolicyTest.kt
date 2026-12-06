@@ -45,6 +45,23 @@ class NetGuardPolicyTest {
     }
 
     @Test
+    fun duplicateNormalizedRulesRequireForegroundInEitherOrder() {
+        val destination = NetGuardDestination(6, "2001:db8::2", 6, 443)
+        val expanded = destination.copy(address = "2001:db8:0:0:0:0:0:2")
+        val restrictive = NetGuardRule(app, destination)
+        val permissive = NetGuardRule(app, expanded, allowInBackground = true)
+        val packet = metadata().copy(ipVersion = 6, destinationAddress = expanded.address)
+
+        for (rules in listOf(listOf(restrictive, permissive), listOf(permissive, restrictive))) {
+            policy.replaceRules(rules)
+            assertEquals(NetGuardDecisionReason.BACKGROUND_NOT_ALLOWED,
+                policy.decide(packet, app, false, true, true).reason)
+            assertEquals(NetGuardDecisionReason.ALLOWED_BY_RULE,
+                policy.decide(packet, app, true, true, true).reason)
+        }
+    }
+
+    @Test
     fun temporaryLeaseRequiresTrustedOwnerAndExpiresOnMonotonicDeadline() {
         assertFalse(policy.authorizeTemporarily(app, destination, 5_000, false, true, true, true))
         assertFalse(policy.authorizeTemporarily(app, destination, 5_000, true, false, true, true))
