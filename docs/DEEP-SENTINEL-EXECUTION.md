@@ -178,6 +178,8 @@ The new correlation tests and CI workflow passed GitHub Actions reference tests 
 - The instrumentation test sends synthetic IPv4 and IPv6 UDP packets over a socket pair through the Android native engine and a loopback-only SOCKS fixture. It verifies the returned endpoints and payload and stops the worker. It creates no VPN or routes.
 - Local fixture debug assembly, instrumentation APK assembly, and lint passed. Archive inspection found all four HEV ABIs in the instrumentation APK. The hosted API 35 emulator run will validate native loading and the packet round trip.
 
+- The first hosted fixture run passed the three dashboard tests and failed to load HEV in the separate fixture process with `UnsatisfiedLinkError`. Moved the AAR from the instrumentation APK to the fixture target APK so the target classloader has access to its native libraries. Watch-Dawg Sensor still excludes the AAR.
+
 ## Next action
 
 Run the NetGuard policy tests in CI and inspect the Android native tunnel instrumentation result. Then extend the pinned HEV fixture to TCP/DNS, consent and readiness, teardown-on-revoke, fail-closed behavior, and IPv4/IPv6 leak checks. Maintain NetGuard as Unsupported until end-to-end enforcement is verified. Integrate the pending Pixel 7 Pro results. Managed enforcement, signing, physical acceptance and production distribution remain open.

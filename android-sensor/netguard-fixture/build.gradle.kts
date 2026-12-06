@@ -20,7 +20,7 @@ android {
 }
 
 dependencies {
-    androidTestImplementation(files(providers.gradleProperty("netGuardFixtureAar").get()))
+    implementation(files(providers.gradleProperty("netGuardFixtureAar").get()))
     androidTestCompileOnly(files(android.sdkDirectory.resolve("platforms/android-35/optional/android.test.base.jar")))
     androidTestCompileOnly(files(android.sdkDirectory.resolve("platforms/android-35/optional/android.test.runner.jar")))
 }

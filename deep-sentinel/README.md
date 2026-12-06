@@ -133,7 +133,7 @@ fixture app. Its instrumentation loads the checksum-verified AAR, feeds
 synthetic IPv4 and IPv6 UDP packets through a socket pair, and verifies the
 loopback SOCKS response and worker shutdown. The fixture requires no VPN
 consent because it creates no Android VPN or device routes. The tunnel
-library is scoped to the fixture test APK.
+library is scoped to the fixture app so the Android process can load it.
 
 To compile this optional fixture with an already verified release AAR, run
 from `android-sensor`:
