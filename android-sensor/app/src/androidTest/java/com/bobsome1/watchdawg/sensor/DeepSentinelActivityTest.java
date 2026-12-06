@@ -271,7 +271,16 @@ public final class DeepSentinelActivityTest
             assertEquals(Long.valueOf(42L), reopened.importPolicy(originalReview, current, signature));
             NetGuardPolicyTrust restored = new NetGuardPolicyTrust(context);
             assertEquals(Long.valueOf(42L), restored.stagedRevision());
-            NetGuardPolicy loaded = restored.loadStagedPolicy();
+            NetGuardIdentitySource installed = new NetGuardIdentitySource() {
+                @Override public int getSdkInt() { return 35; }
+                @Override public int ownerUid(NetGuardSocketTuple tuple) { return -1; }
+                @Override public boolean hasAmbiguousUid(int uid) { return false; }
+                @Override public NetGuardAppIdentity identityForUid(int uid) { return app; }
+            };
+            NetGuardPolicyTrust.VpnPlan plan = restored.reviewVpnPlan(installed).getSecond();
+            assertNotNull(plan);
+            assertEquals(DeviceIdentity.sha256Hex(current), plan.getPayloadFingerprint());
+            NetGuardPolicy loaded = restored.loadReviewedVpnPolicy(plan, installed);
             assertNotNull(loaded);
             IpPacketParser.Metadata packet = new IpPacketParser.Metadata(4, "192.0.2.4", "192.0.2.1",
                     17, 50001, 5300, false, false, 28, 28);
@@ -289,6 +298,12 @@ public final class DeepSentinelActivityTest
             }
             assertNull(restored.importPolicy(originalReview, current, signature));
             assertNull(restored.importPolicy(nextReview, next, nextSignature));
+            byte[] newer = NetGuardPolicy.Companion.signedPayload(43L, java.util.Collections.singletonList(allowed));
+            byte[] newerSignature = signPolicyBytes(original, newer);
+            assertEquals(Long.valueOf(43L), restored.importPolicy(
+                    restored.reviewPolicy(stored, newer, newerSignature), newer, newerSignature));
+            assertEquals(plan.getScope(), restored.reviewVpnPlan(installed).getSecond().getScope());
+            assertNull(restored.loadReviewedVpnPolicy(plan, installed));
             File snapshot = new File(isolated, "deep-sentinel-netguard-rules-v1");
             java.nio.file.Files.write(snapshot.toPath(), new byte[] { 1, 2, 3 });
             try {

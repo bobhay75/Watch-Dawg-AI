@@ -403,12 +403,10 @@ class DeepSentinelActivity : Activity() {
             val enrolled = trust.read()
             enrolled to enrolled?.let {
                 runCatching {
-                    trust.loadStagedPolicy()?.let { policy ->
-                        val identity = AndroidNetGuardIdentitySource(
-                            getSystemService(ConnectivityManager::class.java), packageManager
-                        )
-                        policy.acceptedSignedRevision() to policy.tunnelScope(identity)
-                    }
+                    val identity = AndroidNetGuardIdentitySource(
+                        getSystemService(ConnectivityManager::class.java), packageManager
+                    )
+                    trust.reviewVpnPlan(identity)
                 }
             }
         }) { (enrolled, staged) ->
@@ -424,7 +422,8 @@ class DeepSentinelActivity : Activity() {
                     },
                     onFailure = { "Error · Staged policy could not be verified" }
                 ) ?: "No signed policy staged")
-                staged?.getOrNull()?.let { (_, scope) ->
+                staged?.getOrNull()?.let { (_, plan) ->
+                    val scope = plan?.scope
                     content.line(if (scope == null) {
                         "VPN scope unavailable · Check Android support, installed app identities and destination rules."
                     } else {

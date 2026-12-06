@@ -31,6 +31,14 @@ internal class NetGuardPolicyTrust(context: Context) {
         val payloadFingerprint: String,
     )
 
+    data class VpnPlan(
+        val signerFingerprint: String,
+        val minimumRevision: Long,
+        val revision: Long,
+        val payloadFingerprint: String,
+        val scope: NetGuardTunnelScope,
+    )
+
     private val base = File(context.noBackupFilesDir, "deep-sentinel-netguard-trust-v1")
     private val file = AtomicFile(base)
     private val rules = File(context.noBackupFilesDir, "deep-sentinel-netguard-rules-v1")
@@ -110,6 +118,28 @@ internal class NetGuardPolicyTrust(context: Context) {
         if (store.verifiedRevision() != review.previousRevision || store.reviewRevision(stable, signature) != review.revision) return null
         if (!store.install(stable, signature)) return null
         store.verifiedRevision()
+    }
+
+    /** The signed revision remains visible even when its VPN plan cannot be used. */
+    fun reviewVpnPlan(identity: NetGuardIdentitySource): Pair<Long, VpnPlan?>? = synchronized(lock) {
+        loadVpnSnapshot(identity)?.let { (policy, plan) -> policy.acceptedSignedRevision() to plan }
+    }
+
+    /** Call after authentication and Android consent. Discard the request if the plan changed. */
+    fun loadReviewedVpnPolicy(expected: VpnPlan, identity: NetGuardIdentitySource): NetGuardPolicy? =
+        synchronized(lock) {
+            val (policy, current) = loadVpnSnapshot(identity) ?: return null
+            policy.takeIf { current == expected }
+        }
+
+    private fun loadVpnSnapshot(identity: NetGuardIdentitySource): Pair<NetGuardPolicy, VpnPlan?>? {
+        val enrollment = read() ?: return null
+        val store = openPolicyStore(enrollment)
+        val policy = store.verifiedPolicy() ?: return null
+        val scope = policy.tunnelScope(identity) ?: return policy to null
+        val plan = VpnPlan(enrollment.fingerprint, enrollment.minimumRevision,
+            policy.acceptedSignedRevision(), checkNotNull(store.verifiedPayloadFingerprint()), scope)
+        return policy to plan
     }
 
     /** A fresh engine with verified standing rules and no temporary grants. */

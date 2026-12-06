@@ -13,13 +13,17 @@ internal class NetGuardPolicyStore(private val base: File, private val policy: N
     private val file = AtomicFile(base)
     private enum class State { UNREAD, EMPTY, LOADED, UNAVAILABLE }
     private var state = State.UNREAD
+    private var payloadFingerprint: String? = null
 
     @Synchronized
     fun restore(): Boolean {
         if (state == State.UNREAD) {
             val snapshot = read()
             state = when {
-                snapshot != null && policy.installEncodedSignedRules(snapshot.payload, snapshot.signature) -> State.LOADED
+                snapshot != null && policy.installEncodedSignedRules(snapshot.payload, snapshot.signature) -> {
+                    payloadFingerprint = DeviceIdentity.sha256Hex(snapshot.payload)
+                    State.LOADED
+                }
                 snapshot == null && confirmedAbsent() -> State.EMPTY
                 else -> State.UNAVAILABLE
             }
@@ -32,6 +36,12 @@ internal class NetGuardPolicyStore(private val base: File, private val policy: N
         if (restore()) return policy
         check(state == State.EMPTY) { "The staged NetGuard policy could not be verified" }
         return null
+    }
+
+    @Synchronized
+    fun verifiedPayloadFingerprint(): String? {
+        verifiedPolicy() ?: return null
+        return checkNotNull(payloadFingerprint)
     }
 
     @Synchronized
@@ -49,6 +59,7 @@ internal class NetGuardPolicyStore(private val base: File, private val policy: N
         if (state == State.UNAVAILABLE) return false
         return policy.installEncodedSignedRules(payload, signature) { verifiedPayload, verifiedSignature ->
             val committed = write(verifiedPayload, verifiedSignature)
+            payloadFingerprint = if (committed) DeviceIdentity.sha256Hex(verifiedPayload) else null
             state = if (committed) State.LOADED else State.UNAVAILABLE
             committed
         }
