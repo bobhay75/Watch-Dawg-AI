@@ -35,6 +35,7 @@
       font: 1rem/1.6 system-ui, sans-serif;
     }
     a { color: var(--accent); text-underline-offset: .2em; }
+    code { overflow-wrap: anywhere; }
     a:focus-visible { outline: .18rem solid var(--accent); outline-offset: .25rem; }
     header, main, footer { margin-inline: auto; width: min(68rem, calc(100% - 2rem)); }
     header, footer { padding-block: 1.5rem; }
@@ -100,6 +101,7 @@
     <section id="availability" aria-labelledby="availability-title">
       <h2 id="availability-title">Release availability</h2>
       <p>Production downloads and SHA-256 checksums will appear after device validation and signing. The development build targets Android 15, declares Android 8.0 as its minimum, and requires a configured device credential to open the dashboard. The final supported Android versions depend on acceptance testing.</p>
+      <!-- verified-staging-downloads -->
       <a href="https://github.com/bobhay75/Watch-Dawg-AI/pull/38">Follow development on GitHub</a>
     </section>
     <section id="privacy" aria-labelledby="privacy-title">

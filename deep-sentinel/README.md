@@ -258,3 +258,14 @@ python3 android-sensor/scripts/ci/verify-release-downloads.py \
 
 The verifier checks that the manifest matches byte for byte and that all four
 artifacts match their expected sizes and SHA-256 digests.
+
+To build an isolated staging directory from the verified release files:
+
+```sh
+python3 android-sensor/scripts/ci/prepare-distribution-staging.py \
+  release/manifest.json release staging
+```
+
+The output path must be new. The command verifies the source and staged
+copies, links all four artifacts and their checksums, and keeps the page's
+`noindex` directive. Use existing staging access controls when hosting it.
