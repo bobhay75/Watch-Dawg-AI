@@ -17,6 +17,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.provider.Telephony
@@ -35,7 +36,8 @@ class DeepSentinelActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private val expireSession = Runnable { lockDashboard() }
     private val gateKeeper = GateKeeper(SystemClock::elapsedRealtime) {
-        getSystemService(KeyguardManager::class.java).isDeviceLocked
+        !getSystemService(PowerManager::class.java).isInteractive ||
+            getSystemService(KeyguardManager::class.java).isDeviceLocked
     }
     private val screenOff = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {

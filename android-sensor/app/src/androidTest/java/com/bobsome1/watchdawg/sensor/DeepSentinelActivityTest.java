@@ -74,6 +74,17 @@ public final class DeepSentinelActivityTest
             assertFalse(dashboardHasText(activity, "Communication posture"));
             assertTrue(dashboardHasText(activity, "Unlock with Android screen lock"));
             authenticateDashboard(activity, ui);
+            tapDashboardButton(activity, "Lock dashboard");
+            openCredentialPrompt(activity, ui);
+            runShell(ui, "input keyevent KEYCODE_BACK");
+            ui.waitForIdle(300, 3000);
+            if (runShell(ui, "dumpsys window windows | grep mCurrentFocus").contains("BiometricPrompt")) {
+                runShell(ui, "input keyevent KEYCODE_BACK");
+            }
+            await("Dashboard must regain window focus after cancellation",
+                    () -> dashboardHasFocus(activity));
+            assertTrue(dashboardHasText(activity, "Unlock with Android screen lock"));
+            assertFalse(dashboardHasText(activity, "Android security posture"));
         } finally {
             Log.i(CREDENTIAL_TEST_TAG, "Removing disposable emulator credential");
             runShell(ui, "locksettings clear --old 1937");
@@ -82,6 +93,13 @@ public final class DeepSentinelActivityTest
     }
 
     private void authenticateDashboard(DeepSentinelActivity activity, UiAutomation ui) throws Exception {
+        openCredentialPrompt(activity, ui);
+        runShell(ui, "input text 1937 && input keyevent KEYCODE_ENTER");
+        awaitDashboardText(activity, "Android security posture");
+        Log.i(CREDENTIAL_TEST_TAG, "Authenticated dashboard reached");
+    }
+
+    private void openCredentialPrompt(DeepSentinelActivity activity, UiAutomation ui) throws Exception {
         Log.i(CREDENTIAL_TEST_TAG, "Opening Android credential prompt");
         tapDashboardButton(activity, "Unlock with Android screen lock");
         long deadline = SystemClock.elapsedRealtime() + 7000;
@@ -95,9 +113,12 @@ public final class DeepSentinelActivityTest
                 focus.contains("BiometricPrompt"));
         // Wait for SystemUI to finish installing the credential input view after the focus change.
         ui.waitForIdle(400, 3000);
-        runShell(ui, "input text 1937 && input keyevent KEYCODE_ENTER");
-        awaitDashboardText(activity, "Android security posture");
-        Log.i(CREDENTIAL_TEST_TAG, "Authenticated dashboard reached");
+    }
+
+    private boolean dashboardHasFocus(DeepSentinelActivity activity) {
+        boolean[] focused = new boolean[1];
+        getInstrumentation().runOnMainSync(() -> focused[0] = activity.hasWindowFocus());
+        return focused[0];
     }
 
     private void awaitDashboardText(DeepSentinelActivity activity, String text) {
