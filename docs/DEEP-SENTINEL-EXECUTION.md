@@ -153,9 +153,16 @@ The new correlation tests and CI workflow passed GitHub Actions reference tests 
 - Selected the SDK repository's API 35 AOSP x86_64 image for hosted instrumentation. This removes Google-app boot activity from that test environment. The full test suite, diagnostics, and preview upload gates are preserved. Physical Pixel acceptance remains separate.
 - The dedicated Android Sensor workflow on `a84c435` hit HTTP 429 while resolving Maven Central POM imports for JUnit BOM versions 5.14.4 and 6.1.3. Added those exact POMs to the CI-only mirror and bounded retries for confirmed 429 responses in that workflow. Other build failures still fail immediately.
 
+## Current-head CI and preview
+
+- All six repository workflows passed on `72a4fed64998f842b59365233cd189db236565a2`. Android Sensor validation passed after the exact Maven mirror additions and bounded 429 retries; the API 35 AOSP run completed all three instrumentation tests.
+- Instrumentation report: 3 tests, 0 failures, 0 errors. It verifies Android-reported package UID and signer fingerprint formatting, locked dashboard start and secure-window flag, and encrypted retained evidence with signed export and ciphertext modification rejection.
+- [Current preview run and APK artifact](https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47616212024). Verified artifact ZIP SHA-256 `5dd4ed1c3eacfec108d5a1fd20775ff5743b3e5808491ae422b663633220fd0d`; internal `app-debug.apk` SHA-256 `e04400514fd177479cefb52ee070cbfb22be553e8b342ad8baf285fe3ec90e18`, matching the packaged `SHA256SUMS`. This is debug-signed, for testing only.
+- The isolated product page remains noindex and unstaged in production. No signed release, merge, deployment, or Pixel test result is claimed.
+
 ## Next action
 
-Verify the API 35 AOSP emulator run and rerun the dedicated Android Sensor workflow with the expanded exact-version mirror filter and bounded 429 retry. Then continue the native VPN implementation and remaining owner-controlled modules. Integrate the pending Pixel 7 Pro acceptance results; exercise credential cancel/expiry, document-picker expiry, reboot, capture behavior, accessibility and Survival OS compatibility. The native VPN, managed enforcement, physical-device validation, release signing and production distribution gates remain open.
+Begin the NetGuard design and implementation against supported Android VpnService APIs, including a maintained user-space packet-forwarding engine, explicit consent, fail-closed teardown, and owned-device IPv4/IPv6/DNS tests. Keep NetGuard labeled unsupported until those tests pass. Integrate the pending Pixel 7 Pro acceptance results; exercise credential cancel/expiry, document-picker expiry, reboot, capture behavior, accessibility and Survival OS compatibility. Managed enforcement, physical-device validation, release signing and production distribution gates remain open.
 
 ## Release gates not yet passed
 
