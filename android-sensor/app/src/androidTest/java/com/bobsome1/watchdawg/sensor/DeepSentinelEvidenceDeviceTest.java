@@ -8,6 +8,7 @@ import android.util.Base64;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
@@ -61,6 +62,22 @@ public final class DeepSentinelEvidenceDeviceTest extends InstrumentationTestCas
             Files.write(journal.toPath(), legacyJournal);
             assertEquals(2L, evidence.history(storage).get(0).getSequence());
             assertEquals(2, evidence.history(storage).size());
+
+            evidence.retain(storage, 2);
+            File blockedTemporaryPath = new File(directory, journal.getName() + ".tmp");
+            assertTrue(blockedTemporaryPath.mkdir());
+            byte[] previousCiphertext = Files.readAllBytes(journal.toPath());
+            try {
+                evidence.retain(storage, 1);
+                fail("Retention must report an error when the journal cannot be replaced");
+            } catch (Exception expected) {
+                assertTrue(expected instanceof IOException);
+                assertTrue(Arrays.equals(previousCiphertext, Files.readAllBytes(journal.toPath())));
+                assertEquals(2, evidence.status(storage).getRetention());
+                assertEquals(2, evidence.history(storage).size());
+            } finally {
+                Files.deleteIfExists(blockedTemporaryPath.toPath());
+            }
 
             evidence.retain(storage, 1);
             assertEquals(1, evidence.status(storage).getRetention());
