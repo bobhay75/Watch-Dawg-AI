@@ -222,9 +222,17 @@ jobs:
           fi
           sha256sum app-vpnPreview.apk > SHA256SUMS
           sha256sum -c SHA256SUMS
-          identity=$("${aapt%/*}/apksigner" verify --print-certs app-vpnPreview.apk)
-          signer=$(awk '/^Signer #1 certificate SHA-256 digest:/ { print $NF }' <<< "$identity")
-          [[ "$signer" =~ ^[0-9a-f]{64}$ ]]
+          apksigner="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          if [[ ! -x "$apksigner" ]]; then
+            sdkmanager "build-tools;35.0.0"
+          fi
+          identity=$("$apksigner" verify --print-certs app-vpnPreview.apk)
+          signer=$(awk -F ': ' '/^Signer #[0-9]+ certificate SHA-256 digest: / { print tolower($2) }' <<< "$identity")
+          if [[ ! "$signer" =~ ^[0-9a-f]{64}$ ]]; then
+            echo '::error::Expected one signing certificate from Android Build Tools 35.0.0.'
+            printf '%s\n' "$identity"
+            exit 1
+          fi
           {
             printf 'source_commit=%s\n' "$(git rev-parse HEAD)"
             printf 'source_tree=%s\n' "$(git rev-parse 'HEAD^{tree}')"
