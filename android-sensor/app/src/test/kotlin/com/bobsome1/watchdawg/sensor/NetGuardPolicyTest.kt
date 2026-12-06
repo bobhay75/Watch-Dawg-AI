@@ -46,13 +46,18 @@ class NetGuardPolicyTest {
 
     @Test
     fun temporaryLeaseRequiresTrustedOwnerAndExpiresOnMonotonicDeadline() {
-        assertFalse(policy.authorizeTemporarily(app, destination, 5_000, false, true, true))
-        assertFalse(policy.authorizeTemporarily(app, destination, 5_000, true, false, true))
-        assertFalse(policy.authorizeTemporarily(app, destination, 5_000, true, true, false))
-        assertFalse(policy.authorizeTemporarily(app, destination, 5 * 60_000L + 1, true, true, true))
-        assertTrue(policy.authorizeTemporarily(app, destination, 5_000, true, true, true))
-        assertEquals(NetGuardDecisionReason.ALLOWED_BY_TEMPORARY_LEASE,
+        assertFalse(policy.authorizeTemporarily(app, destination, 5_000, false, true, true, true))
+        assertFalse(policy.authorizeTemporarily(app, destination, 5_000, true, false, true, true))
+        assertFalse(policy.authorizeTemporarily(app, destination, 5_000, true, true, false, true))
+        assertFalse(policy.authorizeTemporarily(app, destination, 5_000, true, true, true, false))
+        assertFalse(policy.authorizeTemporarily(app, destination, 5 * 60_000L + 1, true, true, true, true))
+        assertTrue(policy.authorizeTemporarily(app, destination, 5_000, true, true, true, true))
+        assertEquals(NetGuardDecisionReason.BACKGROUND_NOT_ALLOWED,
             policy.decide(metadata(), app, false, true, true).reason)
+        assertEquals(0, policy.activeTemporaryAuthorizationCount())
+        assertTrue(policy.authorizeTemporarily(app, destination, 5_000, true, true, true, true))
+        assertEquals(NetGuardDecisionReason.ALLOWED_BY_TEMPORARY_LEASE,
+            policy.decide(metadata(), app, true, true, true).reason)
 
         now += 5_000
         assertEquals(NetGuardDecisionReason.DEFAULT_DENY,
@@ -62,12 +67,12 @@ class NetGuardPolicyTest {
 
     @Test
     fun lockAndExplicitRevocationRemoveTemporaryExceptions() {
-        assertTrue(policy.authorizeTemporarily(app, destination, 10_000, true, true, true))
+        assertTrue(policy.authorizeTemporarily(app, destination, 10_000, true, true, true, true))
         assertEquals(NetGuardDecisionReason.OWNER_LOCKED,
             policy.decide(metadata(), app, true, false, true).reason)
         assertEquals(0, policy.activeTemporaryAuthorizationCount())
 
-        assertTrue(policy.authorizeTemporarily(app, destination, 10_000, true, true, true))
+        assertTrue(policy.authorizeTemporarily(app, destination, 10_000, true, true, true, true))
         policy.revokeAllTemporaryAuthorizations()
         assertEquals(NetGuardDecisionReason.DEFAULT_DENY,
             policy.decide(metadata(), app, true, true, true).reason)

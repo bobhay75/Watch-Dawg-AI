@@ -79,10 +79,11 @@ internal class NetGuardPolicy(
         durationMillis: Long,
         ownerAuthenticated: Boolean,
         deviceUnlocked: Boolean,
+        appForeground: Boolean,
         vpnReady: Boolean,
     ): Boolean {
         purgeExpired()
-        if (!ownerAuthenticated || !deviceUnlocked || !vpnReady ||
+        if (!ownerAuthenticated || !deviceUnlocked || !appForeground || !vpnReady ||
             !app.isWellFormed() || !destination.isWellFormed() ||
             durationMillis !in 1..maximumLeaseMillis
         ) return false
@@ -120,7 +121,12 @@ internal class NetGuardPolicy(
         if (metadata.fragmented) {
             return deny(NetGuardDecisionReason.MALFORMED_PACKET)
         }
-        if (leases.any { it.app == app && it.destination == destination }) {
+        val lease = leases.firstOrNull { it.app == app && it.destination == destination }
+        if (lease != null) {
+            if (!foreground) {
+                leases.remove(lease)
+                return deny(NetGuardDecisionReason.BACKGROUND_NOT_ALLOWED)
+            }
             return NetGuardDecision(true, NetGuardDecisionReason.ALLOWED_BY_TEMPORARY_LEASE)
         }
         val rule = rules.firstOrNull { it.app == app && it.destination == destination }
