@@ -880,6 +880,7 @@ public final class DeepSentinelActivityTest
                 authenticateDashboard(activity, ui);
                 tapDashboardButton(activity, "Review network activity");
                 awaitDashboardText(activity, "NetGuard VPN preview activity");
+                awaitDashboardText(activity, "Other destinations and apps use Android’s normal routing.");
                 assertTrue(dashboardHasTextContaining(activity, "UDP datagrams dropped while the preview was busy"));
                 NetGuardVpnStartRequest.Traffic beforeDashboardProbe = NetGuardVpnStartRequest.INSTANCE.getTraffic();
                 assertTrue("The policy must count the rejected DNS question",

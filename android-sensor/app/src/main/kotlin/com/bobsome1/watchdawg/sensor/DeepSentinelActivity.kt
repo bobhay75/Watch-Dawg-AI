@@ -507,7 +507,8 @@ class DeepSentinelActivity : Activity() {
         if (packageManager.resolveService(vpnPreviewIntent(), 0) != null && NetGuardVpnStartRequest.status.tunnelOpened) {
             content.heading("NetGuard VPN preview activity")
             vpnTrafficLabel = content.line(vpnTrafficText())
-            content.line("Current preview session · Watch-Dawg routes only")
+            content.line("The preview filters only Watch-Dawg traffic to signed destinations.")
+            content.line("Other destinations and apps use Android’s normal routing.")
             val target = NetGuardVpnStartRequest.probeTarget
             if (target != null && NetGuardVpnStartRequest.status == NetGuardVpnStartRequest.Status.OPEN) {
                 val probeLabel = if (target.requestLease == null) "Send VPN test datagram" else "Authorize one VPN test datagram"
@@ -651,7 +652,7 @@ class DeepSentinelActivity : Activity() {
             .setTitle("Start limited NetGuard VPN preview")
             .setMessage("This test build routes only Watch-Dawg traffic to the signed destination addresses. " +
                 "It forwards individual UDP exchanges. DNS is limited to signed names and direct A or AAAA answers. " +
-                "Other traffic to those addresses may be interrupted. " +
+                "Other traffic to those addresses may be interrupted. All other destinations and apps use Android’s normal routing. " +
                 "Android always-on and lockdown are unavailable in this preview.")
             .setPositiveButton("Request VPN access") { _, _ ->
                 if (authorizedDashboardLease() == null) return@setPositiveButton
