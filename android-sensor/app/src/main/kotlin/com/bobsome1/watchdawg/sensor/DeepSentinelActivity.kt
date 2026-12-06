@@ -492,8 +492,12 @@ class DeepSentinelActivity : Activity() {
             val content = dashboardScreen("Communication posture")
             content.line("Monitoring only. Android reports default apps and permission grants for visible " +
                 "packages in this user. This review reads no calls or messages.")
-            content.line("Phone app · " + observe {
-                getSystemService(TelecomManager::class.java)?.defaultDialerPackage ?: "Unverified · Not reported"
+            val telecom = getSystemService(TelecomManager::class.java)
+            content.line("Default phone app · " + observe {
+                telecom?.defaultDialerPackage ?: "Unverified · Not reported"
+            })
+            content.line("System phone app · " + observe {
+                telecom?.systemDialerPackage ?: "Unverified · Not reported"
             })
             content.line("Messaging app · " + observe {
                 Telephony.Sms.getDefaultSmsPackage(this) ?: "Unverified · Not reported"

@@ -123,6 +123,8 @@ public final class DeepSentinelActivityTest
             Log.i(CREDENTIAL_TEST_TAG, "Checking lock on communications view");
             tapDashboardButton(activity, "Review communication posture");
             awaitDashboardText(activity, "Read SMS permission");
+            assertTrue(dashboardHasTextContaining(activity, "Default phone app · "));
+            assertTrue(dashboardHasTextContaining(activity, "System phone app · "));
             tapDashboardButton(activity, "Lock dashboard");
             assertFalse(dashboardHasText(activity, "Communication posture"));
             assertEquals(0, remainingDashboardSeconds(activity));
@@ -304,6 +306,16 @@ public final class DeepSentinelActivityTest
 
     private void awaitDashboardText(DeepSentinelActivity activity, String text) {
         await("Expected dashboard text: " + text, () -> dashboardHasText(activity, text));
+    }
+
+    private boolean dashboardHasTextContaining(DeepSentinelActivity activity, String text) {
+        boolean[] present = {false};
+        getInstrumentation().runOnMainSync(() -> {
+            ArrayList<View> matches = new ArrayList<>();
+            activity.getWindow().getDecorView().findViewsWithText(matches, text, View.FIND_VIEWS_WITH_TEXT);
+            present[0] = !matches.isEmpty();
+        });
+        return present[0];
     }
 
     private boolean dashboardHasText(DeepSentinelActivity activity, String text) {
