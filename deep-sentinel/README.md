@@ -82,3 +82,14 @@ export them to local device storage. Reopen the dashboard after reboot and
 check that the entries still appear after authentication. Verify that
 canceling the file picker writes no evidence and that an expired session
 requires a new export request.
+
+To verify an export offline, use the fingerprint from the device's
+independently authenticated Sensor enrollment record:
+
+```sh
+node deep-sentinel/verify-evidence.mjs --key-id ENROLLED_SHA256 deep-sentinel-evidence.json
+```
+
+The verifier returns the retained sequence range and boundary hashes. Save
+the final sequence and hash if later exports need to be compared for
+continuity.
