@@ -21,7 +21,6 @@ import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.SocketException
 import java.net.SocketTimeoutException
-import java.nio.ByteBuffer
 
 /** Debug-only probe that can send fixed synthetic test bytes to the emulator host. */
 class NetGuardProbeService : VpnService() {
@@ -83,7 +82,7 @@ class NetGuardProbeService : VpnService() {
             )
             val descriptor = checkNotNull(Builder()
                 .setSession("NetGuard authorization test")
-                .setMtu(1500)
+                .setMtu(RELAY_MTU)
                 .addAddress("198.18.0.1", 32)
                 .addAddress("fd00::1", 128)
                 .addAllowedApplication(packageName)
@@ -120,7 +119,7 @@ class NetGuardProbeService : VpnService() {
     }
 
     private fun readPackets(descriptor: ParcelFileDescriptor, gate: NetGuardPacketGate) {
-        val frame = ByteArray(1500)
+        val frame = ByteArray(RELAY_MTU)
         val poll = StructPollfd().apply {
             fd = descriptor.fileDescriptor
             events = OsConstants.POLLIN.toShort()
@@ -212,7 +211,7 @@ class NetGuardProbeService : VpnService() {
             if (!relayEnabled || tunnel !== descriptor || !outbound.isCurrent(flow, socket) ||
                 gate.inspect(frame, length).flow != flow
             ) return
-            val response = buildUdpReply(frame, expectedReply, ipv6)
+            val response = NetGuardUdpPacket.reply(flow.tuple, expectedReply, RELAY_MTU) ?: return
             check(Os.write(descriptor.fileDescriptor, response, 0, response.size) == response.size)
         }
     }
@@ -268,38 +267,6 @@ class NetGuardProbeService : VpnService() {
         relayFlowRevoked = outbound.retireWhere {
             it.app == app && it.tuple.local == local && it.tuple.remote == relayDestination
         } == 1
-    }
-
-    private fun buildUdpReply(request: ByteArray, payload: ByteArray, ipv6: Boolean): ByteArray {
-        val udpLength = 8 + payload.size
-        val headerLength = if (ipv6) 40 else 20
-        val addressOffset = if (ipv6) 8 else 12
-        val addressLength = if (ipv6) 16 else 4
-        val frame = ByteBuffer.allocate(headerLength + udpLength)
-        if (ipv6) {
-            frame.putInt(0x60000000).putShort(udpLength.toShort()).put(17).put(64)
-        } else {
-            frame.put(0x45).put(0).putShort(frame.capacity().toShort())
-            frame.putShort(0).putShort(0x4000).put(64).put(17).putShort(0)
-        }
-        frame.put(request, addressOffset + addressLength, addressLength).put(request, addressOffset, addressLength)
-        frame.put(request, headerLength + 2, 2).put(request, headerLength, 2)
-            .putShort(udpLength.toShort()).putShort(0).put(payload)
-        val bytes = frame.array()
-        if (!ipv6) frame.putShort(10, checksum(bytes, 0, headerLength, 0).toShort())
-        val pseudoSum = checksum(bytes, addressOffset, addressLength * 2, 17 + udpLength).inv() and 0xffff
-        val udpChecksum = checksum(bytes, headerLength, udpLength, pseudoSum)
-        frame.putShort(headerLength + 6, (if (udpChecksum == 0) 0xffff else udpChecksum).toShort())
-        return bytes
-    }
-
-    private fun checksum(bytes: ByteArray, offset: Int, length: Int, initial: Int): Int {
-        var sum = initial
-        for (index in 0 until length) {
-            sum += (bytes[offset + index].toInt() and 0xff) shl (if (index % 2 == 0) 8 else 0)
-        }
-        while (sum ushr 16 != 0) sum = (sum and 0xffff) + (sum ushr 16)
-        return sum.inv() and 0xffff
     }
 
     private fun closeRelay() {
@@ -365,6 +332,7 @@ class NetGuardProbeService : VpnService() {
         private const val CHANNEL = "netguard-authorization-test"
         private const val LEASE_MILLIS = 5500L
         private const val MAX_RELAY_FLOWS = 2
+        private const val RELAY_MTU = 1500
         private const val RELAY_IDLE_MILLIS = 15_000L
         private val ALLOWED_PROBE = "NETGUARD-FORWARDED".encodeToByteArray()
         private val REVOKED_PROBE = "NETGUARD-REVOKED".encodeToByteArray()
