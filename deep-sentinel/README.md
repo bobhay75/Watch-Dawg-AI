@@ -1,0 +1,7 @@
+# Deep Sentinel
+Reference policy prototype, not an Android security product. Run node --test deep-sentinel/policy.test.mjs.
+Next: native Kotlin Android VpnService with owner consent, always-on lockdown configuration, IPv4/IPv6 coverage, UID attribution where supported, no payload retention, explicit endpoint grants and revocation of existing flows. Preserve emergency calling and recovery. Never install a TLS interception CA.
+Managed tier: evaluate DevicePolicyManager camera and screen capture restrictions and supported runtime permission controls; microphone and telephony coverage must be verified separately. Consumer tier must report unsupported capabilities, never simulate enforcement as real.
+Hardened tier: evaluate AOSP system services, SELinux and kernel network hooks; modem, carrier, NFC, USB and Bluetooth are distinct boundaries. No claim of complete visibility.
+Trust boundary: request identity, foreground state, monotonic time and approval must come from authenticated OS/owner sources, not apps. Reference engine accepts synthetic inputs only. Adapter-reported capability is not proof of enforcement. Emergency and accessibility exceptions require dedicated safe policies before deployment.
+Acceptance: test expiry, lock, reboot, process death, existing flow teardown, IPv6, DNS, VPN conflicts, emergency calling, accessibility, owner recovery, and absence of sensitive payload logging on an authorized test device. No production deployment or device changes in this PR.
