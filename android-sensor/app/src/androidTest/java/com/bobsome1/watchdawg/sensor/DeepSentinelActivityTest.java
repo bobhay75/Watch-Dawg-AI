@@ -312,6 +312,8 @@ public final class DeepSentinelActivityTest
             NetGuardPolicyTrust.ResetReview staleReset = restored.reviewReset(stored, 44L);
             assertNotNull(staleReset);
             assertNull(restored.reviewReset(stored, 42L));
+            File snapshot = new File(isolated, "deep-sentinel-netguard-rules-v1");
+            byte[] supersededSnapshot = java.nio.file.Files.readAllBytes(snapshot.toPath());
             byte[] newer = NetGuardPolicy.Companion.signedPayload(43L, java.util.Collections.singletonList(allowed));
             byte[] newerSignature = signPolicyBytes(original, newer);
             assertEquals(Long.valueOf(43L), restored.importPolicy(
@@ -320,7 +322,25 @@ public final class DeepSentinelActivityTest
                     restored.resetStagedPolicy(staleReset));
             assertEquals(plan.getScope(), restored.reviewVpnPlan(installed).getSecond().getScope());
             assertNull(restored.loadReviewedVpnStore(plan, installed));
-            File snapshot = new File(isolated, "deep-sentinel-netguard-rules-v1");
+            java.nio.file.Files.write(snapshot.toPath(), supersededSnapshot);
+            try {
+                new NetGuardPolicyTrust(context).stagedRevision();
+                fail("A previously valid signed snapshot must not replace the accepted revision");
+            } catch (IllegalStateException expected) {
+                assertEquals(43L, restored.read().getAcceptedPolicy().getRevision());
+                assertNull(restored.reviewReset(stored, 43L));
+            }
+            File alternate = new File(isolated, "alternate-snapshot");
+            NetGuardPolicyStore alternateStore = new NetGuardPolicyStore(alternate,
+                    new NetGuardPolicy(android.os.SystemClock::elapsedRealtime, 1000L, original.getPublic(), 42L));
+            assertTrue(alternateStore.install(next, nextSignature));
+            java.nio.file.Files.write(snapshot.toPath(), java.nio.file.Files.readAllBytes(alternate.toPath()));
+            try {
+                new NetGuardPolicyTrust(context).stagedRevision();
+                fail("A different signed payload at the accepted revision must fail the digest check");
+            } catch (IllegalStateException expected) {
+                assertEquals(DeviceIdentity.sha256Hex(newer), restored.read().getAcceptedPolicy().getPayloadFingerprint());
+            }
             java.nio.file.Files.write(snapshot.toPath(), new byte[] { 1, 2, 3 });
             try {
                 restored.stagedRevision();

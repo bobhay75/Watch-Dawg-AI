@@ -23,9 +23,12 @@ internal class NetGuardPolicyTrust(context: Context) {
         val key: ECPublicKey,
         val minimumRevision: Long,
         val lockedMinimum: Boolean = false,
+        val acceptedPolicy: AcceptedPolicy? = null,
     ) {
         val fingerprint get() = DeviceIdentity.sha256Hex(key.encoded)
     }
+
+    data class AcceptedPolicy(val revision: Long, val payloadFingerprint: String)
 
     data class ReviewedPolicy(
         val signerFingerprint: String,
@@ -59,13 +62,25 @@ internal class NetGuardPolicyTrust(context: Context) {
         try {
             DataInputStream(file.openRead()).use { stream ->
                 val format = stream.readInt()
-                check(format == FORMAT || format == RECOVERY_FORMAT) { "Invalid NetGuard enrollment format" }
+                check(format == FORMAT || format == RECOVERY_FORMAT || format == RECEIPT_FORMAT) {
+                    "Invalid NetGuard enrollment format"
+                }
                 val revision = stream.readLong()
                 val size = stream.readInt()
                 check(size in 1..MAX_DER_BYTES)
                 val der = ByteArray(size).also(stream::readFully)
+                val locked = when (format) {
+                    RECEIPT_FORMAT -> stream.readUnsignedByte().also { check(it in 0..1) } == 1
+                    else -> format == RECOVERY_FORMAT
+                }
+                val receipt = if (format == RECEIPT_FORMAT) {
+                    val acceptedRevision = stream.readLong()
+                    val fingerprint = ByteArray(64).also(stream::readFully).toString(Charsets.US_ASCII)
+                    check(acceptedRevision >= revision && fingerprint.matches(PAYLOAD_FINGERPRINT))
+                    AcceptedPolicy(acceptedRevision, fingerprint)
+                } else null
                 check(stream.read() == -1)
-                decode(der, revision).copy(lockedMinimum = format == RECOVERY_FORMAT)
+                decode(der, revision).copy(lockedMinimum = locked, acceptedPolicy = receipt)
             }
         } catch (missing: FileNotFoundException) {
             val absent = listOf(base, File(base.path + ".bak"), File(base.path + ".new")).all {
@@ -78,30 +93,42 @@ internal class NetGuardPolicyTrust(context: Context) {
 
     fun enroll(enrollment: Enrollment) = synchronized(lock) {
         check(read() == null) { "A NetGuard policy signer is already enrolled" }
-        write(enrollment)
+        write(enrollment.copy(lockedMinimum = false, acceptedPolicy = null))
     }
 
     fun replaceBeforeImport(expected: Enrollment, replacement: Enrollment) = synchronized(lock) {
         val current = checkNotNull(read())
         check(current.fingerprint == expected.fingerprint && current.minimumRevision == expected.minimumRevision &&
             current.lockedMinimum == expected.lockedMinimum) { "The enrolled signer changed before confirmation" }
-        check(openPolicyStore(current).verifiedRevision() == null) { "A policy has already been staged" }
+        check(openVerifiedStore(current).verifiedRevision() == null) { "A policy has already been staged" }
         check(!current.lockedMinimum || replacement.minimumRevision >= current.minimumRevision) {
             "A recovered revision floor cannot be lowered"
         }
-        write(replacement.copy(lockedMinimum = current.lockedMinimum))
+        write(replacement.copy(lockedMinimum = current.lockedMinimum, acceptedPolicy = null))
     }
 
     private fun write(enrollment: Enrollment) {
         val checked = decode(enrollment.key.encoded, enrollment.minimumRevision)
-            .copy(lockedMinimum = enrollment.lockedMinimum)
+            .copy(lockedMinimum = enrollment.lockedMinimum, acceptedPolicy = enrollment.acceptedPolicy)
         val raw = file.startWrite()
         try {
             val stream = DataOutputStream(raw)
-            stream.writeInt(if (checked.lockedMinimum) RECOVERY_FORMAT else FORMAT)
+            val receipt = checked.acceptedPolicy
+            stream.writeInt(when {
+                receipt != null -> RECEIPT_FORMAT
+                checked.lockedMinimum -> RECOVERY_FORMAT
+                else -> FORMAT
+            })
             stream.writeLong(checked.minimumRevision)
             stream.writeInt(checked.key.encoded.size)
             stream.write(checked.key.encoded)
+            if (receipt != null) {
+                check(receipt.revision >= checked.minimumRevision &&
+                    receipt.payloadFingerprint.matches(PAYLOAD_FINGERPRINT))
+                stream.writeBoolean(checked.lockedMinimum)
+                stream.writeLong(receipt.revision)
+                stream.write(receipt.payloadFingerprint.toByteArray(Charsets.US_ASCII))
+            }
             stream.flush()
             raw.fd.sync()
             file.finishWrite(raw)
@@ -111,7 +138,7 @@ internal class NetGuardPolicyTrust(context: Context) {
         }
         val stored = checkNotNull(read())
         check(stored.minimumRevision == checked.minimumRevision && stored.fingerprint == checked.fingerprint &&
-            stored.lockedMinimum == checked.lockedMinimum)
+            stored.lockedMinimum == checked.lockedMinimum && stored.acceptedPolicy == checked.acceptedPolicy)
     }
 
     fun reviewPolicy(expected: Enrollment, payload: ByteArray, signature: ByteArray): ReviewedPolicy? = synchronized(lock) {
@@ -119,7 +146,7 @@ internal class NetGuardPolicyTrust(context: Context) {
         if (enrolled.fingerprint != expected.fingerprint || enrolled.minimumRevision != expected.minimumRevision) return null
         if (payload.size !in 1..NetGuardPolicy.MAX_SIGNED_PAYLOAD_BYTES) return null
         val stable = payload.copyOf()
-        val store = openPolicyStore(enrolled)
+        val store = openVerifiedStore(enrolled)
         val previous = store.verifiedRevision()
         val revision = store.reviewRevision(stable, signature) ?: return null
         ReviewedPolicy(enrolled.fingerprint, enrolled.minimumRevision, previous, revision, DeviceIdentity.sha256Hex(stable))
@@ -127,23 +154,31 @@ internal class NetGuardPolicyTrust(context: Context) {
 
     fun importPolicy(review: ReviewedPolicy, payload: ByteArray, signature: ByteArray): Long? = synchronized(lock) {
         if (payload.size !in 1..NetGuardPolicy.MAX_SIGNED_PAYLOAD_BYTES) return null
+        if (signature.size !in 1..NetGuardPolicy.MAX_SIGNATURE_BYTES) return null
         val stable = payload.copyOf()
+        val stableSignature = signature.copyOf()
         if (DeviceIdentity.sha256Hex(stable) != review.payloadFingerprint) return null
         val enrolled = read() ?: return null
         if (enrolled.fingerprint != review.signerFingerprint || enrolled.minimumRevision != review.minimumRevision) return null
-        val store = openPolicyStore(enrolled)
-        if (store.verifiedRevision() != review.previousRevision || store.reviewRevision(stable, signature) != review.revision) return null
+        val store = openVerifiedStore(enrolled)
+        if (store.verifiedRevision() != review.previousRevision ||
+            store.reviewRevision(stable, stableSignature) != review.revision
+        ) return null
         policyChangeGeneration++
-        if (!store.install(stable, signature)) return null
-        store.verifiedRevision()
+        // A torn write must block the prior snapshot instead of restoring superseded rules.
+        write(enrolled.copy(acceptedPolicy = AcceptedPolicy(review.revision, review.payloadFingerprint)))
+        if (!store.install(stable, stableSignature)) return null
+        openVerifiedStore(checkNotNull(read())).verifiedRevision()
     }
 
     /** The owner supplies a new floor from their trusted signing records. */
     fun reviewReset(expected: Enrollment, replacementMinimum: Long): ResetReview? = synchronized(lock) {
         val enrolled = read() ?: return null
         if (enrolled.fingerprint != expected.fingerprint || enrolled.minimumRevision != expected.minimumRevision) return null
-        if (replacementMinimum <= enrolled.minimumRevision) return null
-        val staged = runCatching { openPolicyStore(enrolled).verifiedRevision() }
+        if (replacementMinimum <= enrolled.minimumRevision ||
+            replacementMinimum <= (enrolled.acceptedPolicy?.revision ?: 0L)
+        ) return null
+        val staged = runCatching { openVerifiedStore(enrolled).verifiedRevision() }
         val revision = staged.getOrNull()
         if (staged.isSuccess && (revision == null || replacementMinimum <= revision)) return null
         ResetReview(enrolled.fingerprint, enrolled.minimumRevision, revision, staged.isFailure, replacementMinimum)
@@ -154,9 +189,11 @@ internal class NetGuardPolicyTrust(context: Context) {
         if (reviewReset(enrolled, review.replacementMinimum) != review) return false
         // Commit the higher floor before removing the policy. An interrupted reset fails closed.
         policyChangeGeneration++
-        write(enrolled.copy(minimumRevision = review.replacementMinimum, lockedMinimum = true))
+        write(enrolled.copy(
+            minimumRevision = review.replacementMinimum, lockedMinimum = true, acceptedPolicy = null
+        ))
         AtomicFile(rules).delete()
-        openPolicyStore(checkNotNull(read())).verifiedRevision() == null
+        openVerifiedStore(checkNotNull(read())).verifiedRevision() == null
     }
 
     /** The signed revision remains visible even when its VPN plan cannot be used. */
@@ -173,7 +210,7 @@ internal class NetGuardPolicyTrust(context: Context) {
 
     private fun loadVpnSnapshot(identity: NetGuardIdentitySource): Pair<NetGuardPolicyStore, VpnPlan?>? {
         val enrollment = read() ?: return null
-        val store = openPolicyStore(enrollment)
+        val store = openVerifiedStore(enrollment)
         val policy = store.verifiedPolicy() ?: return null
         val scope = policy.tunnelScope(identity) ?: return store to null
         val plan = VpnPlan(enrollment.fingerprint, enrollment.minimumRevision,
@@ -184,13 +221,21 @@ internal class NetGuardPolicyTrust(context: Context) {
     /** A fresh engine with verified standing rules and no temporary grants. */
     fun loadStagedPolicy(): NetGuardPolicy? = synchronized(lock) {
         val enrolled = read() ?: return null
-        openPolicyStore(enrolled).verifiedPolicy()
+        openVerifiedStore(enrolled).verifiedPolicy()
     }
 
     fun stagedRevision(): Long? = loadStagedPolicy()?.acceptedSignedRevision()
-    private fun openPolicyStore(enrollment: Enrollment): NetGuardPolicyStore = NetGuardPolicyStore(rules,
-        NetGuardPolicy(SystemClock::elapsedRealtime, trustedPolicyKey = enrollment.key,
-            minimumSignedRevision = enrollment.minimumRevision))
+    private fun openVerifiedStore(enrollment: Enrollment): NetGuardPolicyStore {
+        val store = NetGuardPolicyStore(rules, NetGuardPolicy(SystemClock::elapsedRealtime,
+            trustedPolicyKey = enrollment.key, minimumSignedRevision = enrollment.minimumRevision))
+        enrollment.acceptedPolicy?.let { receipt ->
+            check(store.verifiedRevision() == receipt.revision &&
+                store.verifiedPayloadFingerprint() == receipt.payloadFingerprint) {
+                "The staged NetGuard policy does not match the accepted snapshot"
+            }
+        }
+        return store
+    }
 
     companion object {
         private val lock = Any()
@@ -198,6 +243,8 @@ internal class NetGuardPolicyTrust(context: Context) {
             private set
         private const val FORMAT = 0x57445431
         private const val RECOVERY_FORMAT = 0x57445432
+        private const val RECEIPT_FORMAT = 0x57445433
+        private val PAYLOAD_FINGERPRINT = Regex("[a-f0-9]{64}")
         private const val MAX_DER_BYTES = 128
 
         fun parse(base64: String, minimumRevision: Long): Enrollment {
