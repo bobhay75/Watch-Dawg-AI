@@ -58,6 +58,7 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
             ParcelFileDescriptor tunnel = FixtureVpnService.tunnel;
             assertNotNull(tunnel);
             Network fixtureNetwork = connectivity.getActiveNetwork();
+            assertNotNull(fixtureNetwork);
             NetworkCapabilities capabilities = connectivity.getNetworkCapabilities(fixtureNetwork);
             assertNotNull(capabilities);
             assertTrue(capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN));
@@ -132,19 +133,34 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
     private static void assertCaptured(ParcelFileDescriptor tunnel, Network network,
             String destination, int addressOffset, int transportOffset) throws Exception {
         InetAddress target = InetAddress.getByName(destination);
+        byte[] targetAddress = target.getAddress();
+        int version = targetAddress.length == 4 ? 4 : 6;
+        int protocolOffset = version == 4 ? 9 : 6;
         try (DatagramSocket sender = new DatagramSocket()) {
             network.bindSocket(sender);
             sender.send(new DatagramPacket(PROBE, PROBE.length, target, PORT));
             StructPollfd poll = new StructPollfd();
             poll.fd = tunnel.getFileDescriptor();
             poll.events = (short) OsConstants.POLLIN;
-            assertEquals("Reserved route must reach the TUN descriptor", 1, Os.poll(new StructPollfd[] {poll}, 5000));
             byte[] packet = new byte[1500];
-            int length = Os.read(tunnel.getFileDescriptor(), packet, 0, packet.length);
-            assertEquals(transportOffset + 8 + PROBE.length, length);
-            assertTrue(Arrays.equals(target.getAddress(), Arrays.copyOfRange(packet, addressOffset, transportOffset)));
-            assertEquals(PORT, ((packet[transportOffset + 2] & 255) << 8) | (packet[transportOffset + 3] & 255));
-            assertTrue(Arrays.equals(PROBE, Arrays.copyOfRange(packet, transportOffset + 8, length)));
+            long deadline = SystemClock.elapsedRealtime() + 5000;
+            long remaining;
+            while ((remaining = deadline - SystemClock.elapsedRealtime()) > 0
+                    && Os.poll(new StructPollfd[] {poll}, (int) remaining) > 0) {
+                int length = Os.read(tunnel.getFileDescriptor(), packet, 0, packet.length);
+                if (length < transportOffset + 8 || (packet[0] & 255) >>> 4 != version
+                        || packet[protocolOffset] != OsConstants.IPPROTO_UDP
+                        || !Arrays.equals(targetAddress, Arrays.copyOfRange(packet, addressOffset, transportOffset))) {
+                    continue;
+                }
+                int port = ((packet[transportOffset + 2] & 255) << 8) | (packet[transportOffset + 3] & 255);
+                if (port == PORT) {
+                    assertEquals(transportOffset + 8 + PROBE.length, length);
+                    assertTrue(Arrays.equals(PROBE, Arrays.copyOfRange(packet, transportOffset + 8, length)));
+                    return;
+                }
+            }
+            fail("UDP probe did not reach the TUN descriptor for " + destination);
         }
     }
 }
