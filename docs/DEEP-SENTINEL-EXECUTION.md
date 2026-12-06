@@ -270,3 +270,8 @@ The API 35 fixture verifies active-VpnService UID attribution, explicit VPN tear
 - Local `node --test deep-sentinel/*.test.mjs` passed 18/18, and `npm test` passed 58/58 plus the Watch-Dawg test script. This workspace has no Android SDK/Gradle installation, so the new Java assertion is awaiting hosted API 35 instrumentation.
 - Hosted runs for proxy-denial tests (`47623941567`) and the combined route-boundary revision (`47624030864`) are still in Gradle build at the time of this update. Do not mark those newer Android assertions passed until emulator results complete.
 - Next: assess a controlled second-VPN conflict, test network transitions and leakage at the product boundary, and build the product forwarding path with OS-owned flow attribution before claiming any enforcement.
+
+## NetGuard lease handling during VPN failure
+
+- When the policy engine evaluates a packet and its VPN readiness input is false, it now discards all temporary leases before returning `VPN_NOT_READY`. A regression test confirms that restoring readiness does not reactivate the former exception. All 112 local Android JVM tests and lint passed using the staged Android SDK and Gradle tools.
+- The product still needs a trusted operating-system readiness callback that revokes leases at the time of a VPN failure, including intervals without packets. This change is in the policy core and does not terminate live flows or provide rollout evidence.

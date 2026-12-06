@@ -79,6 +79,16 @@ class NetGuardPolicyTest {
     }
 
     @Test
+    fun losingVpnReadinessRevokesTemporaryAuthorizationBeforeRecovery() {
+        assertTrue(policy.authorizeTemporarily(app, destination, 10_000, true, true, true, true))
+        assertEquals(NetGuardDecisionReason.VPN_NOT_READY,
+            policy.decide(metadata(), app, true, true, false).reason)
+        assertEquals(0, policy.activeTemporaryAuthorizationCount())
+        assertEquals(NetGuardDecisionReason.DEFAULT_DENY,
+            policy.decide(metadata(), app, true, true, true).reason)
+    }
+
+    @Test
     fun malformedOrNonInitialFragmentNeverPasses() {
         assertEquals(NetGuardDecisionReason.MALFORMED_PACKET,
             policy.decide(null, app, true, true, true).reason)

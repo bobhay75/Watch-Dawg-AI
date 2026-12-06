@@ -105,7 +105,10 @@ internal class NetGuardPolicy(
         vpnReady: Boolean,
     ): NetGuardDecision {
         purgeExpired()
-        if (!vpnReady) return deny(NetGuardDecisionReason.VPN_NOT_READY)
+        if (!vpnReady) {
+            leases.clear()
+            return deny(NetGuardDecisionReason.VPN_NOT_READY)
+        }
         if (!deviceUnlocked) {
             leases.clear()
             return deny(NetGuardDecisionReason.OWNER_LOCKED)
