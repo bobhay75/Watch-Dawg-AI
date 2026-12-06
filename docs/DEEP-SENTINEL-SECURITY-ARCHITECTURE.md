@@ -93,8 +93,12 @@ The engine rejects malformed rules, signature failures, and revisions at or
 below the last accepted value. Successful updates revoke outstanding leases.
 The caller can supply a trusted minimum revision at startup, allowing the
 engine to reload that revision and reject older snapshots. Tracking after
-startup is in memory. Durable storage of the revision floor, key provisioning,
-and connection to the production VPN service remain pending.
+startup is in memory. The Android snapshot store commits and reads back the
+signed bytes before activating an update, and revalidates them on recovery.
+The snapshot file can be rolled back if an attacker can replace app-private
+storage. The verification key and durable revision floor must come from an
+independent trusted source. Provisioning and production VPN integration remain
+pending.
 
 ### TCP tunnel dependency review
 

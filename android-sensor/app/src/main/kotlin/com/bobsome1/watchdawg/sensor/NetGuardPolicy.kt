@@ -84,14 +84,9 @@ internal class NetGuardPolicy(
     @Synchronized
     fun installSignedRules(revision: Long, newRules: List<NetGuardRule>, signature: ByteArray): Boolean {
         val key = trustedPolicyKey ?: return false
-        if (revision < minimumSignedRevision || revision <= signedRevision ||
-            newRules.size > 512 || signature.size !in 1..144
-        ) return false
+        if (newRules.size > 512 || signature.size !in 1..MAX_SIGNATURE_BYTES) return false
         val supplied = newRules.toList()
-        if (supplied.size > 512 || supplied.any {
-            !SIGNED_PACKAGE.matches(it.app.packageName) || it.destination.address.length > 45
-        }) return false
-        val normalized = supplied.map { normalizeRule(it) ?: return false }
+        val normalized = prepareSignedRules(revision, supplied) ?: return false
         if (!verifies(key, signedPayload(revision, supplied), signature)) return false
         installRules(normalized)
         signedRevision = revision
@@ -99,10 +94,12 @@ internal class NetGuardPolicy(
     }
 
     /** Loads the exact canonical bytes accepted by the signer, such as from a stored snapshot. */
+    @JvmOverloads
     @Synchronized
-    fun installEncodedSignedRules(payload: ByteArray, signature: ByteArray): Boolean {
+    fun installEncodedSignedRules(payload: ByteArray, signature: ByteArray,
+        persist: (ByteArray, ByteArray) -> Boolean = { _, _ -> true }): Boolean {
         val key = trustedPolicyKey ?: return false
-        if (payload.size !in 1..MAX_SIGNED_PAYLOAD_BYTES || signature.size !in 1..144) return false
+        if (payload.size !in 1..MAX_SIGNED_PAYLOAD_BYTES || signature.size !in 1..MAX_SIGNATURE_BYTES) return false
         val stablePayload = payload.copyOf()
         val stableSignature = signature.copyOf()
         if (!verifies(key, stablePayload, stableSignature)) return false
@@ -125,8 +122,19 @@ internal class NetGuardPolicy(
             return false
         }
         val (revision, decodedRules) = decoded
+        val normalized = prepareSignedRules(revision, decodedRules) ?: return false
         if (!stablePayload.contentEquals(signedPayload(revision, decodedRules))) return false
-        return installSignedRules(revision, decodedRules, stableSignature)
+        if (!persist(stablePayload, stableSignature)) return false
+        installRules(normalized)
+        signedRevision = revision
+        return true
+    }
+
+    private fun prepareSignedRules(revision: Long, supplied: List<NetGuardRule>): List<NetGuardRule>? {
+        if (revision < minimumSignedRevision || revision <= signedRevision || supplied.size > 512 || supplied.any {
+            !SIGNED_PACKAGE.matches(it.app.packageName) || it.destination.address.length > 45
+        }) return null
+        return supplied.map { normalizeRule(it) ?: return null }
     }
 
     private fun verifies(key: PublicKey, payload: ByteArray, signature: ByteArray): Boolean = runCatching {
@@ -320,7 +328,8 @@ internal class NetGuardPolicy(
         const val MAX_ACTIVE_TEMPORARY_AUTHORIZATIONS = 128
         private const val TCP = 6
         private const val UDP = 17
-        private const val MAX_SIGNED_PAYLOAD_BYTES = 320 * 1024
+        const val MAX_SIGNED_PAYLOAD_BYTES = 320 * 1024
+        const val MAX_SIGNATURE_BYTES = 144
         private val SIGNED_PACKAGE = Regex("[A-Za-z0-9_.]{1,255}")
 
         fun signedPayload(revision: Long, rules: List<NetGuardRule>): ByteArray = CanonicalJson.encode(mapOf(

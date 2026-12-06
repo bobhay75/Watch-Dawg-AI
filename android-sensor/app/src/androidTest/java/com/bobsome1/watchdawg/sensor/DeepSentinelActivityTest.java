@@ -34,7 +34,9 @@ import android.view.accessibility.AccessibilityWindowInfo;
 import android.widget.TextView;
 
 import java.io.BufferedReader;
+import java.io.File;
 import java.io.InputStreamReader;
+import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
@@ -70,6 +72,31 @@ public final class DeepSentinelActivityTest
         assertFalse(policy.installEncodedSignedRules(canonical, new byte[] { 1 }));
         assertTrue(policy.installEncodedSignedRules(canonical, signPolicyBytes(keys, canonical)));
         assertFalse(policy.installEncodedSignedRules(canonical, signPolicyBytes(keys, canonical)));
+
+        File checkpoint = File.createTempFile("netguard-policy", ".test", getActivity().getCacheDir());
+        try {
+            NetGuardPolicy writer = new NetGuardPolicy(() -> 100L, 1000L, keys.getPublic(), 2L);
+            NetGuardPolicyStore unavailable = new NetGuardPolicyStore(new File(checkpoint, "unwritable"), writer);
+            assertFalse(unavailable.install(canonical, signPolicyBytes(keys, canonical)));
+            NetGuardPolicyStore store = new NetGuardPolicyStore(checkpoint, writer);
+            assertTrue(store.install(canonical, signPolicyBytes(keys, canonical)));
+            assertFalse(store.install(canonical, new byte[] { 1 }));
+            NetGuardPolicy reader = new NetGuardPolicy(() -> 100L, 1000L, keys.getPublic(), 2L);
+            assertTrue(new NetGuardPolicyStore(checkpoint, reader).restore());
+            NetGuardPolicy newerFloor = new NetGuardPolicy(() -> 100L, 1000L, keys.getPublic(), 3L);
+            assertFalse(new NetGuardPolicyStore(checkpoint, newerFloor).restore());
+            try (RandomAccessFile corrupt = new RandomAccessFile(checkpoint, "rw")) {
+                long last = corrupt.length() - 1;
+                corrupt.seek(last);
+                int original = corrupt.readUnsignedByte();
+                corrupt.seek(last);
+                corrupt.write(original ^ 1);
+            }
+            NetGuardPolicy tampered = new NetGuardPolicy(() -> 100L, 1000L, keys.getPublic(), 2L);
+            assertFalse(new NetGuardPolicyStore(checkpoint, tampered).restore());
+        } finally {
+            new android.util.AtomicFile(checkpoint).delete();
+        }
     }
 
     private static byte[] signPolicyBytes(KeyPair keys, byte[] payload) throws Exception {
