@@ -96,9 +96,33 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
             assertRelayDenied(ipv6, dnsQuery("blocked", 0x49), "DNS_QUERY_DENIED");
             assertIpv6DnsRoundTrip(ipv6, observer);
 
+            byte[] pendingQuestion = dnsQuery("fixture", 0x48);
+            ipv6.send(new DatagramPacket(pendingQuestion, pendingQuestion.length));
+            DatagramPacket pendingProbe = new DatagramPacket(new byte[64], 64);
+            long observationDeadline = SystemClock.elapsedRealtime() + 5000;
+            boolean observedPendingQuestion;
+            do {
+                pendingProbe.setLength(pendingProbe.getData().length);
+                observer.receive(pendingProbe);
+                observedPendingQuestion = Arrays.equals(pendingQuestion,
+                        Arrays.copyOf(pendingProbe.getData(), pendingProbe.getLength()));
+            } while (!observedPendingQuestion && SystemClock.elapsedRealtime() < observationDeadline);
+            assertTrue("The observer must receive the authorized question before revocation", observedPendingQuestion);
+
             getInstrumentation().runOnMainSync(() -> activity.startService(
                     new Intent(service).setAction(NetGuardProbeService.REVOKE_RELAY)));
             awaitRelayState("The service must close the revoked relay", () -> NetGuardProbeService.relayRevoked);
+            byte[] delayedResponse = pendingQuestion.clone();
+            delayedResponse[2] = (byte) 0x81;
+            delayedResponse[3] = (byte) 0x83;
+            observer.send(new DatagramPacket(delayedResponse, delayedResponse.length,
+                    pendingProbe.getSocketAddress()));
+            try {
+                ipv6.receive(new DatagramPacket(new byte[64], 64));
+                fail("A valid DNS reply arriving after revocation must not reach the client");
+            } catch (SocketTimeoutException expected) {
+                // The retired flow must not reinject the delayed reply.
+            }
             long outboundBeforeDenied = NetGuardProbeService.relayOutboundPayloadBytes;
             assertTrue("Successful relay payloads must contribute to the outbound count",
                     outboundBeforeDenied >= "NETGUARD-FORWARDED".length() + dnsQuery("fixture", 0x47).length);
