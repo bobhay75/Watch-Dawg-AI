@@ -1387,7 +1387,9 @@ public final class DeepSentinelActivityTest
                 if (root == null || !"com.android.systemui".contentEquals(root.getPackageName())) continue;
                 for (AccessibilityNodeInfo node
                         : root.findAccessibilityNodeInfosByViewId("com.android.systemui:id/lockPassword")) {
-                    if (node.isFocused() && node.isPassword() && node.isEditable()) return node;
+                    if (!node.isPassword() || !node.isEditable() || !node.isVisibleToUser()) continue;
+                    if (node.isFocused()) return node;
+                    node.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
                 }
             }
             SystemClock.sleep(100);
