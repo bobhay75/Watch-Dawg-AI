@@ -1,6 +1,7 @@
 package com.bobsome1.watchdawg.sensor;
 
 import android.Manifest;
+import android.app.Activity;
 import android.content.Context;
 import android.content.pm.PackageInfo;
 import android.os.Process;
@@ -22,6 +23,16 @@ public final class DeepSentinelActivityTest
         getInstrumentation().runOnMainSync(() -> {
             assertTrue((activity.getWindow().getAttributes().flags
                     & WindowManager.LayoutParams.FLAG_SECURE) != 0);
+            View root = activity.getWindow().getDecorView();
+            assertTrue(hasText(root, "Unlock with Android screen lock"));
+            assertFalse(hasText(root, "Android security posture"));
+        });
+    }
+
+    public void testCredentialResultWithoutAnOutstandingPromptKeepsDashboardLocked() {
+        DeepSentinelActivity activity = getActivity();
+        getInstrumentation().runOnMainSync(() -> {
+            activity.onActivityResult(DeepSentinelActivity.CONFIRM_CREDENTIAL, Activity.RESULT_OK, null);
             View root = activity.getWindow().getDecorView();
             assertTrue(hasText(root, "Unlock with Android screen lock"));
             assertFalse(hasText(root, "Android security posture"));

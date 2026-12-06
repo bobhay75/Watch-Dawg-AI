@@ -499,9 +499,9 @@ class DeepSentinelActivity : Activity() {
 
     private fun dp(value: Int) = (resources.displayMetrics.density * value + 0.5f).toInt()
 
-    private companion object {
-        val dashboardExecutor = Executors.newSingleThreadExecutor()
-        const val EXPORT_EVIDENCE = 2
+    internal companion object {
+        private val dashboardExecutor = Executors.newSingleThreadExecutor()
+        private const val EXPORT_EVIDENCE = 2
         const val CONFIRM_CREDENTIAL = 1
     }
 }
