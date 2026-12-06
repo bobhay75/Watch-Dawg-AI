@@ -1120,6 +1120,9 @@ class DeepSentinelActivity : Activity() {
             val audioActivity = content.line("Audio recording activity · Unverified · Waiting for Android")
             startAudioRecordingObservation(audioActivity)
             content.line("Android reports recording configurations without app identity or audio. Coverage can vary by device.")
+            content.button("Review Android privacy settings") {
+                openSettings(Settings.ACTION_PRIVACY_SETTINGS)
+            }
             content.heading("Android location settings")
             val locationStatus = content.line(readLocationStatus())
             startLocationObservation(locationStatus)

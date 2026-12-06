@@ -543,6 +543,7 @@ public final class DeepSentinelActivityTest
             } else {
                 awaitDashboardText(activity, "Audio recording activity · Unsupported on this device");
             }
+            awaitDashboardText(activity, "Review Android privacy settings");
             awaitDashboardText(activity, "Android location settings");
             assertTrue(dashboardHasTextContaining(activity, "Location sharing restriction · "));
             assertTrue(dashboardHasText(activity, "Location grant changes are compared when you reopen this review."));
