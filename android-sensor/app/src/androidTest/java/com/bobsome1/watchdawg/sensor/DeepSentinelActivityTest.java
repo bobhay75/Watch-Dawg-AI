@@ -60,11 +60,12 @@ public final class DeepSentinelActivityTest
             runShell(ui, "locksettings set-pin 1937");
             assertTrue("Android must configure the fixture credential", keyguard.isDeviceSecure());
             authenticateDashboard(activity, ui);
-            tapDashboardButton(activity, "Review default communication apps");
+            tapDashboardButton(activity, "Review communication posture");
+            awaitDashboardText(activity, "Read SMS permission");
             tapDashboardButton(activity, "Lock dashboard");
             getInstrumentation().runOnMainSync(() -> {
                 View root = activity.getWindow().getDecorView();
-                assertFalse(hasText(root, "Default communication apps"));
+                assertFalse(hasText(root, "Communication posture"));
                 assertTrue(hasText(root, "Unlock with Android screen lock"));
             });
             authenticateDashboard(activity, ui);
@@ -81,10 +82,14 @@ public final class DeepSentinelActivityTest
             return root != null && "com.android.settings".contentEquals(root.getPackageName());
         });
         runShell(ui, "input keyevent KEYCODE_1 KEYCODE_9 KEYCODE_3 KEYCODE_7 KEYCODE_ENTER");
-        await("Dashboard must accept the Android credential result", () -> {
+        awaitDashboardText(activity, "Android security posture");
+    }
+
+    private void awaitDashboardText(DeepSentinelActivity activity, String text) {
+        await("Expected dashboard text: " + text, () -> {
             boolean[] visible = new boolean[1];
             getInstrumentation().runOnMainSync(() -> {
-                visible[0] = hasText(activity.getWindow().getDecorView(), "Android security posture");
+                visible[0] = hasText(activity.getWindow().getDecorView(), text);
             });
             return visible[0];
         });

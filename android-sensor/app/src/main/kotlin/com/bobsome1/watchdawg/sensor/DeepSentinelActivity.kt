@@ -185,7 +185,7 @@ class DeepSentinelActivity : Activity() {
         })
         content.button("Review sensor permissions") { showSensorPermissions() }
         content.button("Review remote-access posture") { showRemoteAccessPosture() }
-        content.button("Review default communication apps") { showCommunicationPosture() }
+        content.button("Review communication posture") { showCommunicationPosture() }
         content.button("Refresh security posture") { showDashboard() }
         content.button("Open Android accessibility settings") {
             openSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS)
@@ -262,7 +262,6 @@ class DeepSentinelActivity : Activity() {
         }
     }
 
-    @Suppress("DEPRECATION")
     private fun readSensorGrants(): List<Pair<String, String>> {
         val permissions = linkedMapOf(
             "Camera" to Manifest.permission.CAMERA,
@@ -273,7 +272,14 @@ class DeepSentinelActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 29) {
             permissions["Background location"] = Manifest.permission.ACCESS_BACKGROUND_LOCATION
         }
-        val result = permissions.map { (label, permission) ->
+        val result = readVisiblePermissionGrants(permissions)
+        return if (Build.VERSION.SDK_INT >= 29) result
+        else result + ("Background location" to "Unsupported as a separate permission on this Android version")
+    }
+
+    @Suppress("DEPRECATION")
+    private fun readVisiblePermissionGrants(permissions: Map<String, String>): List<Pair<String, String>> =
+        permissions.map { (label, permission) ->
             label to observe {
                 packageManager.getPackagesHoldingPermissions(arrayOf(permission), SensorPackageIdentity.flags())
                     .asSequence()
@@ -285,9 +291,6 @@ class DeepSentinelActivity : Activity() {
                     .ifEmpty { "Android reports no visible packages with this grant." }
             }
         }
-        return if (Build.VERSION.SDK_INT >= 29) result
-        else result + ("Background location" to "Unsupported as a separate permission on this Android version")
-    }
 
     private fun showRemoteAccessPosture() {
         if (!isUnlocked()) return
@@ -319,16 +322,34 @@ class DeepSentinelActivity : Activity() {
     }
 
     private fun showCommunicationPosture() {
-        if (!isUnlocked()) return
-        val content = dashboardScreen("Default communication apps")
-        content.line("Monitoring only. Default app assignments come from Android for this user. " +
-            "This review reads no calls or messages.")
-        content.line("Phone app · " + observe {
-            getSystemService(TelecomManager::class.java)?.defaultDialerPackage ?: "Unverified · Not reported"
-        })
-        content.line("Messaging app · " + observe { Telephony.Sms.getDefaultSmsPackage(this) ?: "Unverified · Not reported" })
-        content.line("Carrier forwarding, linked devices and independent modem activity · Unsupported")
-        content.button("Return to dashboard") { showDashboard() }
+        runDashboardTask({
+            readVisiblePermissionGrants(
+                linkedMapOf(
+                    "Read SMS permission" to Manifest.permission.READ_SMS,
+                    "Receive SMS permission" to Manifest.permission.RECEIVE_SMS,
+                    "Send SMS permission" to Manifest.permission.SEND_SMS,
+                ),
+            )
+        }) { grants ->
+            val content = dashboardScreen("Communication posture")
+            content.line("Monitoring only. Android reports default apps and permission grants for visible " +
+                "packages in this user. This review reads no calls or messages.")
+            content.line("Phone app · " + observe {
+                getSystemService(TelecomManager::class.java)?.defaultDialerPackage ?: "Unverified · Not reported"
+            })
+            content.line("Messaging app · " + observe {
+                Telephony.Sms.getDefaultSmsPackage(this) ?: "Unverified · Not reported"
+            })
+            grants.forEach { (label, result) ->
+                content.heading(label)
+                content.line(result)
+            }
+            content.button("Review notification access in Android Settings") {
+                openSettings(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+            }
+            content.line("Carrier forwarding, linked devices and independent modem activity · Unsupported")
+            content.button("Return to dashboard") { showDashboard() }
+        }
     }
 
     private fun readGlobalToggle(setting: String) = observe {
