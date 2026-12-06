@@ -12,7 +12,12 @@ import android.view.accessibility.AccessibilityManager
 
 internal class ManagedSentinelPolicies(context: Context) {
     data class MicrophoneTarget(val packageName: String, val uid: Int, val signerFingerprints: List<String>)
-    data class MicrophonePolicy(val target: MicrophoneTarget, val deniedByOwner: Boolean, val effectiveGrant: Boolean)
+    data class MicrophonePolicy(
+        val target: MicrophoneTarget,
+        val deniedByOwner: Boolean,
+        val effectiveGrant: Boolean,
+        val denialAvailable: Boolean,
+    )
 
     enum class Control(val label: String) {
         CAMERA("Camera access"),
@@ -56,13 +61,14 @@ internal class ManagedSentinelPolicies(context: Context) {
             "An existing grant policy requires administrator review"
         }
         return MicrophonePolicy(target, state == DevicePolicyManager.PERMISSION_GRANT_STATE_DENIED,
-            packages.checkPermission(Manifest.permission.RECORD_AUDIO, packageName) == PackageManager.PERMISSION_GRANTED)
+            packages.checkPermission(Manifest.permission.RECORD_AUDIO, packageName) == PackageManager.PERMISSION_GRANTED,
+            runCatching { canDenyMicrophone(packageName) }.getOrDefault(false))
     }
 
     fun setMicrophone(expected: MicrophonePolicy, denied: Boolean): MicrophonePolicy {
         val current = readMicrophone(expected.target.packageName)
         check(current == expected) { "The selected app or its microphone permission changed" }
-        if (denied) requireNonessentialMicrophoneTarget(current.target.packageName)
+        check(!denied || current.denialAvailable) { "This app is excluded from microphone denial or Android could not verify its roles" }
         val desired = if (denied) DevicePolicyManager.PERMISSION_GRANT_STATE_DENIED
             else DevicePolicyManager.PERMISSION_GRANT_STATE_DEFAULT
         check(manager.setPermissionGrantState(admin, current.target.packageName, Manifest.permission.RECORD_AUDIO, desired)) {
@@ -91,23 +97,22 @@ internal class ManagedSentinelPolicies(context: Context) {
         return MicrophoneTarget(packageName, application.uid, signers)
     }
 
-    private fun requireNonessentialMicrophoneTarget(packageName: String) {
+    private fun canDenyMicrophone(packageName: String): Boolean {
         val phones = checkNotNull(telecom) { "Android phone app verification is unavailable" }
         val systemPhone = checkNotNull(phones.systemDialerPackage) { "Android did not identify the system phone app" }
         val defaultPhone = checkNotNull(phones.defaultDialerPackage) { "Android did not identify the default phone app" }
         val installedAccessibility = checkNotNull(accessibility?.installedAccessibilityServiceList)
-        val services = packages.getPackageInfo(packageName, PackageManager.GET_SERVICES).services.orEmpty()
+        val services = packages.getPackageInfo(packageName,
+            PackageManager.GET_SERVICES or PackageManager.MATCH_DISABLED_COMPONENTS).services.orEmpty()
         val essentialServicePermissions = setOf(
             Manifest.permission.BIND_ACCESSIBILITY_SERVICE,
             Manifest.permission.BIND_TELECOM_CONNECTION_SERVICE,
             Manifest.permission.BIND_INCALL_SERVICE,
         )
-        check(packageName != systemPhone && packageName != defaultPhone &&
+        return packageName != systemPhone && packageName != defaultPhone &&
             installedAccessibility.none { it.resolveInfo.serviceInfo.packageName == packageName } &&
             services.none { it.permission in essentialServicePermissions } &&
-            manager.activeAdmins.orEmpty().none { it.packageName == packageName }) {
-            "Phone, accessibility, and administrator apps are excluded from Managed MicLock"
-        }
+            manager.activeAdmins.orEmpty().none { it.packageName == packageName }
     }
 
     private fun isBlocked(control: Control): Boolean = when (control) {

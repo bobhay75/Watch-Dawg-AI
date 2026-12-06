@@ -486,6 +486,11 @@ class DeepSentinelActivity : Activity() {
             content.line(if (policy.deniedByOwner) "Device-owner denial set" else "Device-owner denial clear")
             content.line(if (policy.effectiveGrant) "Android reports permission granted" else "Android reports permission denied")
             val denied = !policy.deniedByOwner
+            if (denied && !policy.denialAvailable) {
+                content.line("Microphone denial is unavailable for this app. Android may report an excluded role or lack role information.")
+                content.button("Review another app") { showManagedMicrophoneLookup() }
+                return@runDashboardTask
+            }
             val action = if (denied) "Deny microphone permission" else "Clear microphone denial"
             content.button(action) {
                 val message = if (denied) "This Android policy revokes microphone permission for ${policy.target.packageName}."
