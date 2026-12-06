@@ -19,6 +19,7 @@ def main():
     mode.add_argument("--expect-absent", action="store_true", help="check for a leaked denied-port probe")
     mode.add_argument("--lease", action="store_true", help="echo an owner-approved synthetic VPN lease probe")
     mode.add_argument("--hold-lease", action="store_true", help="observe a lease probe without replying")
+    mode.add_argument("--late-lease", action="store_true", help="echo a lease probe after its three-second maximum")
     parser.add_argument("--timeout", type=int, default=120, help="seconds to wait for the test")
     args = parser.parse_args()
     address = args.address
@@ -29,9 +30,10 @@ def main():
 
     family = socket.AF_INET6 if address.version == 6 else socket.AF_INET
     prefix = b"WATCHDAWG-DROP1:" if args.expect_absent else PREFIX
-    if args.lease or args.hold_lease:
+    if args.lease or args.hold_lease or args.late_lease:
         prefix = b"WATCHDAWG-LEASE:"
     respond = not (args.expect_absent or args.hold_lease)
+    reply_delay = 4 if args.late_lease else 0
     deadline = time.monotonic() + args.timeout
     with socket.socket(family, socket.SOCK_DGRAM) as listener:
         listener.bind((str(address), args.port))
@@ -42,10 +44,13 @@ def main():
             except TimeoutError:
                 break
             if len(probe) == PROBE_SIZE and probe.startswith(prefix):
+                if reply_delay:
+                    time.sleep(reply_delay)
                 if respond:
                     listener.sendto(probe, sender)
                 print(json.dumps({
                     "observed": True, "responded": respond, "synthetic_payload_bytes": PROBE_SIZE,
+                    **({"reply_delay_seconds": reply_delay} if reply_delay else {}),
                 }))
                 return 1 if args.expect_absent else 0
     print(json.dumps({"observed": False, "responded": False, "observation_seconds": args.timeout}))
