@@ -26,7 +26,7 @@ internal class NetGuardFlowTable<T : Closeable>(
         require(capacity > 0 && idleMillis > 0)
     }
 
-    fun acquire(flow: NetGuardFlowKey, open: () -> T): T? {
+    fun acquire(flow: NetGuardFlowKey, open: () -> T?): T? {
         val now = maintain() ?: return null
         retireWhere { it.tuple == flow.tuple && it.app != flow.app }
         sockets[flow]?.let {
@@ -34,7 +34,7 @@ internal class NetGuardFlowTable<T : Closeable>(
             return it.socket
         }
         if (sockets.size >= capacity) return null
-        return open().also { sockets[flow] = Entry(it, now) }
+        return open()?.also { sockets[flow] = Entry(it, now) }
     }
 
     fun isCurrent(flow: NetGuardFlowKey, socket: T): Boolean {

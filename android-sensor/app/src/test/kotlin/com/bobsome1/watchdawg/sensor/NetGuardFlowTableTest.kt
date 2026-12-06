@@ -30,6 +30,23 @@ class NetGuardFlowTableTest {
     }
 
     @Test
+    fun refusedSocketOpenLeavesTheSlotAvailableAndPreservesOtherFlows() {
+        val table = NetGuardFlowTable<Handle>(2, 20) { 100 }
+        val activeFlow = flow(51000)
+        val refusedFlow = flow(51001)
+        val active = Handle()
+        table.acquire(activeFlow) { active }
+
+        assertNull(table.acquire(refusedFlow) { null })
+        assertTrue(table.isCurrent(activeFlow, active))
+        assertFalse(active.closed)
+
+        val retry = Handle()
+        assertSame(retry, table.acquire(refusedFlow) { retry })
+        assertTrue(table.isCurrent(refusedFlow, retry))
+    }
+
+    @Test
     fun closesAReusedTupleWhenItsAndroidSigningIdentityChanges() {
         val table = NetGuardFlowTable<Handle>(1, 20) { 100 }
         val first = flow(51000)

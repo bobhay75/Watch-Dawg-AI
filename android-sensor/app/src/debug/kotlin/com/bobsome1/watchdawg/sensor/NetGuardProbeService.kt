@@ -20,9 +20,9 @@ import android.os.SystemClock
 import android.system.Os
 import android.system.OsConstants
 import android.system.StructPollfd
+import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
-import java.net.SocketException
 import java.net.SocketTimeoutException
 
 /** Debug-only probe that can send fixed synthetic test bytes to the emulator host. */
@@ -204,13 +204,24 @@ class NetGuardProbeService : VpnService() {
         val socket = synchronized(relayLock) {
             expireRelayIfNeeded()
             if (!relayEnabled || gate.inspect(frame, length).flow != flow) return
-            val protectedSocket = outbound.acquire(flow) {
-                val peer = if (ipv6) relayIpv6Peer else relayDestination
-                checkNotNull(NetGuardUdpTransport.open(peer, 350, ::protect)) {
-                    "Could not protect fixture socket"
+            val protectedSocket = try {
+                outbound.acquire(flow) {
+                    val peer = if (ipv6) relayIpv6Peer else relayDestination
+                    NetGuardUdpTransport.open(peer, 350, ::protect)
                 }
+            } catch (_: IOException) {
+                null
             } ?: return
-            protectedSocket.send(DatagramPacket(payload, payload.size))
+            if (gate.inspect(frame, length).flow != flow) {
+                outbound.retireWhere { it == flow }
+                return
+            }
+            try {
+                protectedSocket.send(DatagramPacket(payload, payload.size))
+            } catch (_: IOException) {
+                outbound.retireWhere { it == flow }
+                return
+            }
             relaySent = true
             protectedSocket
         }
@@ -225,9 +236,11 @@ class NetGuardProbeService : VpnService() {
             NetGuardUdpTransport.receive(socket, expectedReply.size) ?: return
         } catch (_: SocketTimeoutException) {
             return
-        } catch (error: SocketException) {
-            if (socket.isClosed) return
-            throw error
+        } catch (_: IOException) {
+            synchronized(relayLock) {
+                if (outbound.isCurrent(flow, socket)) outbound.retireWhere { it == flow }
+            }
+            return
         }
         if (!expectedReply.contentEquals(reply)) return
 
