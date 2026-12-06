@@ -42,6 +42,8 @@ android {
             matchingFallbacks += "debug"
         }
         release {
+            // CI records the exact source commit and tree alongside the release artifacts.
+            vcsInfo.include = false
             isMinifyEnabled = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
