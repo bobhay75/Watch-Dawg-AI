@@ -51,7 +51,7 @@ The new correlation tests and CI workflow passed GitHub Actions reference tests 
 | NetGuard local VPN | Not implemented | No `VpnService` implementation present in starting PR |
 | GhostWatch | Monitoring preview | Android-reported enabled accessibility service and active administrator counts. No remote-access verdict or containment. |
 | SignalGuard | Not implemented | No device or carrier integration |
-| BlackBox encrypted evidence chain | Not implemented for Deep Sentinel | Existing snapshot signing is not yet shown to meet this event-log requirement |
+| BlackBox encrypted evidence | Owner-triggered posture preview | Local encrypted chain, count retention and signed file export. Device validation and other module event inputs are pending. |
 | Managed tier | Not implemented or provisioned | No device-owner enrollment evidence |
 | Hardened AOSP tier | Not implemented | No AOSP image, kernel integration, or device validation |
 | Release artifacts and public product page | Not started | No signed build or isolated staging verification |
@@ -73,9 +73,18 @@ The new correlation tests and CI workflow passed GitHub Actions reference tests 
 - At `b2d85be` the hosted backend integration passed. Operations recovery progressed past its proxy scan and then failed in a disposable TLS request with `BrokenPipeError`. That failure remains a release blocker.
 - Added an API 35 emulator instrumentation step to the Deep Sentinel workflow. Physical Pixel 7 Pro acceptance is a separate gate.
 
+## December 6 posture evidence and CI fixes
+
+- Added owner-triggered BlackBox posture recording with a dedicated Android Keystore AES-GCM key, atomic storage, a sequence and hash chain, bounded owner-selected retention, and an owner-directed signed file export. The journal detects edits to ciphertext and broken retained chains. Independent prior evidence is needed to detect whole-file deletion or rollback.
+- Added three JVM evidence-chain tests and Android instrumentation for encryption, retained records, signature verification, and altered ciphertext rejection. Local Gradle validation passed 82 JVM tests, lint, and both debug APK builds.
+- The initial hosted emulator run booted API 35 but could not instantiate the repository's legacy runner class. Corrected the package to `android.test.InstrumentationTestRunner`. Verify the rerun before recording device results.
+- Operations recovery passed at `12a9ab0`. A prior run reached the missing-client-certificate check and encountered a broken pipe. A local full repeat was blocked in the disposable MongoDB image setup by the Cloud package relay.
+- Sentinel's packaged image exposed the same OpenSSL and zstd findings as the backend image. Applied the package version floors to Sentinel and built a local image using a Cloud CA mount during pip installation. Verified the installed versions. The hosted Sentinel scan is the release gate.
+- Confirmed that `bobsome1.com` serves Project Unveiled and that the Watch-Dawg repository's GitHub Pages site uses a separate hostname. Production distribution requires isolated staging and a release manifest.
+
 ## Next action
 
-Verify the dashboard build and instrumentation results on the latest PR head. Use the preview acceptance checklist in `deep-sentinel/README.md` for physical device testing. Continue with trusted Android identity and policy adapters, encrypted evidence, and the native VPN before preparing any release. Preserve the API, recovery, and security checks.
+Verify the BlackBox and dashboard instrumentation results and the Sentinel image scan on the latest PR head. Use the preview acceptance checklist in `deep-sentinel/README.md` for physical device testing. Continue with trusted Android identity and policy adapters, encrypted evidence, and the native VPN before preparing any release. Preserve the API, recovery, and security checks.
 
 ## Release gates not yet passed
 

@@ -1,0 +1,172 @@
+package com.bobsome1.watchdawg.sensor
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/** Owner-triggered, local evidence. This schema cannot carry free text or content. */
+internal object DeepSentinelEvidence {
+    const val MAX_RECORDS = 128
+    private const val MAX_BYTES = 64 * 1024
+    private const val KEY_ALIAS = "watchdawg.deep-sentinel.evidence.v1"
+    private const val FILE_NAME = "deep-sentinel-evidence-v1"
+    private const val KEY_STORE = "AndroidKeyStore"
+    private const val IV_BYTES = 12
+    private val format = "watchdawg.deep-sentinel.posture.v1"
+
+    data class Posture(val credentialConfigured: Boolean, val accessibilityServices: Int, val deviceAdmins: Int) {
+        init {
+            require(accessibilityServices >= 0 && deviceAdmins >= 0)
+        }
+    }
+
+    data class Record(
+        val sequence: Long,
+        val recordedAtMillis: Long,
+        val policyVersion: Int,
+        val posture: Posture,
+        val previousHash: String,
+    ) {
+        fun fields() = mapOf(
+            "sequence" to sequence,
+            "recorded_at_ms" to recordedAtMillis,
+            "policy_version" to policyVersion,
+            "credential_configured" to posture.credentialConfigured,
+            "accessibility_services" to posture.accessibilityServices,
+            "device_admins" to posture.deviceAdmins,
+            "previous_hash" to previousHash,
+        )
+
+        fun hash() = DeviceIdentity.sha256Hex(CanonicalJson.encode(fields()).toByteArray())
+    }
+
+    @Synchronized
+    fun append(context: Context, posture: Posture, retention: Int): Record {
+        require(retention in 1..MAX_RECORDS)
+        val file = file(context)
+        val records = read(file)
+        val last = records.lastOrNull()
+        val record = Record(
+            Math.addExact(last?.sequence ?: 0, 1),
+            System.currentTimeMillis(),
+            1,
+            posture,
+            last?.hash() ?: "0".repeat(64),
+        )
+        write(file, (records + record).takeLast(retention))
+        return record
+    }
+
+    @Synchronized
+    fun history(context: Context): List<Record> = read(file(context))
+
+    @Synchronized
+    fun retain(context: Context, retention: Int) {
+        require(retention in 1..MAX_RECORDS)
+        val file = file(context)
+        val records = read(file)
+        if (records.size > retention) write(file, records.takeLast(retention))
+    }
+
+    @Synchronized
+    fun signedExport(context: Context): ByteArray? {
+        val records = read(file(context))
+        if (records.isEmpty()) return null
+        val payload = CanonicalJson.encode(
+            mapOf("format" to format, "records" to records.map { it.fields() + ("hash" to it.hash()) })
+        ).toByteArray()
+        return CanonicalJson.encode(
+            mapOf(
+                "algorithm" to DeviceIdentity.ALGORITHM,
+                "key_id" to DeviceIdentity.keyId(),
+                "public_key_der_base64" to base64(DeviceIdentity.publicKey().encoded),
+                "signed_payload" to base64(payload),
+                "signature" to base64(DeviceIdentity.sign(payload)),
+            )
+        ).toByteArray()
+    }
+
+    private fun file(context: Context) = File(context.noBackupFilesDir, FILE_NAME)
+
+    private fun read(file: File): List<Record> {
+        val encrypted = DurableFile.read(file, MAX_BYTES) ?: return emptyList()
+        require(encrypted.size > IV_BYTES + 16)
+        val parameters = GCMParameterSpec(128, encrypted.copyOfRange(0, IV_BYTES))
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key(create = false), parameters)
+        cipher.updateAAD(format.toByteArray())
+        val payload = cipher.doFinal(encrypted, IV_BYTES, encrypted.size - IV_BYTES)
+        val json = JSONArray(payload.toString(Charsets.UTF_8))
+        require(json.length() in 1..MAX_RECORDS)
+        val records = (0 until json.length()).map { decode(json.getJSONObject(it)) }
+        verifyChain(records)
+        return records
+    }
+
+    private fun decode(json: JSONObject): Record {
+        val record = Record(
+            json.getLong("sequence"),
+            json.getLong("recorded_at_ms"),
+            json.getInt("policy_version"),
+            Posture(
+                json.getBoolean("credential_configured"),
+                json.getInt("accessibility_services"),
+                json.getInt("device_admins"),
+            ),
+            json.getString("previous_hash"),
+        )
+        require(record.hash() == json.getString("hash"))
+        return record
+    }
+
+    internal fun verifyChain(records: List<Record>) {
+        var previous: Record? = null
+        val zeroHash = "0".repeat(64)
+        for (record in records) {
+            require(record.sequence > 0 && record.recordedAtMillis > 0 && record.policyVersion == 1)
+            require(record.previousHash.matches(Regex("[a-f0-9]{64}")))
+            require((record.sequence == 1L) == (record.previousHash == zeroHash))
+            previous?.let {
+                require(record.sequence == Math.addExact(it.sequence, 1))
+                require(record.previousHash == it.hash())
+            }
+            previous = record
+        }
+    }
+
+    private fun write(file: File, records: List<Record>) {
+        val payload = CanonicalJson.encode(records.map { it.fields() + ("hash" to it.hash()) }).toByteArray()
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key(create = true))
+        cipher.updateAAD(format.toByteArray())
+        require(cipher.iv.size == IV_BYTES)
+        val encrypted = cipher.iv + cipher.doFinal(payload)
+        require(encrypted.size <= MAX_BYTES)
+        DurableFile.replace(file, encrypted)
+    }
+
+    private fun key(create: Boolean): SecretKey {
+        val store = KeyStore.getInstance(KEY_STORE).apply { load(null) }
+        (store.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
+        check(create) { "Evidence key unavailable" }
+        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEY_STORE).run {
+            init(KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setKeySize(256)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .build())
+            generateKey()
+        }
+    }
+
+    private fun base64(bytes: ByteArray) = Base64.encodeToString(bytes, Base64.NO_WRAP)
+}

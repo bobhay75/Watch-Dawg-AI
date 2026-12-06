@@ -23,7 +23,7 @@ Release acceptance still requires expiry, lock, reboot, process-death, existing-
 In the Android Sensor app, choose **Open Deep Sentinel** and confirm the device
 credential. The preview reads device credential posture and counts of enabled
 accessibility services and active administrators for the current Android user.
-It stores and transmits none of these observations. The dashboard locks when
+The dashboard reads these observations on demand. BlackBox retains a record only when the owner explicitly requests it. The dashboard locks when
 you leave it, after 60 seconds, or when you select **Lock dashboard**.
 Authenticate again to reopen it. The dashboard requests Android secure-window
 protection. Its runtime behavior and coverage require on-device validation.
@@ -56,3 +56,29 @@ Record the APK SHA-256, Android version and build ID, observed results and any
 failures. These checks cover the preview dashboard. Full release acceptance
 also requires the networking, communications and enforcement gates in the
 [execution ledger](../docs/DEEP-SENTINEL-EXECUTION.md).
+
+### BlackBox posture evidence
+
+Choose **Record current posture** while the dashboard is unlocked. The record
+contains the capture timestamp, policy version, credential-presence status,
+and two Android-reported counts. **Review evidence** verifies and displays the
+ten most recent records. Retention defaults to 32 records and can be set to
+16, 32, or 128. Export before reducing retention if older records need to be
+preserved.
+
+The app encrypts its local evidence journal with AES-GCM using a dedicated
+Android Keystore key. Each record carries a sequence and a SHA-256 link to
+its predecessor. **Export signed evidence** writes readable signed JSON to a
+file provider you select. The export identifies the app installation by its
+existing Sensor signing public key. Verify the export signature over the
+decoded `signed_payload` using the independently enrolled public key and
+compare the record links to any earlier export. A retained journal can begin
+after sequence 1. The journal cannot independently establish whether an entire
+valid older file was restored or a file was deleted. Record timestamps use
+the device wall clock.
+
+On a test installation, record two entries, verify they appear in order and
+export them to local device storage. Reopen the dashboard after reboot and
+check that the entries still appear after authentication. Verify that
+canceling the file picker writes no evidence and that an expired session
+requires a new export request.
