@@ -255,19 +255,22 @@ class DeepSentinelActivity : Activity() {
                 }
                 runDashboardTask(
                     { DeepSentinelEvidence.append(applicationContext, posture) },
-                    { showMessage("Recorded posture event ${it.sequence}") },
+                    finish = { showMessage("Recorded posture event ${it.sequence}") },
                 )
             }
         }
         content.button("Review evidence") {
             runDashboardTask(
                 { DeepSentinelEvidence.history(applicationContext) },
-                { showHistory(it) },
+                finish = { showHistory(it) },
             )
         }
         val retentionButton = content.button("Evidence retention") { chooseRetention() }
         content.button("Export signed evidence") {
-            runDashboardTask({ DeepSentinelEvidence.signedExport(applicationContext) }) { openExportPicker(it) }
+            runDashboardTask(
+                { DeepSentinelEvidence.signedExport(applicationContext) },
+                discard = { it?.fill(0) },
+            ) { openExportPicker(it) }
         }
 
         content.heading("Module coverage")
@@ -607,7 +610,11 @@ class DeepSentinelActivity : Activity() {
         showProtectedDialog(dialog)
     }
 
-    private fun <T> runDashboardTask(task: () -> T, finish: (T) -> Unit) {
+    private fun <T> runDashboardTask(
+        task: () -> T,
+        discard: (T) -> Unit = {},
+        finish: (T) -> Unit,
+    ) {
         if (dashboardTaskInProgress) return
         val session = gateKeeper.dashboardLease() ?: return
         dashboardTaskInProgress = true
@@ -618,7 +625,10 @@ class DeepSentinelActivity : Activity() {
             }
             runOnUiThread {
                 dashboardTaskInProgress = false
-                if (isDestroyed || gateKeeper.dashboardLease() !== session) return@runOnUiThread
+                if (isDestroyed || gateKeeper.dashboardLease() !== session) {
+                    result.onSuccess(discard)
+                    return@runOnUiThread
+                }
                 result.fold(finish) { showMessage("Operation failed. Refresh and try again.") }
             }
         }
