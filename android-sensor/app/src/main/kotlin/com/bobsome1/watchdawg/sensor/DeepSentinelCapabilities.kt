@@ -56,7 +56,7 @@ internal object DeepSentinelCapabilities {
             ),
             SentinelCapability(
                 "SignalGuard", CapabilityState.MONITORING_ONLY,
-                "Review default phone and messaging apps, and SMS permission grants for Android-visible packages. SIM changes, carrier forwarding, linked devices, and interception are not comprehensively observable."
+                "Review default phone and messaging apps, and SMS permission grants for Android-visible packages. Optional phone state access shows active SIM counts. Carrier forwarding, SIM changes, linked devices, and interception are not comprehensively observable."
             ),
             SentinelCapability(
                 "NetGuard", CapabilityState.UNSUPPORTED,

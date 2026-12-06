@@ -10,6 +10,11 @@ The dashboard can display the Android outbound byte counter for the Watch-Dawg
 UID since boot. This on-demand snapshot contains no destinations or packet
 contents and is excluded from the evidence journal and exports.
 
+Optional Android phone state permission enables an on-demand active SIM
+subscription count, including the eSIM count where Android exposes it. Deep
+Sentinel reads no phone numbers or SIM identifiers, and the count is excluded
+from evidence storage and export. Revoke access in Android app permissions.
+
 ## Local records and retention
 
 BlackBox adds an entry when you choose **Record current posture**. The entry includes its sequence, device timestamp, policy version, whether a device credential is configured, and counts of enabled accessibility services and active device administrators. The journal is encrypted with an Android Keystore-backed key and lives in the app's no-backup storage.

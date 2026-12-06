@@ -27,6 +27,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.provider.Telephony
 import android.telecom.TelecomManager
+import android.telephony.SubscriptionManager
 import android.view.Window
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityManager
@@ -512,6 +513,15 @@ class DeepSentinelActivity : Activity() {
                 content.heading(label)
                 content.line(result)
             }
+            content.heading("SIM subscriptions")
+            content.line(readSubscriptionPosture())
+            if (packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY) &&
+                checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED
+            ) {
+                content.button("Allow SIM subscription review") {
+                    if (isUnlocked()) requestPermissions(arrayOf(Manifest.permission.READ_PHONE_STATE), SIM_REVIEW)
+                }
+            }
             content.button("Review default apps in Android Settings") {
                 openSettings(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
             }
@@ -521,6 +531,30 @@ class DeepSentinelActivity : Activity() {
             content.line("Carrier forwarding, linked devices and independent modem activity · Unsupported")
             content.button("Return to dashboard") { showDashboard() }
         }
+    }
+
+    private fun readSubscriptionPosture(): String {
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)) {
+            return "Unsupported · Android does not report telephony support"
+        }
+        if (checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) {
+            return "Disabled · Allow phone state access to review active SIM counts"
+        }
+        return observe {
+            val subscriptions = getSystemService(SubscriptionManager::class.java)?.activeSubscriptionInfoList
+                ?: return@observe "Unverified · Android did not report subscriptions"
+            if (Build.VERSION.SDK_INT >= 28) {
+                val embedded = subscriptions.count { it.isEmbedded }
+                "Monitoring only · ${subscriptions.size} visible active subscriptions, including $embedded eSIM"
+            } else {
+                "Monitoring only · ${subscriptions.size} visible active subscriptions"
+            }
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == SIM_REVIEW && isUnlocked()) showCommunicationPosture()
     }
 
     private fun reportAdminRestriction(read: () -> Boolean) = observe {
@@ -737,6 +771,7 @@ class DeepSentinelActivity : Activity() {
     private fun dp(value: Int) = (resources.displayMetrics.density * value + 0.5f).toInt()
 
     internal companion object {
+        private const val SIM_REVIEW = 3653
         private val dashboardExecutor = Executors.newSingleThreadExecutor()
         private const val EXPORT_EVIDENCE = 2
         const val CONFIRM_CREDENTIAL = 1
