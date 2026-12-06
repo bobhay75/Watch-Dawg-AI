@@ -24,6 +24,8 @@ import android.os.SystemClock
 import android.system.Os
 import android.system.OsConstants
 import android.system.StructPollfd
+import android.util.AtomicFile
+import java.io.File
 import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
@@ -40,6 +42,8 @@ class NetGuardProbeService : VpnService() {
     private var upstreamCallback: ConnectivityManager.NetworkCallback? = null
     private var policy: NetGuardPolicy? = null
     private var fixtureSigningKey: KeyPair? = null
+    private var fixturePolicyFile: File? = null
+    private var fixturePolicyStore: NetGuardPolicyStore? = null
     private var fixturePolicyRevision = 0L
     @Volatile private var fixturePolicyReady = false
     private var decisionOnlyRules = emptyList<NetGuardRule>()
@@ -110,6 +114,9 @@ class NetGuardProbeService : VpnService() {
             fixturePolicyRevision = 0L
             val policy = NetGuardPolicy(SystemClock::elapsedRealtime, trustedPolicyKey = keys.public)
             this.policy = policy
+            val checkpoint = File.createTempFile("netguard-fixture-policy-", ".snapshot", cacheDir)
+            fixturePolicyFile = checkpoint
+            fixturePolicyStore = NetGuardPolicyStore(checkpoint, policy)
             val ownApp = checkNotNull(identity.identityForUid(Process.myUid()))
             relayApp = ownApp
             decisionOnlyRules = listOf(
@@ -400,7 +407,7 @@ class NetGuardProbeService : VpnService() {
 
     /** Signs only the synthetic rules generated in this emulator fixture. */
     private fun installFixtureRules(rules: List<NetGuardRule>, corruptSignature: Boolean = false): Boolean {
-        val engine = policy ?: return false
+        val store = fixturePolicyStore ?: return false
         val keys = fixtureSigningKey ?: return false
         val revision = fixturePolicyRevision + 1
         val payload = NetGuardPolicy.signedPayload(revision, rules)
@@ -412,7 +419,7 @@ class NetGuardProbeService : VpnService() {
             }
         }.getOrNull() ?: return false
         if (corruptSignature) signature[0] = 0
-        if (!engine.installEncodedSignedRules(payload, signature)) return false
+        if (!store.install(payload, signature)) return false
         fixturePolicyRevision = revision
         return true
     }
@@ -437,6 +444,9 @@ class NetGuardProbeService : VpnService() {
             closeRelaySocket()
             policy = null
             fixtureSigningKey = null
+            fixturePolicyStore = null
+            fixturePolicyFile?.let { AtomicFile(it).delete() }
+            fixturePolicyFile = null
         }
         runCatching { descriptor?.close() }
         val stopped = reader

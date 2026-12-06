@@ -52,6 +52,7 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
         approve(ui);
 
         Intent service = new Intent(activity, NetGuardProbeService.class);
+        int baselineSnapshots = countFixtureSnapshots(activity);
         try {
             waitForProbeActivity(ui, activity.getPackageName());
             getInstrumentation().runOnMainSync(() -> {
@@ -61,6 +62,7 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
             Network vpn = awaitVpn(connectivity, true);
             assertNotNull("Android did not activate the debug VPN", vpn);
             assertEquals(AndroidVpnPosture.VPN, AndroidVpnPosture.read(connectivity));
+            assertEquals(baselineSnapshots + 1, countFixtureSnapshots(activity));
             for (String destination : new String[] {NetGuardProbeService.IPV4, NetGuardProbeService.IPV6}) {
                 assertDecision(vpn, destination, NetGuardProbeService.ALLOWED_PORT, "ALLOWED_BY_RULE");
                 assertDecision(vpn, destination, NetGuardProbeService.ALLOWED_PORT + 1, "DEFAULT_DENY");
@@ -71,7 +73,16 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
             getInstrumentation().runOnMainSync(() ->
                     activity.startService(new Intent(service).setAction(NetGuardProbeService.STOP)));
             assertNull("The debug probe must remove its VPN when stopped", awaitVpn(connectivity, false));
+            awaitRelayState("The debug probe must remove its temporary policy snapshot",
+                    () -> countFixtureSnapshots(activity) == baselineSnapshots);
         }
+    }
+
+    private static int countFixtureSnapshots(DeepSentinelActivity activity) {
+        String[] snapshots = activity.getCacheDir().list((dir, name) ->
+                name.startsWith("netguard-fixture-policy-") && name.endsWith(".snapshot"));
+        assertNotNull(snapshots);
+        return snapshots.length;
     }
 
     private void assertRelayLifecycle(DeepSentinelActivity activity, Intent service, Network vpn, UiAutomation ui)
