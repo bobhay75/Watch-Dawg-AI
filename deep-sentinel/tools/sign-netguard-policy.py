@@ -17,7 +17,7 @@ P256_PUBLIC_KEY_PREFIX = bytes.fromhex("3059301306072a8648ce3d020106082a8648ce3d
 REQUIRED_RULE_FIELDS = {
     "uid", "package", "signer_sha256", "ip_version", "address", "protocol", "port", "allow_in_background",
 }
-OPTIONAL_RULE_FIELDS = {"dns_names", "require_dns_lease"}
+OPTIONAL_RULE_FIELDS = {"dns_names", "require_dns_lease", "require_udp_lease"}
 
 
 def base64_text(data):
@@ -58,20 +58,25 @@ def canonical_rule(rule, number):
             "destination must match the IP version and be unicast")
 
     names = rule.get("dns_names", [])
-    lease = rule.get("require_dns_lease", False)
-    require(type(lease) is bool, "require_dns_lease must be boolean")
+    dns_lease = rule.get("require_dns_lease", False)
+    udp_lease = rule.get("require_udp_lease", False)
+    require(type(dns_lease) is bool and type(udp_lease) is bool, "lease requirements must be boolean")
     require(isinstance(names, list) and len(names) <= 16 and all(
         isinstance(name, str) and len(name) <= 253 and re.fullmatch(r"[a-z0-9-]{1,63}(\.[a-z0-9-]{1,63})*", name)
         for name in names
     ), "invalid DNS names")
     resolver = rule["protocol"] == 17 and rule["port"] == 53
     require(not names or resolver, "DNS names require UDP port 53")
-    require(not lease or (names and not rule["allow_in_background"]), "DNS leases require names and foreground access")
+    require(not dns_lease or (names and not rule["allow_in_background"]), "DNS leases require names and foreground access")
+    require(not udp_lease or (rule["protocol"] == 17 and not resolver and not rule["allow_in_background"]),
+            "UDP leases require a non-DNS UDP destination and foreground access")
     canonical = {key: rule[key] for key in REQUIRED_RULE_FIELDS}
     if names:
         canonical["dns_names"] = sorted(set(names))
-    if lease:
+    if dns_lease:
         canonical["require_dns_lease"] = True
+    if udp_lease:
+        canonical["require_udp_lease"] = True
     return canonical
 
 

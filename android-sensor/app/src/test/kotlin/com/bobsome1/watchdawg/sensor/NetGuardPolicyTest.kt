@@ -70,6 +70,44 @@ class NetGuardPolicyTest {
     }
 
     @Test
+    fun signedUdpLeaseRequiresExactLocalEndpointAndExpires() {
+        val keys = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }
+            .generateKeyPair()
+        val policy = NetGuardPolicy({ now }, trustedPolicyKey = keys.public)
+        val udp = destination.copy(protocolNumber = 17)
+        val rule = NetGuardRule(app, udp, requireUdpLease = true)
+        val permissiveDuplicate = rule.copy(requireUdpLease = false, allowInBackground = true)
+        fun install(revision: Long, rules: List<NetGuardRule>): Boolean {
+            val signature = Signature.getInstance(DeviceIdentity.ALGORITHM).run {
+                initSign(keys.private)
+                update(NetGuardPolicy.signedPayload(revision, rules))
+                sign()
+            }
+            return policy.installSignedRules(revision, rules, signature)
+        }
+
+        assertFalse(install(1, listOf(rule.copy(allowInBackground = true))))
+        assertFalse(install(1, listOf(rule.copy(destination = destination))))
+        assertFalse(install(1, listOf(rule.copy(destination = udp.copy(port = 53)))))
+        assertTrue(install(1, listOf(permissiveDuplicate, rule)))
+        val packet = metadata().copy(protocolNumber = 17)
+        val local = NetGuardLocalEndpoint(packet.sourceAddress, checkNotNull(packet.sourcePort))
+        assertEquals(NetGuardDecisionReason.DEFAULT_DENY, policy.decide(packet, app, true, true, true).reason)
+        assertFalse(policy.authorizeTemporarily(app, udp, 1000, true, true, true, true))
+        assertFalse(policy.authorizeTemporarily(app, udp, 1000, false, true, true, true, local))
+        assertTrue(policy.authorizeTemporarily(app, udp, 1000, true, true, true, true, local))
+        val granted = policy.decide(packet, app, true, true, true)
+        assertEquals(NetGuardDecisionReason.ALLOWED_BY_TEMPORARY_LEASE, granted.reason)
+        val flow = NetGuardFlowKey(app, NetGuardTransportTuple(local, udp), granted.ruleGeneration, granted.leaseGeneration)
+        assertTrue(policy.hasTemporaryFlowAuthorization(flow))
+        assertEquals(NetGuardDecisionReason.DEFAULT_DENY,
+            policy.decide(packet.copy(sourcePort = local.port + 1), app, true, true, true).reason)
+        now += 1000
+        assertFalse(policy.hasTemporaryFlowAuthorization(flow))
+        assertEquals(NetGuardDecisionReason.DEFAULT_DENY, policy.decide(packet, app, true, true, true).reason)
+    }
+
+    @Test
     fun ruleReplacementInvalidatesEarlierFlowAuthorizationEvenWhenRulesMatch() {
         val rules = listOf(NetGuardRule(app, destination))
         val tuple = NetGuardTransportTuple(NetGuardLocalEndpoint("192.0.2.4", 50_000), destination)

@@ -141,7 +141,7 @@ The engine rejects malformed rules, signature failures, and revisions at or
 below the last accepted value. Successful updates revoke outstanding leases.
 The caller can supply a trusted minimum revision at startup, allowing the
 engine to reload that revision and reject older snapshots. Tracking after
-startup in the policy engine is in memory. The Android snapshot store records each newly accepted revision and payload digest in the separate signer enrollment file before committing the signed rules. A stale snapshot, a replacement at the same revision, or an interrupted write keeps forwarding inactive when it fails the cross-check. This detects replacement of the rules file while the enrollment record remains intact. Older staged policies keep their existing format until the owner imports a new revision.
+startup in the policy engine is in memory. The Android snapshot store records each newly accepted revision and payload digest in the separate signer enrollment file before committing the signed rules. A stale snapshot, a replacement at the same revision, or an interrupted write keeps forwarding inactive when it fails the cross-check. This detects replacement of the rules file while the enrollment record remains intact. Older staged policies keep their existing format until the owner imports a new revision. A signed non-DNS UDP rule can include `require_udp_lease` to deny the connection until an authenticated foreground lease names the exact local endpoint. The current dashboard has no control to issue these UDP leases.
 The authenticated Network activity screen can enroll a P-256 public key and
 an independently supplied minimum revision. Compare the displayed SHA-256
 fingerprint with the key owner's record before confirming. Android keeps the
