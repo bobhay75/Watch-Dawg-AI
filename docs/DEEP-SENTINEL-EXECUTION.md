@@ -131,6 +131,11 @@ The new correlation tests and CI workflow passed GitHub Actions reference tests 
 - On `0d47a69`, instrumentation launched but the process crashed before reporting any tests. Its captured crash-only buffer contained no stack trace. Updated the runner to clear logcat before launch and, on failure, upload all emulator log buffers plus activity and package dumps. This should distinguish an app crash from a runner/process failure on the next API 35 run.
 - Corrected two escaped Kotlin interpolation markers in the retention confirmation and evidence-history display so the chosen record limit and credential state render as values.
 
+## Hosted GateKeeper validation passed
+
+- All six workflows passed at `9cd44a373081eeb1b511de002e3c7b907caf24ea`, including API 35 dashboard instrumentation, Android builds, dependency scans and release SBOM generation. [Deep Sentinel run](https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47614533918).
+- The [debug-signed APK and checksum](https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47614533918/artifacts/15973215524) are the test inputs for authorized Pixel 7 Pro acceptance. ZIP SHA-256: `09c26872a8531f2f95ace68a3c2e7fea42eb68d8309098908f662afab6777ae4`. Physical acceptance and release signing remain pending.
+
 ## Next action
 
 Verify the latest CI results. The bounded Gradle retries apply only to the observed Maven Central HTTP 429; if the build reaches instrumentation and crashes, download the captured failure artifact and fix the cause. Once a current-head preview artifact passes, update the Pixel 7 Pro test request with it. Continue validating BlackBox and the dashboard, exercise the in-app GateKeeper credential and document-picker lifecycle in the hosted emulator, and test trusted Android identity before any cross-app enforcement. Keep all enforcement status accurate. The native VPN and remaining acceptance gates remain open.
