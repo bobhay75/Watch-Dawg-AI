@@ -102,6 +102,7 @@ class DeepSentinelActivity : Activity() {
 
     private data class PendingExport(val bytes: ByteArray, val lease: GateKeeper.Lease)
     private var outboundTotalLabel: TextView? = null
+    private var vpnTrafficLabel: TextView? = null
 
     private data class OutboundSample(val bytes: Long, val elapsedMillis: Long)
 
@@ -300,6 +301,7 @@ class DeepSentinelActivity : Activity() {
         countdownLabel = null
         probeCountdownLabel = null
         outboundTotalLabel = null
+        vpnTrafficLabel = null
         cancelProbeButton = null
         activeVpnProbe.getAndSet(null)?.close()
     }
@@ -327,6 +329,9 @@ class DeepSentinelActivity : Activity() {
         label.text = "Dashboard locks in ${seconds}s"
         outboundTotalLabel?.let { total ->
             total.text = outboundTotalText(readOutboundBytes())
+        }
+        vpnTrafficLabel?.let { traffic ->
+            traffic.text = vpnTrafficText()
         }
         renderProbeCountdown()
         handler.postDelayed(updateCountdown, remaining - (seconds - 1) * 1000L)
@@ -448,6 +453,22 @@ class DeepSentinelActivity : Activity() {
         return "Watch-Dawg outbound traffic since boot · $total"
     }
 
+    private fun vpnTrafficText(): String {
+        if (!NetGuardVpnStartRequest.status.tunnelOpened) return "Disabled · VPN preview session ended"
+        val traffic = NetGuardVpnStartRequest.traffic
+        val sent = "Monitoring only · %,d UDP datagrams sent · %,d payload bytes".format(
+            traffic.forwardedDatagrams, traffic.forwardedPayloadBytes
+        )
+        val received = "%,d UDP replies returned · %,d frames denied by policy".format(
+            traffic.returnedDatagrams, traffic.policyDeniedFrames
+        )
+        return if (traffic.busyDrops > 0) {
+            "$sent\n$received\n%,d UDP datagrams dropped while the preview was busy".format(traffic.busyDrops)
+        } else {
+            "$sent\n$received"
+        }
+    }
+
     private fun showNetworkActivity(previous: OutboundSample? = null) {
         if (!isUnlocked()) return
         val content = dashboardScreen("Network activity")
@@ -470,17 +491,8 @@ class DeepSentinelActivity : Activity() {
         content.line("These counters cover the Watch-Dawg Android UID.")
         content.button("Refresh outbound total") { showNetworkActivity(sample) }
         if (packageManager.resolveService(vpnPreviewIntent(), 0) != null && NetGuardVpnStartRequest.status.tunnelOpened) {
-            val traffic = NetGuardVpnStartRequest.traffic
             content.heading("NetGuard VPN preview activity")
-            content.line("Monitoring only · %,d UDP datagrams sent · %,d payload bytes".format(
-                traffic.forwardedDatagrams, traffic.forwardedPayloadBytes
-            ))
-            content.line("%,d UDP replies returned · %,d frames denied by policy".format(
-                traffic.returnedDatagrams, traffic.policyDeniedFrames
-            ))
-            if (traffic.busyDrops > 0) {
-                content.line("%,d UDP datagrams dropped while the preview was busy".format(traffic.busyDrops))
-            }
+            vpnTrafficLabel = content.line(vpnTrafficText())
             content.line("Current preview session · Watch-Dawg routes only")
             val target = NetGuardVpnStartRequest.probeTarget
             if (target != null && NetGuardVpnStartRequest.status == NetGuardVpnStartRequest.Status.OPEN) {
