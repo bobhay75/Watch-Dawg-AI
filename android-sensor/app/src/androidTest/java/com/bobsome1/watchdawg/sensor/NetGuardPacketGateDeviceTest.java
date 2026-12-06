@@ -14,10 +14,14 @@ import android.view.accessibility.AccessibilityNodeInfo;
 
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
+import java.net.Inet6Address;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
 @SuppressWarnings("deprecation")
@@ -68,7 +72,12 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
     private void assertRelayLifecycle(DeepSentinelActivity activity, Intent service, Network vpn)
             throws Exception {
         InetAddress target = InetAddress.getByName(NetGuardProbeService.RELAY_HOST);
-        try (DatagramSocket sender = new DatagramSocket(); DatagramSocket peer = new DatagramSocket()) {
+        InetSocketAddress localObserver = new InetSocketAddress(InetAddress.getByName("::1"),
+                NetGuardProbeService.RELAY_PORT);
+        try (DatagramSocket sender = new DatagramSocket();
+                DatagramSocket peer = new DatagramSocket();
+                DatagramSocket ipv6 = new DatagramSocket();
+                DatagramSocket observer = new DatagramSocket(localObserver)) {
             vpn.bindSocket(sender);
             sender.connect(target, NetGuardProbeService.RELAY_PORT);
             sender.setSoTimeout(450);
@@ -76,11 +85,17 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
             peer.connect(target, NetGuardProbeService.RELAY_PORT);
             peer.setSoTimeout(450);
             assertReply(sender, "NETGUARD-FORWARDED", "NETGUARD-RETURN");
+            vpn.bindSocket(ipv6);
+            ipv6.connect(InetAddress.getByName(NetGuardProbeService.RELAY_IPV6), NetGuardProbeService.RELAY_PORT);
+            ipv6.setSoTimeout(450);
+            assertIpv6RoundTrip(ipv6, observer);
 
             getInstrumentation().runOnMainSync(() -> activity.startService(
                     new Intent(service).setAction(NetGuardProbeService.REVOKE_RELAY)));
             awaitRelayState("The service must close the revoked relay", () -> NetGuardProbeService.relayRevoked);
             assertRelayDenied(sender, "NETGUARD-REVOKED");
+            assertRelayDenied(ipv6, "NETGUARD-IPV6-REVOKED");
+            assertObserverSawNoRevokedIpv6(observer);
 
             getInstrumentation().runOnMainSync(() -> activity.startService(
                     new Intent(service).setAction(NetGuardProbeService.START_RELAY_LEASE)
@@ -103,6 +118,38 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
                     () -> NetGuardProbeService.relayExpired);
             assertRelayDenied(sender, "NETGUARD-EXPIRED");
             assertRelayDenied(peer, "NETGUARD-EXPIRED-PEER");
+        }
+    }
+
+    private static void assertIpv6RoundTrip(DatagramSocket client, DatagramSocket observer) throws Exception {
+        observer.setSoTimeout(5000);
+        FutureTask<Void> reply = new FutureTask<>(() -> {
+            DatagramPacket probe = new DatagramPacket(new byte[64], 64);
+            observer.receive(probe);
+            assertTrue(probe.getAddress() instanceof Inet6Address);
+            assertTrue(probe.getAddress().isLoopbackAddress());
+            assertEquals("NETGUARD-IPV6", new String(probe.getData(), 0, probe.getLength(), StandardCharsets.US_ASCII));
+            byte[] bytes = "NETGUARD-IPV6-RETURN".getBytes(StandardCharsets.US_ASCII);
+            observer.send(new DatagramPacket(bytes, bytes.length, probe.getSocketAddress()));
+            return null;
+        });
+        new Thread(reply, "netguard-ipv6-loopback-observer").start();
+        assertReply(client, "NETGUARD-IPV6", "NETGUARD-IPV6-RETURN");
+        reply.get(5, TimeUnit.SECONDS);
+    }
+
+    private static void assertObserverSawNoRevokedIpv6(DatagramSocket observer) throws Exception {
+        observer.setSoTimeout(250);
+        long deadline = SystemClock.elapsedRealtime() + 750;
+        while (SystemClock.elapsedRealtime() < deadline) {
+            DatagramPacket probe = new DatagramPacket(new byte[64], 64);
+            try {
+                observer.receive(probe);
+                assertEquals("Only a delayed authorized probe may reach the observer",
+                        "NETGUARD-IPV6", new String(probe.getData(), 0, probe.getLength(), StandardCharsets.US_ASCII));
+            } catch (SocketTimeoutException expected) {
+                // Observe several polling intervals after the client receives a denial.
+            }
         }
     }
 

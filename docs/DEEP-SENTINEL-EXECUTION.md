@@ -342,3 +342,9 @@ The API 35 fixture verifies active-VpnService UID attribution, explicit VPN tear
 - Local JVM validation passed all 119 tests and lint after applying the cap.
 - Hosted API 35 run 47631406786 passed selective revocation and confirmed the surviving flow used its original protected socket. Run 47631545825 at `9343f433b3b0b8b1d7b66cd55d76204cf1ae0fbb` passed all seven instrumentation cases and all PR checks with the cap in place. No production forwarding was enabled.
 - Next action is to extend the protected transport beyond the fixed synthetic IPv4 UDP destination and validate protocol coverage, DNS, resource cleanup, and egress under real policy. Pixel 7 Pro acceptance, owner-authorized signing, merge, and distribution remain pending.
+
+## Protected IPv6 UDP loopback relay
+
+- Extended the debug VPN with a reserved IPv6 host route for fixed fixture messages. The test uses an IPv6 observer bound to `::1` inside the emulator. The service checks Android attribution and policy, protects the IPv6 socket, and builds a checksummed IPv6 UDP reply for the TUN client. The device checks that the loopback observer sees IPv6, that the original client receives the reply, and that the revoked probe does not reach the observer.
+- The existing IPv4 host-observer test remains separate and continues checking independent revocation and expiry. These changes do not test IPv6 egress through physical Wi-Fi or cellular, nor do they enable forwarding in the release APK. Next action is hosted API 35 verification of the IPv6 path.
+- Local Android JVM tests, instrumentation APK assembly and lint passed for the IPv6 extension.

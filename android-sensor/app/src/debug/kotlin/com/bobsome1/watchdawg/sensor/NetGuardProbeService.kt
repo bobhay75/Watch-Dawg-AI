@@ -75,7 +75,10 @@ class NetGuardProbeService : VpnService() {
                 NetGuardRule(ownApp, NetGuardDestination(6, IPV6, 17, ALLOWED_PORT), allowInBackground = true),
             )
             policy.replaceRules(decisionOnlyRules +
-                NetGuardRule(ownApp, NetGuardDestination(4, RELAY_HOST, 17, RELAY_PORT), allowInBackground = true),
+                listOf(
+                    NetGuardRule(ownApp, relayDestination, allowInBackground = true),
+                    NetGuardRule(ownApp, NetGuardDestination(6, RELAY_IPV6, 17, RELAY_PORT), allowInBackground = true),
+                ),
             )
             val descriptor = checkNotNull(Builder()
                 .setSession("NetGuard authorization test")
@@ -86,6 +89,7 @@ class NetGuardProbeService : VpnService() {
                 .addRoute(IPV4, 32)
                 .addRoute(IPV6, 128)
                 .addRoute(RELAY_HOST, 32)
+                .addRoute(RELAY_IPV6, 128)
                 .establish())
             tunnel = descriptor
             synchronized(relayLock) {
@@ -143,12 +147,12 @@ class NetGuardProbeService : VpnService() {
 
     private fun relayProbe(descriptor: ParcelFileDescriptor, gate: NetGuardPacketGate, frame: ByteArray, length: Int) {
         val packet = IpPacketParser.parse(frame, length, strict = true) ?: return
-        if (packet.ipVersion != 4 || packet.protocolNumber != 17 ||
-            packet.destinationAddress != RELAY_HOST || packet.destinationPort != RELAY_PORT
-        ) return
+        if (packet.protocolNumber != 17 || packet.destinationPort != RELAY_PORT) return
+        val ipv6 = packet.ipVersion == 6
+        if (packet.destinationAddress != (if (ipv6) relayIpv6HostAddress else RELAY_HOST)) return
         val local = NetGuardLocalEndpoint(packet.sourceAddress, packet.sourcePort ?: return)
-        val payload = frame.copyOfRange(28, length)
-        if (RELAY_PROBES.none { payload.contentEquals(it) }) return
+        val payload = frame.copyOfRange(if (ipv6) 48 else 28, length)
+        if ((if (ipv6) IPV6_PROBES else RELAY_PROBES).none { payload.contentEquals(it) }) return
         val socket = synchronized(relayLock) {
             expireRelayIfNeeded()
             if (!relayEnabled || (relayUsesLease && !hasFlowLease(local))) return
@@ -157,7 +161,7 @@ class NetGuardProbeService : VpnService() {
                 DatagramSocket().also {
                     try {
                         check(protect(it)) { "Could not protect fixture socket" }
-                        it.connect(InetAddress.getByAddress(byteArrayOf(10, 0, 2, 2)), RELAY_PORT)
+                        it.connect(if (ipv6) ipv6Loopback else ipv4Host, RELAY_PORT)
                         it.soTimeout = 350
                     } catch (error: Exception) {
                         it.close()
@@ -180,6 +184,7 @@ class NetGuardProbeService : VpnService() {
             throw error
         }
         val expectedReply = when {
+            ipv6 -> IPV6_RETURN_PROBE
             payload.contentEquals(LEASE_PROBE) -> LEASE_RETURN_PROBE
             payload.contentEquals(PEER_PROBE) -> PEER_RETURN_PROBE
             payload.contentEquals(SURVIVOR_PROBE) -> SURVIVOR_RETURN_PROBE
@@ -192,7 +197,7 @@ class NetGuardProbeService : VpnService() {
             if (!relayEnabled || tunnel !== descriptor || outbound[local] !== socket ||
                 !gate.inspect(frame, length).allowed
             ) return
-            val response = buildIpv4Reply(frame, expectedReply)
+            val response = buildUdpReply(frame, expectedReply, ipv6)
             check(Os.write(descriptor.fileDescriptor, response, 0, response.size) == response.size)
         }
     }
@@ -258,18 +263,26 @@ class NetGuardProbeService : VpnService() {
         relayFlowRevoked = true
     }
 
-    private fun buildIpv4Reply(request: ByteArray, payload: ByteArray): ByteArray {
+    private fun buildUdpReply(request: ByteArray, payload: ByteArray, ipv6: Boolean): ByteArray {
         val udpLength = 8 + payload.size
-        val frame = ByteBuffer.allocate(20 + udpLength)
-        frame.put(0x45).put(0).putShort(frame.capacity().toShort())
-        frame.putShort(0).putShort(0x4000).put(64).put(17).putShort(0)
-        frame.put(request, 16, 4).put(request, 12, 4)
-        frame.put(request, 22, 2).put(request, 20, 2).putShort(udpLength.toShort()).putShort(0).put(payload)
+        val headerLength = if (ipv6) 40 else 20
+        val addressOffset = if (ipv6) 8 else 12
+        val addressLength = if (ipv6) 16 else 4
+        val frame = ByteBuffer.allocate(headerLength + udpLength)
+        if (ipv6) {
+            frame.putInt(0x60000000).putShort(udpLength.toShort()).put(17).put(64)
+        } else {
+            frame.put(0x45).put(0).putShort(frame.capacity().toShort())
+            frame.putShort(0).putShort(0x4000).put(64).put(17).putShort(0)
+        }
+        frame.put(request, addressOffset + addressLength, addressLength).put(request, addressOffset, addressLength)
+        frame.put(request, headerLength + 2, 2).put(request, headerLength, 2)
+            .putShort(udpLength.toShort()).putShort(0).put(payload)
         val bytes = frame.array()
-        frame.putShort(10, checksum(bytes, 0, 20, 0).toShort())
-        val pseudoSum = checksum(bytes, 12, 8, 17 + udpLength).inv() and 0xffff
-        val udpChecksum = checksum(bytes, 20, udpLength, pseudoSum)
-        frame.putShort(26, (if (udpChecksum == 0) 0xffff else udpChecksum).toShort())
+        if (!ipv6) frame.putShort(10, checksum(bytes, 0, headerLength, 0).toShort())
+        val pseudoSum = checksum(bytes, addressOffset, addressLength * 2, 17 + udpLength).inv() and 0xffff
+        val udpChecksum = checksum(bytes, headerLength, udpLength, pseudoSum)
+        frame.putShort(headerLength + 6, (if (udpChecksum == 0) 0xffff else udpChecksum).toShort())
         return bytes
     }
 
@@ -335,9 +348,13 @@ class NetGuardProbeService : VpnService() {
         const val IPV6 = "2001:db8::7"
         const val ALLOWED_PORT = 5300
         const val RELAY_HOST = "10.0.2.2"
+        const val RELAY_IPV6 = "2001:db8::8"
         const val RELAY_PORT = 51883
         private const val RELAY_SOURCE = "198.18.0.1"
         private val relayDestination = NetGuardDestination(4, RELAY_HOST, 17, RELAY_PORT)
+        private val relayIpv6HostAddress = checkNotNull(NetGuardIpLiteral.parse(RELAY_IPV6, 6)).hostAddress
+        private val ipv4Host = InetAddress.getByAddress(byteArrayOf(10, 0, 2, 2))
+        private val ipv6Loopback = InetAddress.getByAddress(ByteArray(16).apply { this[15] = 1 })
         private const val CHANNEL = "netguard-authorization-test"
         private const val LEASE_MILLIS = 5500L
         private const val MAX_RELAY_FLOWS = 2
@@ -350,6 +367,8 @@ class NetGuardProbeService : VpnService() {
         private val PEER_RETURN_PROBE = "NETGUARD-PEER-RETURN".encodeToByteArray()
         private val SURVIVOR_PROBE = "NETGUARD-SURVIVOR".encodeToByteArray()
         private val SURVIVOR_RETURN_PROBE = "NETGUARD-SURVIVOR-RETURN".encodeToByteArray()
+        private val IPV6_RETURN_PROBE = "NETGUARD-IPV6-RETURN".encodeToByteArray()
+        private val IPV6_PROBES = listOf("NETGUARD-IPV6".encodeToByteArray(), "NETGUARD-IPV6-REVOKED".encodeToByteArray())
         private val RELAY_PROBES = listOf(
             ALLOWED_PROBE, REVOKED_PROBE, LEASE_PROBE, PEER_PROBE, SURVIVOR_PROBE,
             "NETGUARD-FLOW-REVOKED".encodeToByteArray(),
