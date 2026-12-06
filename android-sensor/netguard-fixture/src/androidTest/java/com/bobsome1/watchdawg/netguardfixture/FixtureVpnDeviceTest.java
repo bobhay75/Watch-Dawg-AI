@@ -35,6 +35,7 @@ import java.util.concurrent.atomic.AtomicReference;
 @SuppressWarnings("deprecation")
 public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2<FixtureVpnActivity> {
     private static final int PORT = 5300;
+    private static final String PEER_PACKAGE = "com.bobsome1.watchdawg.netguardfixture.competitor";
     private static final byte[] PROBE = "NetGuard VPN fixture".getBytes(StandardCharsets.US_ASCII);
 
     public FixtureVpnDeviceTest() {
@@ -77,8 +78,50 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
             assertNull(FixtureVpnService.tunnel);
             assertWorkerDeathRemovesVpn(activity, connectivity);
             assertSettingsRevocation(activity, connectivity, ui);
+            assertSecondVpnNeedsConsent(activity, connectivity, ui);
         } finally {
             getInstrumentation().runOnMainSync(activity::stopVpn);
+        }
+    }
+
+    private void assertSecondVpnNeedsConsent(FixtureVpnActivity activity, ConnectivityManager connectivity,
+            UiAutomation ui) {
+        getInstrumentation().runOnMainSync(() ->
+                assertNull("Existing fixture consent is required", VpnService.prepare(activity)));
+        click(activity, "Request fixture VPN");
+        assertTrue("Android did not activate the first VPN", awaitVpn(connectivity, true));
+        Network original = connectivity.getActiveNetwork();
+        assertNotNull(original);
+        Intent peer = new Intent().setClassName(PEER_PACKAGE,
+                "com.bobsome1.watchdawg.netguardfixture.ConflictVpnActivity");
+        getInstrumentation().runOnMainSync(() -> activity.startActivity(peer));
+        try {
+            findUiText(ui, PEER_PACKAGE, "Request peer VPN", true);
+            consent(ui, "android:id/button2");
+            findUiText(ui, PEER_PACKAGE, "Peer VPN stopped", false);
+            assertEquals("Canceling peer consent must preserve the original VPN",
+                    original, connectivity.getActiveNetwork());
+            assertFalse("Canceling peer consent must not revoke the original VPN", FixtureVpnService.revoked);
+
+            findUiText(ui, PEER_PACKAGE, "Request peer VPN", true);
+            consent(ui, "android:id/button1");
+            findUiText(ui, PEER_PACKAGE, "Peer VPN active", false);
+            long deadline = SystemClock.elapsedRealtime() + 7000;
+            while (SystemClock.elapsedRealtime() < deadline && (!FixtureVpnService.revoked
+                    || connectivity.getNetworkCapabilities(original) != null)) {
+                SystemClock.sleep(100);
+            }
+            assertTrue("Android must revoke the first VPN when the peer takes over", FixtureVpnService.revoked);
+            assertNull("The first VPN interface must close after replacement", FixtureVpnService.tunnel);
+            assertNull("Android must remove the first VPN network", connectivity.getNetworkCapabilities(original));
+
+            findUiText(ui, PEER_PACKAGE, "Stop peer VPN", true);
+            findUiText(ui, PEER_PACKAGE, "Peer VPN stopped", false);
+        } finally {
+            AccessibilityNodeInfo root = ui.getRootInActiveWindow();
+            if (root != null && PEER_PACKAGE.contentEquals(root.getPackageName())) {
+                ui.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);
+            }
         }
     }
 
@@ -118,8 +161,8 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
         String label = activity.getApplicationInfo().loadLabel(activity.getPackageManager()).toString();
         getInstrumentation().runOnMainSync(() -> activity.startActivity(new Intent(Settings.ACTION_VPN_SETTINGS)));
         try {
-            clickSettingsText(ui, label);
-            clickSettingsText(ui, "Disconnect");
+            findUiText(ui, "com.android.settings", label, true);
+            findUiText(ui, "com.android.settings", "Disconnect", true);
             long deadline = SystemClock.elapsedRealtime() + 7000;
             while (SystemClock.elapsedRealtime() < deadline && (!FixtureVpnService.revoked
                     || connectivity.getNetworkCapabilities(network) != null)) {
@@ -137,13 +180,14 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
         }
     }
 
-    private static void clickSettingsText(UiAutomation ui, String text) {
+    private static void findUiText(UiAutomation ui, String packageName, String text, boolean click) {
         long deadline = SystemClock.elapsedRealtime() + 7000;
         while (SystemClock.elapsedRealtime() < deadline) {
             AccessibilityNodeInfo root = ui.getRootInActiveWindow();
-            if (root != null && "com.android.settings".contentEquals(root.getPackageName())) {
+            if (root != null && packageName.contentEquals(root.getPackageName())) {
                 for (AccessibilityNodeInfo match : root.findAccessibilityNodeInfosByText(text)) {
                     if (match.getText() == null || !text.equalsIgnoreCase(match.getText().toString())) continue;
+                    if (!click) return;
                     AccessibilityNodeInfo button = match;
                     while (button != null) {
                         if (button.isClickable() && button.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return;
@@ -153,7 +197,7 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
             }
             SystemClock.sleep(100);
         }
-        fail("Android Settings did not offer " + text);
+        fail(packageName + " did not offer " + text);
     }
 
     private void assertWorkerDeathRemovesVpn(FixtureVpnActivity activity, ConnectivityManager connectivity)

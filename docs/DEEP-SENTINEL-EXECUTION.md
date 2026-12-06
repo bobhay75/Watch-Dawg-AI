@@ -276,3 +276,10 @@ The API 35 fixture verifies active-VpnService UID attribution, explicit VPN tear
 - When the policy engine evaluates a packet and its VPN readiness input is false, it now discards all temporary leases before returning `VPN_NOT_READY`. A regression test confirms that restoring readiness does not reactivate the former exception. All 112 local Android JVM tests and lint passed using the staged Android SDK and Gradle tools.
 - The product still needs a trusted operating-system readiness callback that revokes leases at the time of a VPN failure, including intervals without packets. This change is in the policy core and does not terminate live flows or provide rollout evidence.
 - Hosted validation at `34f3d4222fef364279394034d7955510ff973451` passed all PR checks. API 35 run `47624328838` includes the dashboard, lifecycle, scoped routes and both native failure cases. No physical-device, lockdown, or product egress verification was performed.
+
+## Second-VPN consent fixture
+
+- Added a separately installed `competitor` build of the isolated fixture. It uses a distinct Android package, the same two reserved routes, its own app allowlist, and an emulator-only test activity. The normal Watch-Dawg Sensor APK does not include the peer.
+- The lifecycle case tests that canceling the second package's Android VPN consent preserves the original network. It then approves the second package, checks Android revokes and removes the original VPN, and stops the peer. The hosted script installs the peer before launching instrumentation.
+- Next action is to inspect hosted API 35 evidence for the consent transitions. This fixture does not exercise an existing lockdown or managed VPN, and does not enable Consumer NetGuard.
+- Local competitor APK assembly, instrumentation APK assembly, and lint for both variants passed. APK inspection confirmed the distinct competitor package. Hosted execution is required before claiming the replacement flow works.

@@ -13,7 +13,8 @@ printf '%s  %s\n' ae8a2e96b80b4eccccd037805a4bb4a278090c89dbcae8bc6fcb7634e9a255
   | sha256sum -c - || exit 1
 adb logcat -c
 
-gradle --no-daemon --stacktrace "-PnetGuardFixtureAar=$fixture_aar" :app:connectedDebugAndroidTest :netguard-fixture:connectedDebugAndroidTest
+gradle --no-daemon --stacktrace "-PnetGuardFixtureAar=$fixture_aar" \
+  :netguard-fixture:installCompetitor :app:connectedDebugAndroidTest :netguard-fixture:connectedDebugAndroidTest
 result=$?
 if [ "$result" -ne 0 ]; then
   adb logcat -b crash -d -v threadtime | tee "$results_dir/instrumentation-crash-log.txt" || true

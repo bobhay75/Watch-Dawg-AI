@@ -17,6 +17,14 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+
+    buildTypes {
+        create("competitor") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".competitor"
+            matchingFallbacks += "debug"
+        }
+    }
 }
 
 dependencies {
