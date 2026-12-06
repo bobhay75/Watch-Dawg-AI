@@ -24,6 +24,7 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Arrays;
+import java.util.function.BooleanSupplier;
 
 /** One approved TCP tuple, one fixed exchange, and no relay to external destinations. */
 final class FixtureTcpPath {
@@ -135,28 +136,43 @@ final class FixtureTcpPath {
             if (request.readInt() != (ipv6 ? 0x05010004 : 0x05010001)) return;
             byte[] destination = new byte[ipv6 ? 16 : 4];
             request.readFully(destination);
-            if (!InetAddress.getByName(targetHost()).equals(InetAddress.getByAddress(destination))
-                    || request.readUnsignedShort() != PORT) return;
+            InetAddress target = InetAddress.getByAddress(destination);
+            if (!InetAddress.getByName(targetHost()).equals(target) || request.readUnsignedShort() != PORT) return;
+            ConnectivityManager connectivity = service.getSystemService(ConnectivityManager.class);
+            InetAddress client = InetAddress.getByName(ipv6 ? "fd00::1" : "198.18.0.1");
+            InetSocketAddress admittedClient = new InetSocketAddress(client, localPort);
+            InetSocketAddress admittedPeer = new InetSocketAddress(target, PORT);
+            BooleanSupplier authorized = () -> isStillAuthorized(connectivity, admittedClient, admittedPeer);
             InetAddress loopback = InetAddress.getByName(ipv6 ? "::1" : "127.0.0.1");
             ProtectedTcpConnector.connect(upstream, new InetSocketAddress(loopback, 0),
-                    new InetSocketAddress(loopback, observerPort), 3000, () -> !closed, service::protect);
+                    new InetSocketAddress(loopback, observerPort), 3000, authorized, service::protect);
             upstream.setSoTimeout(5000);
             control.getOutputStream().write(new byte[] {5, 0, 0, (byte) (ipv6 ? 4 : 1)});
             control.getOutputStream().write(loopback.getAddress());
             control.getOutputStream().write(new byte[] {0, 0});
             byte[] payload = new byte[REQUEST.length];
             request.readFully(payload);
-            if (!Arrays.equals(REQUEST, payload)) return;
+            if (!authorized.getAsBoolean() || !Arrays.equals(REQUEST, payload)) return;
             upstream.getOutputStream().write(REQUEST);
             byte[] reply = new byte[REPLY.length];
             new DataInputStream(upstream.getInputStream()).readFully(reply);
-            if (!Arrays.equals(REPLY, reply)) return;
+            if (!authorized.getAsBoolean() || !Arrays.equals(REPLY, reply)) return;
             control.getOutputStream().write(REPLY);
             request.read(); // Keep the established fixture flow open until the client or service closes it.
         } catch (IOException error) {
             synchronized (this) {
                 if (!closed) Log.w(TAG, "Fixture TCP exchange ended", error);
             }
+        }
+    }
+
+    private boolean isStillAuthorized(ConnectivityManager connectivity, InetSocketAddress client,
+            InetSocketAddress peer) {
+        try {
+            return !closed && client.getPort() == localPort
+                    && connectivity.getConnectionOwnerUid(OsConstants.IPPROTO_TCP, client, peer) == Process.myUid();
+        } catch (SecurityException denied) {
+            return false;
         }
     }
 

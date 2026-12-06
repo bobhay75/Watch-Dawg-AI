@@ -90,7 +90,8 @@ if [ "$result" -eq 0 ]; then
 fi
 if [ "$result" -eq 0 ]; then
   credential_result="$results_dir/credential-instrumentation.txt"
-  if timeout 60s adb install -r -t app/build/outputs/apk/debug/app-debug.apk &&
+  if timeout 60s adb install -r -t netguard-fixture/build/outputs/apk/debug/netguard-fixture-debug.apk &&
+     timeout 60s adb install -r -t app/build/outputs/apk/debug/app-debug.apk &&
      timeout 60s adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk; then
     timeout --kill-after=10s 90s adb shell am instrument -w -e class "$dashboard_test#testDashboardLockRequiresFreshDeviceCredential" \
       com.bobsome1.watchdawg.sensor.test/android.test.InstrumentationTestRunner | tee "$credential_result"
