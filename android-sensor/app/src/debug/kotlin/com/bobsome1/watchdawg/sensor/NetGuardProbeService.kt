@@ -28,6 +28,10 @@ import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.SocketTimeoutException
+import java.security.KeyPair
+import java.security.KeyPairGenerator
+import java.security.Signature
+import java.security.spec.ECGenParameterSpec
 
 /** Debug-only probe that can send fixed synthetic test bytes to the emulator host. */
 class NetGuardProbeService : VpnService() {
@@ -35,6 +39,8 @@ class NetGuardProbeService : VpnService() {
     private var reader: Thread? = null
     private var upstreamCallback: ConnectivityManager.NetworkCallback? = null
     private var policy: NetGuardPolicy? = null
+    private var fixtureSigningKey: KeyPair? = null
+    private var fixturePolicyRevision = 0L
     private var decisionOnlyRules = emptyList<NetGuardRule>()
     private val relayLock = Any()
     private var relayEnabled = false
@@ -96,8 +102,12 @@ class NetGuardProbeService : VpnService() {
             .build())
         val connectivity = getSystemService(ConnectivityManager::class.java)
         val identity = AndroidNetGuardIdentitySource(connectivity, packageManager)
-        val policy = NetGuardPolicy(SystemClock::elapsedRealtime)
         try {
+            val keys = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }
+                .generateKeyPair()
+            fixtureSigningKey = keys
+            fixturePolicyRevision = 0L
+            val policy = NetGuardPolicy(SystemClock::elapsedRealtime, trustedPolicyKey = keys.public)
             this.policy = policy
             val ownApp = checkNotNull(identity.identityForUid(Process.myUid()))
             relayApp = ownApp
@@ -105,12 +115,12 @@ class NetGuardProbeService : VpnService() {
                 NetGuardRule(ownApp, NetGuardDestination(4, IPV4, 17, ALLOWED_PORT), allowInBackground = true),
                 NetGuardRule(ownApp, NetGuardDestination(6, IPV6, 17, ALLOWED_PORT), allowInBackground = true),
             )
-            policy.replaceRules(decisionOnlyRules +
+            check(installFixtureRules(decisionOnlyRules +
                 listOf(
                     NetGuardRule(ownApp, relayDestination, allowInBackground = true),
                     NetGuardRule(ownApp, NetGuardDestination(6, RELAY_IPV6, 17, DNS_PORT), allowInBackground = true),
                 ),
-            )
+            ))
             val descriptor = checkNotNull(Builder()
                 .setSession("NetGuard authorization test")
                 .setMtu(RELAY_MTU)
@@ -366,10 +376,28 @@ class NetGuardProbeService : VpnService() {
 
     private fun closeRelay() {
         synchronized(relayLock) {
-            policy?.replaceRules(decisionOnlyRules)
             closeRelaySocket()
-            relayRevoked = true
+            policy?.revokeAllTemporaryAuthorizations()
+            relayRevoked = installFixtureRules(decisionOnlyRules)
         }
+    }
+
+    /** Signs only the synthetic rules generated in this emulator fixture. */
+    private fun installFixtureRules(rules: List<NetGuardRule>): Boolean {
+        val engine = policy ?: return false
+        val keys = fixtureSigningKey ?: return false
+        val revision = fixturePolicyRevision + 1
+        val payload = NetGuardPolicy.signedPayload(revision, rules)
+        val signature = runCatching {
+            Signature.getInstance(DeviceIdentity.ALGORITHM).run {
+                initSign(keys.private)
+                update(payload)
+                sign()
+            }
+        }.getOrNull() ?: return false
+        if (!engine.installEncodedSignedRules(payload, signature)) return false
+        fixturePolicyRevision = revision
+        return true
     }
 
     private fun closeRelaySocket() {
@@ -385,7 +413,12 @@ class NetGuardProbeService : VpnService() {
         }
         val descriptor = tunnel
         tunnel = null
-        closeRelay()
+        synchronized(relayLock) {
+            policy?.revokeAllTemporaryAuthorizations()
+            closeRelaySocket()
+            policy = null
+            fixtureSigningKey = null
+        }
         runCatching { descriptor?.close() }
         val stopped = reader
         reader = null
