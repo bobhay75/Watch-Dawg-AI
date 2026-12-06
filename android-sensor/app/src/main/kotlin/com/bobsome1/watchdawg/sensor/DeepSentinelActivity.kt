@@ -419,6 +419,9 @@ class DeepSentinelActivity : Activity() {
             content.line("%,d UDP replies returned · %,d frames denied by policy".format(
                 traffic.returnedDatagrams, traffic.policyDeniedFrames
             ))
+            if (traffic.busyDrops > 0) {
+                content.line("%,d UDP datagrams dropped while the preview was busy".format(traffic.busyDrops))
+            }
             content.line("Current preview session · Watch-Dawg routes only")
             val target = NetGuardVpnStartRequest.probeTarget
             if (target != null && NetGuardVpnStartRequest.status == NetGuardVpnStartRequest.Status.OPEN) {

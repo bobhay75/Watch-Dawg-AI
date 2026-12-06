@@ -237,7 +237,11 @@ class NetGuardOwnerVpnService : VpnService() {
     private fun queueExchange(descriptor: ParcelFileDescriptor, upstream: Network, gate: NetGuardPacketGate,
         frame: ByteArray, length: Int, flow: NetGuardFlowKey, payloadOffset: Int) {
         synchronized(lock) {
-            if (tunnel !== descriptor || pendingFlows.size >= MAX_PARALLEL_EXCHANGES || !pendingFlows.add(flow)) return
+            if (tunnel !== descriptor) return
+            if (pendingFlows.size >= MAX_PARALLEL_EXCHANGES || !pendingFlows.add(flow)) {
+                NetGuardVpnStartRequest.recordBusyDrop()
+                return
+            }
             val workFrame = frame.copyOf(length)
             try {
                 udpWorkers.execute {
@@ -253,6 +257,7 @@ class NetGuardOwnerVpnService : VpnService() {
             } catch (_: RejectedExecutionException) {
                 workFrame.fill(0)
                 pendingFlows.remove(flow)
+                NetGuardVpnStartRequest.recordBusyDrop()
             }
         }
     }
@@ -269,7 +274,7 @@ class NetGuardOwnerVpnService : VpnService() {
         }
         val current = synchronized(lock) {
             try {
-                NetGuardUdpTransport.open(remote, 200, authorized, ::protect) {
+                NetGuardUdpTransport.open(remote, UPSTREAM_TIMEOUT_MILLIS, authorized, ::protect) {
                     upstream.bindSocket(it)
                     true
                 }?.also { activeSockets[flow] = UpstreamExchange(it, peer, routes) }
@@ -346,6 +351,7 @@ class NetGuardOwnerVpnService : VpnService() {
         const val CHANNEL = "netguard-owner-preview"
         const val NOTIFICATION_ID = 2
         const val MAX_PARALLEL_EXCHANGES = 2
+        const val UPSTREAM_TIMEOUT_MILLIS = 350
         const val MTU = 1500
     }
 }

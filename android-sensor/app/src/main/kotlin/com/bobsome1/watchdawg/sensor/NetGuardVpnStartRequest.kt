@@ -26,6 +26,7 @@ internal object NetGuardVpnStartRequest {
         val forwardedPayloadBytes: Long = 0,
         val returnedDatagrams: Long = 0,
         val policyDeniedFrames: Long = 0,
+        val busyDrops: Long = 0,
     )
 
     class ProbeTarget(val destination: NetGuardDestination) {
@@ -59,6 +60,11 @@ internal object NetGuardVpnStartRequest {
     @Synchronized
     fun recordPolicyDenial() {
         traffic = traffic.copy(policyDeniedFrames = traffic.policyDeniedFrames + 1)
+    }
+
+    @Synchronized
+    fun recordBusyDrop() {
+        traffic = traffic.copy(busyDrops = traffic.busyDrops + 1)
     }
 
     @Synchronized

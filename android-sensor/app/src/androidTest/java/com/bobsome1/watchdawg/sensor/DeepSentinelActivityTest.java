@@ -726,6 +726,7 @@ public final class DeepSentinelActivityTest
                 authenticateDashboard(activity, ui);
                 tapDashboardButton(activity, "Review network activity");
                 awaitDashboardText(activity, "NetGuard VPN preview activity");
+                assertTrue(dashboardHasTextContaining(activity, "UDP datagrams dropped while the preview was busy"));
                 NetGuardVpnStartRequest.Traffic beforeDashboardProbe = NetGuardVpnStartRequest.INSTANCE.getTraffic();
                 assertTrue("The policy must count the rejected DNS question",
                         beforeDashboardProbe.getPolicyDeniedFrames() >= 1);
@@ -787,23 +788,38 @@ public final class DeepSentinelActivityTest
 
     private void verifyParallelOwnerExchanges(Network vpn) throws Exception {
         InetAddress host = InetAddress.getByName("10.0.2.2");
-        try (DatagramSocket first = new DatagramSocket(); DatagramSocket second = new DatagramSocket()) {
-            for (DatagramSocket client : Arrays.asList(first, second)) {
+        try (DatagramSocket first = new DatagramSocket(); DatagramSocket second = new DatagramSocket();
+                DatagramSocket excess = new DatagramSocket()) {
+            for (DatagramSocket client : Arrays.asList(first, second, excess)) {
                 vpn.bindSocket(client);
                 client.connect(host, 51883);
                 client.setSoTimeout(1500);
             }
             byte[] firstPayload = new byte[38];
             byte[] secondPayload = new byte[39];
+            byte[] excessPayload = new byte[40];
             java.security.SecureRandom random = new java.security.SecureRandom();
             random.nextBytes(firstPayload);
             random.nextBytes(secondPayload);
+            random.nextBytes(excessPayload);
             firstPayload[0] = 0;
             secondPayload[0] = 0;
+            excessPayload[0] = 0;
+            long busyBefore = NetGuardVpnStartRequest.INSTANCE.getTraffic().getBusyDrops();
             first.send(new DatagramPacket(firstPayload, firstPayload.length));
             second.send(new DatagramPacket(secondPayload, secondPayload.length));
+            excess.send(new DatagramPacket(excessPayload, excessPayload.length));
             assertOwnerEcho(first, firstPayload);
             assertOwnerEcho(second, secondPayload);
+            await("A third UDP flow while both workers wait must count as a busy drop",
+                    () -> NetGuardVpnStartRequest.INSTANCE.getTraffic().getBusyDrops() > busyBefore);
+            excess.setSoTimeout(450);
+            try {
+                excess.receive(new DatagramPacket(new byte[64], 64));
+                fail("The preview must drop a datagram over its worker limit");
+            } catch (SocketTimeoutException expected) {
+                // The independent host also checks that the excess datagram did not leave the tunnel.
+            }
         }
     }
 

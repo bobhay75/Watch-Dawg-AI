@@ -4,7 +4,7 @@ import socket
 import sys
 from pathlib import Path
 from threading import Thread
-from time import monotonic
+from time import monotonic, sleep
 
 
 result_dir = Path(sys.argv[1])
@@ -66,6 +66,14 @@ def observe_denied_port(listener):
             listener.sendto(packet, peer)
 
 
+def reply_parallel(listener, exchanges):
+    # Give the emulator time to submit a third flow while the first two are outstanding.
+    sleep(0.12)
+    (result_dir / "owner-vpn-parallel-udp").touch()
+    for payload, address, _ in exchanges:
+        listener.sendto(payload, address)
+
+
 def observe_tcp(listener):
     while True:
         connection, _ = listener.accept()
@@ -110,9 +118,7 @@ with (
             parallel = {size: entry for size, entry in parallel.items() if now - entry[2] < 0.3}
             parallel[len(packet)] = (packet, peer, now)
             if len(parallel) == 2 and len({entry[1] for entry in parallel.values()}) == 2:
-                for payload, address, _ in parallel.values():
-                    listener.sendto(payload, address)
-                (result_dir / "owner-vpn-parallel-udp").touch()
+                Thread(target=reply_parallel, args=(listener, tuple(parallel.values())), daemon=True).start()
                 parallel.clear()
             continue
         binary_phase = {
@@ -122,6 +128,7 @@ with (
             35: "owner-vpn-recovered",
             36: "owner-vpn-upstream-lost",
             37: "owner-vpn-upstream-restored",
+            40: "owner-vpn-capacity-leak",
         }.get(len(packet))
         if len(packet) == 32 and packet.startswith(b"WATCHDAWG-UDP-1:"):
             (result_dir / "owner-vpn-dashboard-probe").touch()
