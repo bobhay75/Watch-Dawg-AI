@@ -305,6 +305,45 @@ public final class DeepSentinelActivityTest
     }
 
     @DeviceCredentialFixture
+    public void testStageDeadboltForRestart() throws Exception {
+        verifyDeadboltAcrossProcessPhase(true);
+    }
+
+    @DeviceCredentialFixture
+    public void testRecoverDeadboltAfterRestart() throws Exception {
+        verifyDeadboltAcrossProcessPhase(false);
+    }
+
+    private void verifyDeadboltAcrossProcessPhase(boolean stage) throws Exception {
+        assertTrue("Use only the disposable Android emulator",
+                "ranchu".equals(Build.HARDWARE) || "goldfish".equals(Build.HARDWARE));
+        DeepSentinelActivity activity = getActivity();
+        KeyguardManager keyguard = activity.getSystemService(KeyguardManager.class);
+        assertFalse(keyguard.isDeviceSecure());
+        awaitDashboardText(activity, stage ? "Unlock with Android screen lock" : "Deadbolt is active");
+        assertEquals(0, remainingDashboardSeconds(activity));
+        UiAutomation ui = getInstrumentation().getUiAutomation();
+        AccessibilityServiceInfo info = ui.getServiceInfo();
+        info.flags |= AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+                | AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+        ui.setServiceInfo(info);
+        try {
+            runShell(ui, "locksettings set-pin " + FIXTURE_PIN);
+            assertTrue(keyguard.isDeviceSecure());
+            authenticateDashboard(activity, ui);
+            if (stage) {
+                tapDashboardButton(activity, "Engage Deadbolt");
+                awaitDashboardText(activity, "Deadbolt is active");
+            } else {
+                assertFalse(dashboardHasText(activity, "Deadbolt is active"));
+            }
+        } finally {
+            runShell(ui, "locksettings clear --old " + FIXTURE_PIN);
+            assertFalse(keyguard.isDeviceSecure());
+        }
+    }
+
+    @DeviceCredentialFixture
     public void testManagedPreviewPoliciesRequireCredentialAndRoundTrip() throws Exception {
         DeepSentinelActivity activity = getActivity();
         assertTrue(activity.getPackageName().endsWith(".managed"));

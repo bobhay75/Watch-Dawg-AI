@@ -113,6 +113,30 @@ if [ "$result" -eq 0 ]; then
   fi
 fi
 if [ "$result" -eq 0 ]; then
+  emulator_hardware=$(adb shell getprop ro.hardware | tr -d '\r')
+  if [ "$emulator_hardware" != ranchu ] && [ "$emulator_hardware" != goldfish ]; then
+    echo "Deadbolt restart testing requires the disposable emulator." >&2
+    result=1
+  fi
+fi
+if [ "$result" -eq 0 ]; then
+  for phase in testStageDeadboltForRestart testRecoverDeadboltAfterRestart; do
+    deadbolt_result="$results_dir/$phase.txt"
+    if ! timeout 30s adb shell am force-stop com.bobsome1.watchdawg.sensor; then
+      result=1
+      break
+    fi
+    timeout --kill-after=10s 90s adb shell am instrument -w -e class "$dashboard_test#$phase" \
+      com.bobsome1.watchdawg.sensor.test/android.test.InstrumentationTestRunner | tee "$deadbolt_result"
+    deadbolt_status=${PIPESTATUS[0]}
+    if [ "$deadbolt_status" -ne 0 ] || ! grep -Eq '^OK \(1 test\)[[:space:]]*$' "$deadbolt_result"; then
+      echo "Deadbolt restart fixture failed during $phase." >&2
+      result=1
+      break
+    fi
+  done
+fi
+if [ "$result" -eq 0 ]; then
   managed_result="$results_dir/managed-instrumentation.txt"
   managed_admin=com.bobsome1.watchdawg.netguardfixture/.FixtureDeviceAdminReceiver
   managed_target=com.bobsome1.watchdawg.netguardfixture.test/android.test.InstrumentationTestRunner

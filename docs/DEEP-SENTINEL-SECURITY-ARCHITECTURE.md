@@ -4,7 +4,7 @@
 
 ## Security boundary
 
-Deep Sentinel is currently a local Android posture dashboard with explicit capability reporting and owner-triggered evidence. It does not control other apps' runtime permissions, block their network connections, detect carrier-side interception, or provide emergency lockdown. The test VPN and native tunnel components are isolated test applications and are not part of the Watch-Dawg Sensor app's active network path.
+Deep Sentinel is currently a local Android posture dashboard with explicit capability reporting and owner-triggered evidence. Deadbolt protects the local dashboard and its export authorization. Other apps' runtime permissions, their network connections, carrier-side interception, and device-wide emergency lockdown are outside the current Consumer boundary. The VPN and native tunnel fixtures handle synthetic test traffic in isolated builds.
 
 | Tier | Current state | Enforcement boundary |
 | --- | --- | --- |
