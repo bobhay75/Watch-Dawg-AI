@@ -131,6 +131,8 @@ public final class DeepSentinelActivityTest
             tapDashboardButton(activity, "Review sensor permissions");
             awaitDashboardText(activity, "Android location settings");
             assertTrue(dashboardHasTextContaining(activity, "Location sharing restriction · "));
+            assertTrue(dashboardHasText(activity, "Location grant changes are compared when you reopen this review."));
+            assertFalse(dashboardHasTextContaining(activity, "Visible grant list changed"));
             tapDashboardButton(activity, "Return to dashboard");
             tapDashboardButton(activity, "Review remote-access posture");
             awaitDashboardText(activity, "Android screen protection settings");

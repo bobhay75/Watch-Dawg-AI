@@ -14,6 +14,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.pm.PackageInfo
 import android.location.LocationManager
 import android.net.ConnectivityManager
 import android.net.Network
@@ -64,6 +65,7 @@ class DeepSentinelActivity : Activity() {
     private var credentialRequest: CredentialRequest? = null
     private var pendingExport: PendingExport? = null
     private var previousSubscriptionCounts: SubscriptionCounts? = null
+    private val previousLocationGrants = mutableMapOf<String, Set<String>>()
     private var evidenceDialog: AlertDialog? = null
 
     private enum class CredentialRequest { PENDING, INVALIDATED }
@@ -456,12 +458,23 @@ class DeepSentinelActivity : Activity() {
             content.heading("Android location settings")
             content.line(review.locationStatus)
             content.line("Location sharing restriction · ${review.locationRestriction}")
+            content.line("Location grant changes are compared when you reopen this review.")
             content.button("Review location in Android Settings") {
                 openSettings(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
             }
-            for ((label, result) in review.grants) {
-                content.heading(label)
-                content.line(result)
+            for (grant in review.grants) {
+                content.heading(grant.label)
+                content.line(grant.description)
+                if (grant.location) {
+                    val current = grant.visiblePackages
+                    val previous = previousLocationGrants.remove(grant.label)
+                    if (current != null) previousLocationGrants[grant.label] = current
+                    if (previous != null && current != null && previous != current) {
+                        content.line("Visible grant list changed since the previous review. " +
+                            "${(current - previous).size} added, ${(previous - current).size} removed. " +
+                            "Package visibility can affect this comparison.")
+                    }
+                }
             }
             content.button("Return to dashboard") { showDashboard() }
         }
@@ -471,7 +484,14 @@ class DeepSentinelActivity : Activity() {
         val cameraPolicy: String,
         val locationStatus: String,
         val locationRestriction: String,
-        val grants: List<Pair<String, String>>,
+        val grants: List<SensorGrant>,
+    )
+
+    private data class SensorGrant(
+        val label: String,
+        val description: String,
+        val location: Boolean = false,
+        val visiblePackages: Set<String>? = null,
     )
 
     private fun readLocationStatus(): String {
@@ -498,7 +518,7 @@ class DeepSentinelActivity : Activity() {
         }
     }
 
-    private fun readSensorGrants(): List<Pair<String, String>> {
+    private fun readSensorGrants(): List<SensorGrant> {
         val permissions = linkedMapOf(
             "Camera" to Manifest.permission.CAMERA,
             "Microphone" to Manifest.permission.RECORD_AUDIO,
@@ -508,25 +528,33 @@ class DeepSentinelActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 29) {
             permissions["Background location"] = Manifest.permission.ACCESS_BACKGROUND_LOCATION
         }
-        val result = readVisiblePermissionGrants(permissions)
+        val result = permissions.map { (label, permission) ->
+            val location = permission != Manifest.permission.CAMERA && permission != Manifest.permission.RECORD_AUDIO
+            var visiblePackages: Set<String>? = null
+            val description = observe {
+                val packages = visiblePermissionPackages(permission)
+                val formatted = describePermissionGrants(packages)
+                if (location) visiblePackages = packages.mapTo(mutableSetOf()) { it.packageName }
+                formatted
+            }
+            SensorGrant(label, description, location, visiblePackages)
+        }
         return if (Build.VERSION.SDK_INT >= 29) result
-        else result + ("Background location" to "Unsupported as a separate permission on this Android version")
+        else result + SensorGrant("Background location", "Unsupported as a separate permission on this Android version")
     }
 
-    @Suppress("DEPRECATION")
     private fun readVisiblePermissionGrants(permissions: Map<String, String>): List<Pair<String, String>> =
-        permissions.map { (label, permission) ->
-            label to observe {
-                packageManager.getPackagesHoldingPermissions(arrayOf(permission), SensorPackageIdentity.flags())
-                    .asSequence()
-                    .filter {
-                        packageManager.checkPermission(permission, it.packageName) == PackageManager.PERMISSION_GRANTED
-                    }
-                    .sortedBy { it.packageName }
-                    .joinToString("\n\n", transform = SensorPackageIdentity::describe)
-                    .ifEmpty { "Android reports no visible packages with this grant." }
-            }
+        permissions.map { (label, permission) -> label to observe { describePermissionGrants(visiblePermissionPackages(permission)) } }
+
+    @Suppress("DEPRECATION")
+    private fun visiblePermissionPackages(permission: String): List<PackageInfo> =
+        packageManager.getPackagesHoldingPermissions(arrayOf(permission), SensorPackageIdentity.flags()).filter {
+            packageManager.checkPermission(permission, it.packageName) == PackageManager.PERMISSION_GRANTED
         }
+
+    private fun describePermissionGrants(packages: List<PackageInfo>): String = packages.sortedBy { it.packageName }
+        .joinToString("\n\n", transform = SensorPackageIdentity::describe)
+        .ifEmpty { "Android reports no visible packages with this grant." }
 
     private fun showRemoteAccessPosture() {
         if (!isUnlocked()) return
