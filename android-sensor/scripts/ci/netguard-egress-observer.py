@@ -28,6 +28,7 @@ probes = {
     b"NETGUARD-UPSTREAM-REVOKED": "upstream-revoked",
     b"NETGUARD-UPSTREAM-REVOKED-PEER": "upstream-revoked-peer",
     b"NETGUARD-POLICY-REJECTED": "policy-rejected",
+    b"NETGUARD-POLICY-RECOVERED-NO-LEASE": "policy-recovered-no-lease",
 }
 with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as listener:
     listener.bind(("127.0.0.1", 51883))

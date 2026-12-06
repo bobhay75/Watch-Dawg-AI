@@ -412,6 +412,7 @@ class NetGuardProbeService : VpnService() {
     private fun closeRelaySocket() {
         relayEnabled = false
         relayUsesLease = false
+        relayLeaseStarted = false
         outbound.retireWhere { true }
     }
 
@@ -497,6 +498,7 @@ class NetGuardProbeService : VpnService() {
             "NETGUARD-SCREEN-OFF".encodeToByteArray(), "NETGUARD-SCREEN-OFF-PEER".encodeToByteArray(),
             "NETGUARD-UPSTREAM-REVOKED".encodeToByteArray(), "NETGUARD-UPSTREAM-REVOKED-PEER".encodeToByteArray(),
             "NETGUARD-POLICY-REJECTED".encodeToByteArray(),
+            "NETGUARD-POLICY-RECOVERED-NO-LEASE".encodeToByteArray(),
         )
         @JvmField @Volatile var lastDecision: String? = null
         @JvmField @Volatile var relayOversizedReplyDropped = false
