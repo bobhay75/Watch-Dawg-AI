@@ -14,7 +14,7 @@ android {
         versionCode = 5
         versionName = "0.3.1-survival-preview"
 
-        testInstrumentationRunner = "android.app.InstrumentationTestRunner"
+        testInstrumentationRunner = "android.test.InstrumentationTestRunner"
     }
 
     buildTypes {
