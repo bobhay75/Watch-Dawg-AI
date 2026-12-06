@@ -1,0 +1,79 @@
+package com.bobsome1.watchdawg.sensor
+
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class GateKeeperTest {
+    private var now = 1L
+    private var locked = false
+    private val gate = GateKeeper({ now }, { locked })
+
+    @Test
+    fun deniesByDefaultAndExpiresAtTheMonotonicDeadline() {
+        assertNull(gate.dashboardLease())
+        assertNull(gate.authorizeExport())
+        gate.credentialConfirmed()
+        val lease = checkNotNull(gate.dashboardLease())
+        now = lease.expiresAt - 1
+        assertNotNull(gate.dashboardLease())
+        now++
+        assertNull(gate.dashboardLease())
+        assertNull(gate.authorizeExport())
+    }
+
+    @Test
+    fun pickerCanUseOnlyOneExactExportWithoutKeepingDashboardOpen() {
+        gate.credentialConfirmed()
+        val dashboard = checkNotNull(gate.dashboardLease())
+        val export = checkNotNull(gate.authorizeExport())
+        gate.background(pickerPending = true)
+        assertNull(gate.dashboardLease())
+        assertFalse(gate.consumeExport(dashboard))
+        assertTrue(gate.consumeExport(export))
+        assertFalse(gate.consumeExport(export))
+    }
+
+    @Test
+    fun exportInheritsTheSessionDeadline() {
+        gate.credentialConfirmed()
+        val dashboard = checkNotNull(gate.dashboardLease())
+        now = dashboard.expiresAt - 1
+        val export = checkNotNull(gate.authorizeExport())
+        gate.background(pickerPending = true)
+        now = dashboard.expiresAt
+        assertFalse(gate.consumeExport(export))
+    }
+
+    @Test
+    fun lockingRevokesBothScopesAndUnlockDoesNotRestoreThem() {
+        gate.credentialConfirmed()
+        val export = checkNotNull(gate.authorizeExport())
+        locked = true
+        assertNull(gate.dashboardLease())
+        locked = false
+        assertFalse(gate.consumeExport(export))
+        assertNull(gate.dashboardLease())
+    }
+
+    @Test
+    fun ordinaryBackgroundingAndFreshInstancesRejectExistingExports() {
+        gate.credentialConfirmed()
+        val export = checkNotNull(gate.authorizeExport())
+        assertFalse(GateKeeper({ now }, { locked }).consumeExport(export))
+        gate.background(pickerPending = false)
+        assertFalse(gate.consumeExport(export))
+        assertNull(gate.dashboardLease())
+    }
+
+    @Test
+    fun aNewCredentialConfirmationInvalidatesThePreviousExport() {
+        gate.credentialConfirmed()
+        val old = checkNotNull(gate.authorizeExport())
+        gate.credentialConfirmed()
+        assertFalse(gate.consumeExport(old))
+        assertNotNull(gate.dashboardLease())
+    }
+}

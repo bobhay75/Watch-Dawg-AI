@@ -7,7 +7,10 @@ import android.app.AlertDialog
 import android.app.KeyguardManager
 import android.app.admin.DevicePolicyManager
 import android.content.ActivityNotFoundException
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -31,26 +34,45 @@ import java.util.concurrent.Executors
 class DeepSentinelActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private val expireSession = Runnable { lockDashboard() }
-    private var expiresAt = 0L
+    private val gateKeeper = GateKeeper(SystemClock::elapsedRealtime) {
+        getSystemService(KeyguardManager::class.java).isDeviceLocked
+    }
+    private val screenOff = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_SCREEN_OFF) lockDashboard()
+        }
+    }
     private var dashboardTaskInProgress = false
     private var pendingExport: PendingExport? = null
     private var evidenceDialog: AlertDialog? = null
 
-    private data class PendingExport(val bytes: ByteArray, val expiresAt: Long)
+    private data class PendingExport(val bytes: ByteArray, val lease: GateKeeper.Lease)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenOff, filter, RECEIVER_NOT_EXPORTED)
+        else registerReceiver(screenOff, filter)
     }
 
     override fun onResume() {
         super.onResume()
-        if (isUnlocked()) showDashboard() else lockDashboard()
+        if (isUnlocked()) showDashboard() else showLockedDashboard()
     }
 
     override fun onStop() {
-        lockDashboard()
+        gateKeeper.background(pendingExport != null)
+        showLockedDashboard()
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        unregisterReceiver(screenOff)
+        gateKeeper.revokeAll()
+        pendingExport = null
+        handler.removeCallbacks(expireSession)
+        super.onDestroy()
     }
 
     @Deprecated("The platform credential confirmation activity returns its result through this callback")
@@ -65,20 +87,24 @@ class DeepSentinelActivity : Activity() {
             }
         }
         if (requestCode == CONFIRM_CREDENTIAL && resultCode == RESULT_OK) {
-            expiresAt = SystemClock.elapsedRealtime() + SESSION_MILLIS
+            gateKeeper.credentialConfirmed()
             handler.removeCallbacks(expireSession)
-            handler.postDelayed(expireSession, SESSION_MILLIS)
+            handler.postDelayed(expireSession, GateKeeper.SESSION_MILLIS)
             showDashboard()
         }
     }
 
-    private fun isUnlocked() = SystemClock.elapsedRealtime() < expiresAt &&
-        !getSystemService(KeyguardManager::class.java).isDeviceLocked
+    private fun isUnlocked() = gateKeeper.dashboardLease() != null
 
     private fun lockDashboard() {
+        gateKeeper.revokeAll()
+        pendingExport = null
+        showLockedDashboard()
+    }
+
+    private fun showLockedDashboard() {
         handler.removeCallbacks(expireSession)
         dismissEvidenceDialog()
-        expiresAt = 0L
         val content = screen()
         content.heading("Deep Sentinel")
         content.line("Consumer preview. Confirm your Android screen lock to review security posture. " +
@@ -362,14 +388,17 @@ class DeepSentinelActivity : Activity() {
     }
 
     private fun <T> runDashboardTask(task: () -> T, finish: (T) -> Unit) {
-        if (!isUnlocked() || dashboardTaskInProgress) return
-        val session = expiresAt
+        if (dashboardTaskInProgress) return
+        val session = gateKeeper.dashboardLease() ?: return
         dashboardTaskInProgress = true
         dashboardExecutor.execute {
-            val result = runCatching { task() }
+            val result = runCatching {
+                check(gateKeeper.dashboardLease() === session)
+                task()
+            }
             runOnUiThread {
                 dashboardTaskInProgress = false
-                if (isDestroyed || !isUnlocked() || session != expiresAt) return@runOnUiThread
+                if (isDestroyed || gateKeeper.dashboardLease() !== session) return@runOnUiThread
                 result.fold(finish) { showMessage("Operation failed. Refresh and try again.") }
             }
         }
@@ -385,7 +414,8 @@ class DeepSentinelActivity : Activity() {
             .addCategory(Intent.CATEGORY_OPENABLE)
             .setType("application/json")
             .putExtra(Intent.EXTRA_TITLE, "deep-sentinel-evidence.json")
-        pendingExport = PendingExport(bytes, expiresAt)
+        val lease = gateKeeper.authorizeExport() ?: return
+        pendingExport = PendingExport(bytes, lease)
         try {
             startActivityForResult(intent, EXPORT_EVIDENCE)
         } catch (_: ActivityNotFoundException) {
@@ -398,16 +428,14 @@ class DeepSentinelActivity : Activity() {
     }
 
     private fun saveExport(export: PendingExport, destination: Uri) {
-        val keyguard = getSystemService(KeyguardManager::class.java)
-        if (destination.scheme != "content" || SystemClock.elapsedRealtime() >= export.expiresAt ||
-            keyguard.isDeviceLocked) {
+        if (destination.scheme != "content") {
             showMessage("Export expired or destination unavailable. Unlock and try again.")
             return
         }
         val resolver = contentResolver
         dashboardExecutor.execute {
             val result = runCatching {
-                check(SystemClock.elapsedRealtime() < export.expiresAt && !keyguard.isDeviceLocked)
+                check(gateKeeper.consumeExport(export.lease))
                 checkNotNull(resolver.openOutputStream(destination, "wt")).use { it.write(export.bytes) }
             }
             runOnUiThread {
@@ -459,6 +487,5 @@ class DeepSentinelActivity : Activity() {
         val dashboardExecutor = Executors.newSingleThreadExecutor()
         const val EXPORT_EVIDENCE = 2
         const val CONFIRM_CREDENTIAL = 1
-        const val SESSION_MILLIS = 60_000L
     }
 }
