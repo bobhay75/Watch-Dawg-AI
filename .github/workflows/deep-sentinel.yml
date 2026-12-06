@@ -92,7 +92,13 @@ jobs:
           target: google_apis
           arch: x86_64
           working-directory: android-sensor
-          script: gradle --no-daemon --stacktrace :app:connectedDebugAndroidTest
+          script: |
+            if ! gradle --no-daemon --stacktrace :app:connectedDebugAndroidTest; then
+              mkdir -p app/build/outputs/androidTest-results/connected
+              adb logcat -b crash -d -v threadtime \
+                > app/build/outputs/androidTest-results/connected/instrumentation-crash-log.txt || true
+              exit 1
+            fi
       - name: Upload Android instrumentation results
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
