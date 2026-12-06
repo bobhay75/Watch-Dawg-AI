@@ -85,14 +85,14 @@ class DeepSentinelActivity : Activity() {
     private var pendingVpnReview: NetGuardPolicyTrust.VpnPlan? = null
     private var pendingVpnDeadline = 0L
     private var pendingExport: PendingExport? = null
-    private var previousSubscriptionCounts: SubscriptionCounts? = null
+    private var previousSubscriptions: SignalGuardSubscriptions? = null
+    private var subscriptionObservation: Pair<SubscriptionManager, SubscriptionManager.OnSubscriptionsChangedListener>? = null
     private val previousLocationGrants = mutableMapOf<String, Set<String>>()
     private var evidenceDialog: AlertDialog? = null
 
     private enum class CredentialRequest { UNLOCK, RECOVER_DEADBOLT, INVALIDATED }
 
     private data class PendingExport(val bytes: ByteArray, val lease: GateKeeper.Lease)
-    private data class SubscriptionCounts(val active: Int, val embedded: Int?)
     private data class OutboundSample(val bytes: Long, val elapsedMillis: Long)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -124,12 +124,15 @@ class DeepSentinelActivity : Activity() {
     }
 
     private fun leaveDashboard() {
+        previousSubscriptions = null
         gateKeeper.background(pendingExport != null)
         showLockedDashboard()
     }
 
     override fun onDestroy() {
         stopDefaultNetworkObservation()
+        stopSubscriptionObservation()
+        previousSubscriptions = null
         unregisterReceiver(screenOff)
         gateKeeper.revokeAll()
         discardPendingExport()
@@ -186,6 +189,7 @@ class DeepSentinelActivity : Activity() {
 
     private fun lockDashboard() {
         pendingVpnReview = null
+        previousSubscriptions = null
         if (credentialRequest != null) {
             credentialRequest = CredentialRequest.INVALIDATED
         }
@@ -239,6 +243,7 @@ class DeepSentinelActivity : Activity() {
     private fun screen(): LinearLayout {
         clearCountdown()
         stopDefaultNetworkObservation()
+        stopSubscriptionObservation()
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(24), dp(20), dp(24))
@@ -1217,7 +1222,8 @@ class DeepSentinelActivity : Activity() {
                 content.line(result)
             }
             content.heading("SIM subscriptions")
-            content.line(readSubscriptionPosture())
+            val subscriptionStatus = content.line(readSubscriptionPosture())
+            observeSubscriptionChanges(subscriptionStatus, content)
             if (packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY) &&
                 checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED
             ) {
@@ -1256,9 +1262,40 @@ class DeepSentinelActivity : Activity() {
             .ifEmpty { "Android reports no visible enabled apps declaring a notification listener service." }
     }
 
+    @Suppress("DEPRECATION")
+    private fun observeSubscriptionChanges(label: TextView, content: LinearLayout) {
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY) ||
+            checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED
+        ) return
+        val manager = getSystemService(SubscriptionManager::class.java) ?: return
+        val listener = object : SubscriptionManager.OnSubscriptionsChangedListener() {
+            override fun onSubscriptionsChanged() {
+                if (subscriptionObservation?.second !== this || !isUnlocked() || !label.isAttachedToWindow) return
+                val updated = readSubscriptionPosture()
+                // The initial listener callback can repeat the just-rendered snapshot.
+                if (updated != label.text.toString().substringBefore('\n')) label.text = updated
+            }
+        }
+        subscriptionObservation = manager to listener
+        val registered = runCatching {
+            if (Build.VERSION.SDK_INT >= 30) manager.addOnSubscriptionsChangedListener(mainExecutor, listener)
+            else manager.addOnSubscriptionsChangedListener(listener)
+        }.isSuccess
+        if (!registered) {
+            stopSubscriptionObservation()
+            content.line("Unverified · Android could not subscribe to live updates")
+        }
+    }
+
+    private fun stopSubscriptionObservation() {
+        val (manager, listener) = subscriptionObservation ?: return
+        subscriptionObservation = null
+        runCatching { manager.removeOnSubscriptionsChangedListener(listener) }
+    }
+
     private fun readSubscriptionPosture(): String {
-        val previous = previousSubscriptionCounts
-        previousSubscriptionCounts = null
+        val previous = previousSubscriptions
+        previousSubscriptions = null
         if (!packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)) {
             return "Unsupported · Android does not report telephony support"
         }
@@ -1269,13 +1306,14 @@ class DeepSentinelActivity : Activity() {
             val subscriptions = getSystemService(SubscriptionManager::class.java)?.activeSubscriptionInfoList
                 ?: return@observe "Unverified · Android did not report subscriptions"
             val embedded = if (Build.VERSION.SDK_INT >= 28) subscriptions.count { it.isEmbedded } else null
-            val current = SubscriptionCounts(subscriptions.size, embedded)
-            previousSubscriptionCounts = current
-            val details = embedded?.let { ", including $it eSIM" }.orEmpty()
-            val change = if (previous != null && previous != current) {
-                "\nAndroid reports different counts since the last review."
-            } else ""
-            "Monitoring only · ${current.active} visible active subscriptions$details$change"
+            val assignments = subscriptions.map {
+                SignalGuardSubscriptions.Assignment(it.subscriptionId, it.simSlotIndex)
+            }.toSet().takeIf { values ->
+                values.size == subscriptions.size && values.all { it.subscriptionId >= 0 && it.slot >= 0 }
+            }
+            val current = SignalGuardSubscriptions(subscriptions.size, embedded, assignments)
+            previousSubscriptions = current
+            current.describe(previous)
         }
     }
 

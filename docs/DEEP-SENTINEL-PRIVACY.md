@@ -10,12 +10,13 @@ The dashboard can display the Android outbound byte counter for the Watch-Dawg
 UID since boot. This on-demand snapshot contains no destinations or packet
 contents and is excluded from the evidence journal and exports.
 
-Optional Android phone state permission enables an on-demand active SIM
-subscription count, including the eSIM count where Android exposes it. Deep
-Sentinel reads no phone numbers or SIM identifiers. The dashboard keeps the
-previous counts in memory while the activity exists to indicate differences
-between successful reviews. Evidence storage and exports exclude the counts.
-Revoke access in Android app permissions.
+Optional Android phone state permission enables active subscription counts and
+assignment comparisons, including eSIM counts where Android exposes them. While
+the communication review is visible and unlocked, Android subscription changes
+can refresh the view. Watch-Dawg compares Android-assigned subscription
+references and slot numbers in memory. It reads no phone numbers or ICCIDs.
+The references, slot numbers, and counts are excluded from the evidence journal
+and exports. Revoke access in Android app permissions.
 
 ## Local records and retention
 
