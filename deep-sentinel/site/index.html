@@ -16,6 +16,17 @@
       --accent: #a5d8f3;
       --line: #41515d;
     }
+    @media (prefers-color-scheme: light) {
+      :root {
+        color-scheme: light;
+        --background: #f6f8fa;
+        --surface: #eaf0f4;
+        --text: #18252d;
+        --muted: #3b505e;
+        --accent: #07547a;
+        --line: #b9c8d2;
+      }
+    }
     * { box-sizing: border-box; }
     body {
       margin: 0;
@@ -72,11 +83,12 @@
       <div class="edition-list">
         <article>
           <h3>Consumer · In development</h3>
-          <p>The native dashboard reviews Android-reported permission grants, accessibility services, device administrators, and default communication apps. The preview includes owner-triggered encrypted evidence and a signed export.</p>
+          <p>Unlock the dashboard with your Android screen lock to review permission grants, accessibility services, device administrators, and default phone and messaging apps. Record encrypted posture evidence locally and export a signed copy when needed. Local review requires no cloud account.</p>
+          <p>The dashboard displays Android’s default network and Watch-Dawg’s own outbound byte total. These observations do not filter traffic.</p>
         </article>
         <article>
           <h3>Managed · Test preview</h3>
-          <p>A separate test build offers camera and screen-capture restrictions when enrolled as Android device owner. An Android credential is required to apply or clear these restrictions. Physical-device validation is pending.</p>
+          <p>A separate test build can apply and clear camera and screen-capture restrictions on an enrolled Android device. Android 15 emulator tests verified the device-owner controls and credential confirmation. Physical-device validation is pending.</p>
         </article>
         <article>
           <h3>Hardened · Unsupported</h3>
@@ -87,7 +99,7 @@
     </section>
     <section id="availability" aria-labelledby="availability-title">
       <h2 id="availability-title">Release availability</h2>
-      <p>Production downloads, supported Android versions, and release checksums will appear after device validation and signing. The development build targets Android 15 and requires Android 8.0 or later and a configured device credential.</p>
+      <p>Production downloads and SHA-256 checksums will appear after device validation and signing. The development build targets Android 15, declares Android 8.0 as its minimum, and requires a configured device credential to open the dashboard. The final supported Android versions depend on acceptance testing.</p>
       <a href="https://github.com/bobhay75/Watch-Dawg-AI/pull/38">Follow development on GitHub</a>
     </section>
     <section id="privacy" aria-labelledby="privacy-title">
@@ -97,6 +109,7 @@
       <nav aria-label="Preview documentation">
         <a href="https://github.com/bobhay75/Watch-Dawg-AI/tree/deep-sentinel-v1/deep-sentinel#android-dashboard-preview">Read the preview guide</a>
         <a href="https://github.com/bobhay75/Watch-Dawg-AI/blob/deep-sentinel-v1/docs/DEEP-SENTINEL-PRIVACY.md">Read the privacy policy</a>
+        <a href="https://github.com/bobhay75/Watch-Dawg-AI/blob/deep-sentinel-v1/docs/DEEP-SENTINEL-SECURITY-ARCHITECTURE.md">Read the security architecture</a>
       </nav>
     </section>
     <section id="support" aria-labelledby="support-title">
