@@ -22,7 +22,6 @@ import android.system.OsConstants
 import android.system.StructPollfd
 import java.net.DatagramPacket
 import java.net.DatagramSocket
-import java.net.InetAddress
 import java.net.SocketException
 import java.net.SocketTimeoutException
 
@@ -206,15 +205,9 @@ class NetGuardProbeService : VpnService() {
             expireRelayIfNeeded()
             if (!relayEnabled || gate.inspect(frame, length).flow != flow) return
             val protectedSocket = outbound.acquire(flow) {
-                DatagramSocket().also {
-                    try {
-                        check(protect(it)) { "Could not protect fixture socket" }
-                        it.connect(if (ipv6) ipv6Loopback else ipv4Host, RELAY_PORT)
-                        it.soTimeout = 350
-                    } catch (error: Exception) {
-                        it.close()
-                        throw error
-                    }
+                val peer = if (ipv6) relayIpv6Peer else relayDestination
+                checkNotNull(NetGuardUdpTransport.open(peer, 350, ::protect)) {
+                    "Could not protect fixture socket"
                 }
             } ?: return
             protectedSocket.send(DatagramPacket(payload, payload.size))
@@ -362,8 +355,7 @@ class NetGuardProbeService : VpnService() {
         private const val RELAY_SOURCE = "198.18.0.1"
         private val relayDestination = NetGuardDestination(4, RELAY_HOST, 17, RELAY_PORT)
         private val relayIpv6HostAddress = checkNotNull(NetGuardIpLiteral.parse(RELAY_IPV6, 6)).hostAddress
-        private val ipv4Host = InetAddress.getByAddress(byteArrayOf(10, 0, 2, 2))
-        private val ipv6Loopback = InetAddress.getByAddress(ByteArray(16).apply { this[15] = 1 })
+        private val relayIpv6Peer = NetGuardDestination(6, "::1", 17, RELAY_PORT)
         private const val CHANNEL = "netguard-authorization-test"
         const val LEASE_MILLIS = 5500L
         private const val MAX_RELAY_FLOWS = 2

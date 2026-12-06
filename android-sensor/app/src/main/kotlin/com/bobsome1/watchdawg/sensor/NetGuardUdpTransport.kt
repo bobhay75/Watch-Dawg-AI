@@ -1,0 +1,29 @@
+package com.bobsome1.watchdawg.sensor
+
+import java.net.DatagramSocket
+import java.net.InetSocketAddress
+
+/** Opens a single peer socket with the VPN exemption applied before bind or connect. */
+internal object NetGuardUdpTransport {
+    fun open(
+        destination: NetGuardDestination,
+        timeoutMillis: Int,
+        protect: (DatagramSocket) -> Boolean,
+    ): DatagramSocket? {
+        if (destination.protocolNumber != 17 || destination.port !in 1..65535 || timeoutMillis <= 0) return null
+        val address = NetGuardIpLiteral.parse(destination.address, destination.ipVersion) ?: return null
+        val socket = DatagramSocket(null)
+        try {
+            if (!protect(socket)) {
+                socket.close()
+                return null
+            }
+            socket.soTimeout = timeoutMillis
+            socket.connect(InetSocketAddress(address, destination.port))
+            return socket
+        } catch (error: Exception) {
+            socket.close()
+            throw error
+        }
+    }
+}
