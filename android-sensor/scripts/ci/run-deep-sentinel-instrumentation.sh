@@ -210,13 +210,14 @@ if [ "$result" -eq 0 ]; then
     fi
     if [ ! -f "$fixture_dir/owner-vpn-udp" ] || [ ! -f "$fixture_dir/owner-vpn-recovered" ] ||
        [ ! -f "$fixture_dir/owner-vpn-dashboard-probe" ] ||
+       [ ! -f "$fixture_dir/owner-vpn-parallel-udp" ] ||
        [ -f "$fixture_dir/owner-vpn-dashboard-denied-leak" ] ||
        [ -f "$fixture_dir/owner-vpn-deadbolt" ] || [ -f "$fixture_dir/owner-vpn-upstream-lost" ] ||
        [ -f "$fixture_dir/owner-vpn-upstream-restored" ]; then
       echo "The host did not observe the expected owner VPN, Deadbolt, and upstream behavior." >&2
       result=1
     else
-      printf 'Owner VPN UDP observed from the dashboard, before Deadbolt and after recovery. No UDP on the denied dashboard test port or after Deadbolt, Wi-Fi loss, or Wi-Fi replacement.\n' \
+      printf 'Owner VPN UDP observed from the dashboard, on two parallel flows, before Deadbolt and after recovery. No UDP on the denied dashboard test port or after Deadbolt, Wi-Fi loss, or Wi-Fi replacement.\n' \
         > "$results_dir/netguard-owner-host.txt"
     fi
     if [ ! -f "$fixture_dir/owner-dns-approved" ] || [ ! -f "$fixture_dir/owner-dns-mismatched" ] ||

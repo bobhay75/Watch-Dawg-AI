@@ -102,8 +102,19 @@ with (
     Thread(target=observe_owner_dns, args=(dns_listener,), daemon=True).start()
     Thread(target=observe_tcp, args=(tcp_listener,), daemon=True).start()
     (result_dir / "ready").touch()
+    parallel = {}
     while True:
         packet, peer = listener.recvfrom(65)
+        if len(packet) in (38, 39) and packet[0] == 0:
+            now = monotonic()
+            parallel = {size: entry for size, entry in parallel.items() if now - entry[2] < 0.3}
+            parallel[len(packet)] = (packet, peer, now)
+            if len(parallel) == 2 and len({entry[1] for entry in parallel.values()}) == 2:
+                for payload, address, _ in parallel.values():
+                    listener.sendto(payload, address)
+                (result_dir / "owner-vpn-parallel-udp").touch()
+                parallel.clear()
+            continue
         binary_phase = {
             32: "binary-udp",
             33: "owner-vpn-udp",

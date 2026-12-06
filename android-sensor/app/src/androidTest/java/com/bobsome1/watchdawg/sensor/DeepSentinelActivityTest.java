@@ -707,6 +707,7 @@ public final class DeepSentinelActivityTest
             Network vpn = connectivity.getActiveNetwork();
             assertNotNull(vpn);
             verifyOwnerVpnDns(vpn);
+            verifyParallelOwnerExchanges(vpn);
             try (DatagramSocket client = new DatagramSocket()) {
                 vpn.bindSocket(client);
                 client.connect(InetAddress.getByName("10.0.2.2"), 51883);
@@ -782,6 +783,35 @@ public final class DeepSentinelActivityTest
             }
             runShell(ui, "cmd appops set --user 0 " + activity.getPackageName() + " ACTIVATE_VPN default");
         }
+    }
+
+    private void verifyParallelOwnerExchanges(Network vpn) throws Exception {
+        InetAddress host = InetAddress.getByName("10.0.2.2");
+        try (DatagramSocket first = new DatagramSocket(); DatagramSocket second = new DatagramSocket()) {
+            for (DatagramSocket client : Arrays.asList(first, second)) {
+                vpn.bindSocket(client);
+                client.connect(host, 51883);
+                client.setSoTimeout(1500);
+            }
+            byte[] firstPayload = new byte[38];
+            byte[] secondPayload = new byte[39];
+            java.security.SecureRandom random = new java.security.SecureRandom();
+            random.nextBytes(firstPayload);
+            random.nextBytes(secondPayload);
+            firstPayload[0] = 0;
+            secondPayload[0] = 0;
+            first.send(new DatagramPacket(firstPayload, firstPayload.length));
+            second.send(new DatagramPacket(secondPayload, secondPayload.length));
+            assertOwnerEcho(first, firstPayload);
+            assertOwnerEcho(second, secondPayload);
+        }
+    }
+
+    private static void assertOwnerEcho(DatagramSocket socket, byte[] expected) throws Exception {
+        DatagramPacket reply = new DatagramPacket(new byte[64], 64);
+        socket.receive(reply);
+        assertTrue("The independent host releases both replies only after receiving both parallel probes",
+                Arrays.equals(expected, Arrays.copyOf(reply.getData(), reply.getLength())));
     }
 
     private void verifyOwnerVpnWifiLoss(ConnectivityManager connectivity, UiAutomation ui,
