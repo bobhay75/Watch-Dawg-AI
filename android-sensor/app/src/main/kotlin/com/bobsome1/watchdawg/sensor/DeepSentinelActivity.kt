@@ -43,8 +43,11 @@ class DeepSentinelActivity : Activity() {
         }
     }
     private var dashboardTaskInProgress = false
+    private var credentialRequest: CredentialRequest? = null
     private var pendingExport: PendingExport? = null
     private var evidenceDialog: AlertDialog? = null
+
+    private enum class CredentialRequest { PENDING, INVALIDATED }
 
     private data class PendingExport(val bytes: ByteArray, val lease: GateKeeper.Lease)
 
@@ -86,17 +89,24 @@ class DeepSentinelActivity : Activity() {
                 saveExport(export, destination)
             }
         }
-        if (requestCode == CONFIRM_CREDENTIAL && resultCode == RESULT_OK) {
-            gateKeeper.credentialConfirmed()
-            handler.removeCallbacks(expireSession)
-            handler.postDelayed(expireSession, GateKeeper.SESSION_MILLIS)
-            showDashboard()
+        if (requestCode == CONFIRM_CREDENTIAL) {
+            val request = credentialRequest
+            credentialRequest = null
+            if (request == CredentialRequest.PENDING && resultCode == RESULT_OK) {
+                gateKeeper.credentialConfirmed()
+                handler.removeCallbacks(expireSession)
+                handler.postDelayed(expireSession, GateKeeper.SESSION_MILLIS)
+                showDashboard()
+            }
         }
     }
 
     private fun isUnlocked() = gateKeeper.dashboardLease() != null
 
     private fun lockDashboard() {
+        if (credentialRequest == CredentialRequest.PENDING) {
+            credentialRequest = CredentialRequest.INVALIDATED
+        }
         gateKeeper.revokeAll()
         pendingExport = null
         showLockedDashboard()
@@ -114,6 +124,7 @@ class DeepSentinelActivity : Activity() {
 
     @Suppress("DEPRECATION")
     private fun confirmCredential() {
+        if (credentialRequest != null) return
         val intent = getSystemService(KeyguardManager::class.java)
             .createConfirmDeviceCredentialIntent("Deep Sentinel", "Review this device’s security posture")
         if (intent == null) {
@@ -121,11 +132,14 @@ class DeepSentinelActivity : Activity() {
             openSettings(Settings.ACTION_SECURITY_SETTINGS)
             return
         }
+        credentialRequest = CredentialRequest.PENDING
         try {
             startActivityForResult(intent, CONFIRM_CREDENTIAL)
         } catch (_: ActivityNotFoundException) {
+            credentialRequest = null
             showMessage("Android credential confirmation unavailable")
         } catch (_: SecurityException) {
+            credentialRequest = null
             showMessage("Android denied access to credential confirmation")
         }
     }
