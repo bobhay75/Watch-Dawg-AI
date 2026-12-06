@@ -621,6 +621,7 @@ public final class DeepSentinelActivityTest
             runShell(ui, "settings put secure accessibility_enabled 1");
             await("The enabled fixture must appear without reopening the review",
                     () -> dashboardHasTextContaining(activity, "FixtureAccessibilityService"));
+            awaitDashboardText(activity, "Android-reported service changes · 1 added, 0 removed");
         } finally {
             if (services.equals("null")) runShell(ui, "settings delete secure enabled_accessibility_services");
             else runShell(ui, "settings put secure enabled_accessibility_services ''");
@@ -629,6 +630,7 @@ public final class DeepSentinelActivityTest
         }
         await("The disabled fixture must disappear without reopening the review",
                 () -> !dashboardHasTextContaining(activity, "FixtureAccessibilityService"));
+        awaitDashboardText(activity, "Android-reported service changes · 0 added, 1 removed");
     }
 
     private void verifyLiveDebuggingSetting(DeepSentinelActivity activity, UiAutomation ui) throws Exception {
