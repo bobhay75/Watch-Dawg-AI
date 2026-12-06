@@ -80,6 +80,30 @@ class NetGuardUdpTransportTest {
     }
 
     @Test
+    fun sendsAndReceivesOnTheExactIpv6LoopbackPeer() {
+        val ipv6 = NetGuardDestination(6, "::1", 17, 5300)
+        val address = checkNotNull(NetGuardIpLiteral.parse(ipv6.address, ipv6.ipVersion))
+        DatagramSocket(0, address).use { peer ->
+            peer.soTimeout = 1000
+            val target = ipv6.copy(port = peer.localPort)
+            val socket = checkNotNull(NetGuardUdpTransport.open(target, 1000) {
+                assertFalse(it.isBound)
+                true
+            })
+            socket.use {
+                assertEquals(InetSocketAddress(address, peer.localPort), it.remoteSocketAddress)
+                val payload = byteArrayOf(4, 5, 6)
+                it.send(DatagramPacket(payload, payload.size))
+                val inbound = DatagramPacket(ByteArray(payload.size + 1), payload.size + 1)
+                peer.receive(inbound)
+                assertArrayEquals(payload, inbound.data.copyOf(inbound.length))
+                peer.send(DatagramPacket(payload, payload.size, inbound.socketAddress))
+                assertArrayEquals(payload, NetGuardUdpTransport.receive(it, payload.size))
+            }
+        }
+    }
+
+    @Test
     fun dropsOversizedRepliesInsteadOfReturningTheValidPrefix() {
         val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
         DatagramSocket(0, loopback).use { peer ->
