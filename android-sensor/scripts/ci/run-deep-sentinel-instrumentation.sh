@@ -32,7 +32,8 @@ adb logcat -c
 dashboard_test=com.bobsome1.watchdawg.sensor.DeepSentinelActivityTest
 timeout --kill-after=20s 8m gradle --no-daemon --stacktrace --continue "-PnetGuardFixtureAar=$fixture_aar" \
   -PdeepSentinelExcludeCredentialFixture \
-  :netguard-fixture:installCompetitor :netguard-fixture:assembleManagedVpn :app:connectedDebugAndroidTest :netguard-fixture:connectedDebugAndroidTest
+  :netguard-fixture:lintDebug :netguard-fixture:installCompetitor :netguard-fixture:assembleManagedVpn \
+  :app:connectedDebugAndroidTest :netguard-fixture:connectedDebugAndroidTest
 result=$?
 for phase in forwarded dns-ipv4 leased leased-peer survivor tcp-host-forwarded tcp-host-closed; do
   observed=no

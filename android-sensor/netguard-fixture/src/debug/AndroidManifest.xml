@@ -1,9 +1,15 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <application android:testOnly="true">
         <activity android:name=".FixtureCaptureActivity" android:exported="false" />
+        <!-- Lint also checks this overlay before manifest merge. -->
+        <service android:name=".FixtureVpnService" android:foregroundServiceType="specialUse"
+            tools:replace="android:foregroundServiceType" />
+        <service android:name=".FixtureVpnWorkerService" android:foregroundServiceType="specialUse"
+            tools:replace="android:foregroundServiceType" />
         <service
             android:name=".FixtureNotificationListener"
             android:exported="true"
