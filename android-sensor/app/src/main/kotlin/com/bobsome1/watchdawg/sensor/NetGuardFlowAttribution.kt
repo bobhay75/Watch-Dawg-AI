@@ -87,7 +87,7 @@ internal object NetGuardFlowAttribution {
     private const val UDP = 17
 }
 
-/** Android-backed tuple ownership and installed signer lookup; call only from the active VpnService. */
+/** Installed signer lookup also supports preflight. Tuple ownership requires an active VpnService. */
 internal class AndroidNetGuardIdentitySource(
     private val connectivity: ConnectivityManager,
     private val packages: PackageManager,

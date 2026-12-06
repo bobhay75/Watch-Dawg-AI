@@ -401,7 +401,16 @@ class DeepSentinelActivity : Activity() {
         val trust = NetGuardPolicyTrust(applicationContext)
         runDashboardTask({
             val enrolled = trust.read()
-            enrolled to enrolled?.let { runCatching { trust.stagedRevision() } }
+            enrolled to enrolled?.let {
+                runCatching {
+                    trust.loadStagedPolicy()?.let { policy ->
+                        val identity = AndroidNetGuardIdentitySource(
+                            getSystemService(ConnectivityManager::class.java), packageManager
+                        )
+                        policy.acceptedSignedRevision() to policy.tunnelScope(identity)
+                    }
+                }
+            }
         }) { (enrolled, staged) ->
             val content = dashboardScreen("NetGuard policy signer")
             content.line("Save the public key used to verify signed network rules. Outbound filtering is unavailable in this build.")
@@ -409,9 +418,19 @@ class DeepSentinelActivity : Activity() {
                 content.line("Signer SHA-256\n${enrolled.fingerprint}")
                 content.line("Minimum policy revision ${enrolled.minimumRevision}")
                 content.line(staged?.fold(
-                    onSuccess = { revision -> if (revision == null) "No signed policy staged" else "Verified staged policy revision $revision" },
+                    onSuccess = { policy ->
+                        if (policy == null) "No signed policy staged"
+                        else "Verified staged policy revision ${policy.first}"
+                    },
                     onFailure = { "Error · Staged policy could not be verified" }
                 ) ?: "No signed policy staged")
+                staged?.getOrNull()?.let { (_, scope) ->
+                    content.line(if (scope == null) {
+                        "VPN scope unavailable · Check Android support, installed app identities and destination rules."
+                    } else {
+                        "Staged VPN scope · ${scope.packages.size} apps and ${scope.routes.size} destination addresses. Filtering is inactive."
+                    })
+                }
                 content.button("Import signed NetGuard rules") { showNetGuardPolicyImport(trust, enrolled) }
                 if (staged?.isSuccess == true && staged.getOrNull() == null) {
                     content.button("Replace signer before importing rules") { showNetGuardPolicyTrust(replacing = true) }

@@ -543,6 +543,8 @@ public final class DeepSentinelActivityTest
             tapDashboardButton(activity, "Review policy import");
             clickDialogButton(ui, "Import policy");
             awaitDashboardText(activity, "Verified staged policy revision 42");
+            awaitDashboardText(activity,
+                    "VPN scope unavailable · Check Android support, installed app identities and destination rules.");
             assertEquals(Long.valueOf(42L), trust.stagedRevision());
             tapDashboardButton(activity, "Return to network activity");
         } finally {
