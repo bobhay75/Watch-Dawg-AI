@@ -73,7 +73,7 @@ class DeepSentinelActivity : Activity() {
     override fun onDestroy() {
         unregisterReceiver(screenOff)
         gateKeeper.revokeAll()
-        pendingExport = null
+        discardPendingExport()
         handler.removeCallbacks(expireSession)
         super.onDestroy()
     }
@@ -87,6 +87,8 @@ class DeepSentinelActivity : Activity() {
             val destination = data?.data
             if (resultCode == RESULT_OK && destination != null && export != null) {
                 saveExport(export, destination)
+            } else {
+                export?.bytes?.fill(0)
             }
         }
         if (requestCode == CONFIRM_CREDENTIAL) {
@@ -108,7 +110,7 @@ class DeepSentinelActivity : Activity() {
             credentialRequest = CredentialRequest.INVALIDATED
         }
         gateKeeper.revokeAll()
-        pendingExport = null
+        discardPendingExport()
         showLockedDashboard()
     }
 
@@ -163,6 +165,7 @@ class DeepSentinelActivity : Activity() {
         }
         val content = screen()
         content.heading("Deep Sentinel")
+        content.button("Lock dashboard") { lockDashboard() }
         content.line("Consumer preview. The observations below come from this Android user. " +
             "The dashboard reads settings when opened or refreshed. BlackBox records only on request.")
         content.heading("Android security posture")
@@ -181,7 +184,6 @@ class DeepSentinelActivity : Activity() {
         content.button("Review remote-access posture") { showRemoteAccessPosture() }
         content.button("Review default communication apps") { showCommunicationPosture() }
         content.button("Refresh security posture") { showDashboard() }
-        content.button("Lock dashboard") { lockDashboard() }
         content.button("Open Android accessibility settings") {
             openSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS)
         }
@@ -430,29 +432,43 @@ class DeepSentinelActivity : Activity() {
             .addCategory(Intent.CATEGORY_OPENABLE)
             .setType("application/json")
             .putExtra(Intent.EXTRA_TITLE, "deep-sentinel-evidence.json")
-        val lease = gateKeeper.authorizeExport() ?: return
+        val lease = if (pendingExport == null) gateKeeper.authorizeExport() else null
+        if (lease == null) {
+            bytes.fill(0)
+            return
+        }
         pendingExport = PendingExport(bytes, lease)
         try {
             startActivityForResult(intent, EXPORT_EVIDENCE)
         } catch (_: ActivityNotFoundException) {
-            pendingExport = null
+            discardPendingExport()
             showMessage("No Android file provider is available.")
         } catch (_: SecurityException) {
-            pendingExport = null
+            discardPendingExport()
             showMessage("Android denied access to the export picker.")
         }
     }
 
+    private fun discardPendingExport() {
+        pendingExport?.bytes?.fill(0)
+        pendingExport = null
+    }
+
     private fun saveExport(export: PendingExport, destination: Uri) {
         if (destination.scheme != "content") {
+            export.bytes.fill(0)
             showMessage("Export expired or destination unavailable. Unlock and try again.")
             return
         }
         val resolver = contentResolver
         dashboardExecutor.execute {
             val result = runCatching {
-                check(gateKeeper.consumeExport(export.lease))
-                checkNotNull(resolver.openOutputStream(destination, "wt")).use { it.write(export.bytes) }
+                try {
+                    check(gateKeeper.consumeExport(export.lease))
+                    checkNotNull(resolver.openOutputStream(destination, "wt")).use { it.write(export.bytes) }
+                } finally {
+                    export.bytes.fill(0)
+                }
             }
             runOnUiThread {
                 if (!isDestroyed) showMessage(if (result.isSuccess) "Signed evidence exported" else "Export failed")
