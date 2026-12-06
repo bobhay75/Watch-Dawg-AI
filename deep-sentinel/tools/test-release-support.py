@@ -127,6 +127,17 @@ class PixelEvidenceTest(unittest.TestCase):
                     preflight.main()
             properties.pop("ro.boot.qemu")
 
+            def updating_adb(serial, *args):
+                nonlocal installed
+                result = mock_adb(serial, *args)
+                if args[0] == "pull":
+                    installed = "/data/app/replacement/base.apk"
+                return result
+
+            with patch.object(preflight, "adb", side_effect=updating_adb), patch("sys.argv", arguments):
+                with self.assertRaisesRegex(SystemExit, "installed package changed"):
+                    preflight.main()
+
             output = io.StringIO()
             with patch.object(preflight, "adb", side_effect=mock_adb), patch("sys.argv", arguments), redirect_stdout(output):
                 preflight.main()

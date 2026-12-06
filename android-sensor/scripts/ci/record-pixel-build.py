@@ -51,7 +51,8 @@ def main():
     for flag in ("ro.boot.qemu", "ro.kernel.qemu"):
         if adb(args.serial, "shell", "getprop", flag) not in {"", "0"}:
             raise SystemExit("Emulator evidence cannot satisfy this preflight")
-    package_paths = adb(args.serial, "shell", "pm", "path", "--user", "0", package).splitlines()
+    package_path_command = ("shell", "pm", "path", "--user", "0", package)
+    package_paths = adb(args.serial, *package_path_command).splitlines()
     if len(package_paths) != 1 or not package_paths[0].startswith("package:"):
         raise SystemExit("Expected one base APK installed for the primary Android user")
     installed = package_paths[0].removeprefix("package:")
@@ -71,7 +72,7 @@ def main():
     # Some Android builds do not ship getconf. Preserve that as unavailable evidence.
     page_size = adb(args.serial, "shell", "getconf PAGE_SIZE 2>/dev/null || true")
 
-    print(json.dumps({
+    record = {
         "schema": "watchdawg.pixel-build-preflight.v1",
         "scope": "device_and_installed_artifact",
         "model": model,
@@ -88,7 +89,10 @@ def main():
         "package": package,
         "installed_apk_sha256": expected_hash,
         "independent_apk_checksum_checked": args.expected_sha256 is not None,
-    }, indent=2))
+    }
+    if adb(args.serial, *package_path_command).splitlines() != package_paths:
+        raise SystemExit("The installed package changed during preflight")
+    print(json.dumps(record, indent=2))
 
 
 if __name__ == "__main__":
