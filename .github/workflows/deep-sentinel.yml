@@ -65,6 +65,16 @@ jobs:
             fi
           done
           exit 1
+      - name: Verify release APK excludes the debug VPN probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          aapt=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name aapt | sort -V | tail -n 1)
+          manifest=$("$aapt" dump xmltree +            android-sensor/app/build/outputs/apk/release/app-release-unsigned.apk AndroidManifest.xml)
+          if grep -Fq 'NetGuardProbeService' <<< "$manifest"; then
+            echo '::error::The emulator-only NetGuard probe is present in the release variant.'
+            exit 1
+          fi
       - name: Scan release dependencies and tracked source
         shell: bash
         run: |
