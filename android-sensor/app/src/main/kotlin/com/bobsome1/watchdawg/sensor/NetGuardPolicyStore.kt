@@ -5,28 +5,43 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.LinkOption
 
 /** The VPN controller owns one instance and one policy engine for this app-private file. */
-internal class NetGuardPolicyStore(file: File, private val policy: NetGuardPolicy) {
-    private val file = AtomicFile(file)
-    private var restoreAttempted = false
+internal class NetGuardPolicyStore(private val base: File, private val policy: NetGuardPolicy) {
+    private val file = AtomicFile(base)
+    private enum class State { UNREAD, EMPTY, LOADED, UNAVAILABLE }
+    private var state = State.UNREAD
 
     @Synchronized
     fun restore(): Boolean {
-        restoreAttempted = true
-        val snapshot = read() ?: return false
-        return policy.installEncodedSignedRules(snapshot.payload, snapshot.signature)
+        if (state == State.UNREAD) {
+            val snapshot = read()
+            state = when {
+                snapshot != null && policy.installEncodedSignedRules(snapshot.payload, snapshot.signature) -> State.LOADED
+                snapshot == null && confirmedAbsent() -> State.EMPTY
+                else -> State.UNAVAILABLE
+            }
+        }
+        return state == State.LOADED
     }
 
     @Synchronized
     fun install(payload: ByteArray, signature: ByteArray): Boolean {
-        if (!restoreAttempted) restore()
+        restore()
+        if (state == State.UNAVAILABLE) return false
         return policy.installEncodedSignedRules(payload, signature) { verifiedPayload, verifiedSignature ->
             val committed = write(verifiedPayload, verifiedSignature)
-            if (!committed) restoreAttempted = false
+            state = if (committed) State.LOADED else State.UNAVAILABLE
             committed
         }
     }
+
+    private fun confirmedAbsent(): Boolean =
+        listOf(base, File(base.path + ".bak"), File(base.path + ".new")).all {
+            Files.notExists(it.toPath(), LinkOption.NOFOLLOW_LINKS)
+        }
 
     private data class Snapshot(val payload: ByteArray, val signature: ByteArray)
 

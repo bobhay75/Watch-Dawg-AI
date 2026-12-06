@@ -159,6 +159,7 @@ public final class DeepSentinelActivityTest
             NetGuardPolicy writer = new NetGuardPolicy(() -> 100L, 1000L, keys.getPublic(), 2L);
             NetGuardPolicyStore unavailable = new NetGuardPolicyStore(new File(checkpoint, "unwritable"), writer);
             assertFalse(unavailable.install(canonical, signPolicyBytes(keys, canonical)));
+            assertTrue(checkpoint.delete());
             NetGuardPolicyStore store = new NetGuardPolicyStore(checkpoint, writer);
             assertTrue(store.install(canonical, signPolicyBytes(keys, canonical)));
             assertFalse(store.install(canonical, new byte[] { 1 }));
@@ -181,8 +182,13 @@ public final class DeepSentinelActivityTest
                 corrupt.seek(last);
                 corrupt.write(original ^ 1);
             }
-            NetGuardPolicy tampered = new NetGuardPolicy(() -> 100L, 1000L, keys.getPublic(), 2L);
-            assertFalse(new NetGuardPolicyStore(checkpoint, tampered).restore());
+            NetGuardPolicy tampered = new NetGuardPolicy(() -> 100L, 1000L, keys.getPublic(), 1L);
+            NetGuardPolicyStore damaged = new NetGuardPolicyStore(checkpoint, tampered);
+            assertFalse(damaged.restore());
+            byte[] damagedBytes = java.nio.file.Files.readAllBytes(checkpoint.toPath());
+            assertFalse("An invalid stored signature must prevent installing an older policy",
+                    damaged.install(older, signPolicyBytes(keys, older)));
+            assertTrue(java.util.Arrays.equals(damagedBytes, java.nio.file.Files.readAllBytes(checkpoint.toPath())));
         } finally {
             new android.util.AtomicFile(checkpoint).delete();
         }

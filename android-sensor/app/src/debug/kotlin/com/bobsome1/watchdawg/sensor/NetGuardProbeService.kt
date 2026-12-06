@@ -114,6 +114,7 @@ class NetGuardProbeService : VpnService() {
             val policy = NetGuardPolicy(SystemClock::elapsedRealtime, trustedPolicyKey = keys.public)
             this.policy = policy
             val checkpoint = File.createTempFile("netguard-fixture-policy-", ".snapshot", cacheDir)
+            check(checkpoint.delete())
             fixturePolicyFile = checkpoint
             fixturePolicyStore = NetGuardPolicyStore(checkpoint, policy)
             val ownApp = checkNotNull(identity.identityForUid(Process.myUid()))
