@@ -14,6 +14,8 @@
 - The local workspace was initially empty; the repository was cloned to the task workspace on `deep-sentinel-v1`. No uncommitted changes were present before this work.
 - No Android SDK, Gradle executable/wrapper, `adb`, or attached Pixel device is available in this environment. Android build, instrumentation, physical-device, signing, and production release claims are therefore unavailable at this stage.
 - No changes have been made to `main`, public hosting, production services, release tags, or signing configuration.
+- First implementation milestone is published to the PR branch as `126628e8c211b6d39f02009b7eb8b7914b48704b`. Local Git push was unavailable because no CLI credential is configured; the same tree was published with the connected GitHub Git-data API after verifying the expected branch head.
+- On that commit, GitHub Actions `reference-tests`, `node`, `python`, `evidence`, and repository `test` checks completed successfully. Repository `operations-recovery` and `backend-integration` checks were still running at the last check. These are repository-wide checks, not Android enforcement validation.
 
 ## Completed in this work session
 
@@ -26,8 +28,10 @@
 7. Rewrote the Deep Sentinel README to state current limitations and separate Consumer, Managed, and Hardened expectations.
 8. Ran the updated Deep Sentinel suite: **15 passed, 0 failed** (including the new correlation tests).
 9. Re-ran the repository Node test command after the changes: **58 passed, 0 failed**; `git diff --check` passed.
+10. Published the validated files to PR #38 at commit `126628e8c211b6d39f02009b7eb8b7914b48704b`; the PR remains open and draft.
+11. Added an Android regression job to the Deep Sentinel workflow. It will run existing Android unit tests, lint, and debug assembly on the next PR commit; no Android checks have run yet.
 
-The new correlation tests passed locally. GitHub Actions has not yet run the new workflow, and this milestone has not yet been committed. No native capability is implemented by these reference modules.
+The new correlation tests and CI workflow passed GitHub Actions reference tests at commit `126628e8c211b6d39f02009b7eb8b7914b48704b`. The new Android regression job has not run yet. No native capability is implemented by these reference modules.
 
 ## Capability status
 
@@ -53,7 +57,7 @@ The new correlation tests passed locally. GitHub Actions has not yet run the new
 
 ## Next action
 
-Commit this locally validated reference milestone to `deep-sentinel-v1`, push it, and inspect the resulting CI checks. Then inspect the existing Android app integration surface and add a separate native capability/status layer that reports only what Android APIs actually enforce. Do not merge or publish until native build, security, device, and release gates pass.
+Publish the workflow update, inspect the resulting Android baseline checks, and then add a separate native capability/status layer that reports only what Android APIs actually enforce. Do not merge or publish a product release until native build, security, device, and release gates pass.
 
 ## Release gates not yet passed
 
