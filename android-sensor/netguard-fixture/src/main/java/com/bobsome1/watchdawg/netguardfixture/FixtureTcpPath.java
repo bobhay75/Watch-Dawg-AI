@@ -3,7 +3,9 @@ package com.bobsome1.watchdawg.netguardfixture;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.net.RouteInfo;
 import android.net.VpnService;
+import android.os.Build;
 import android.os.ParcelFileDescriptor;
 import android.os.Process;
 import android.system.Os;
@@ -27,6 +29,7 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Arrays;
+import java.util.Set;
 import java.util.function.BooleanSupplier;
 
 /** One approved TCP tuple, one fixed exchange, and no relay to external destinations. */
@@ -161,10 +164,12 @@ final class FixtureTcpPath {
             InetAddress client = InetAddress.getByName(ipv6 ? "fd00::1" : "198.18.0.1");
             InetSocketAddress admittedClient = new InetSocketAddress(client, localPort);
             InetSocketAddress admittedPeer = new InetSocketAddress(target, PORT);
-            BooleanSupplier authorized = () -> isStillAuthorized(connectivity, admittedClient, admittedPeer);
+            BooleanSupplier ownerAuthorized = () -> isStillAuthorized(connectivity, admittedClient, admittedPeer);
+            BooleanSupplier authorized;
             InetAddress loopback = InetAddress.getByName(ipv6 ? "::1" : "127.0.0.1");
             InetSocketAddress observer;
             if (ipv6) {
+                authorized = ownerAuthorized;
                 observer = new InetSocketAddress(loopback, observerPort);
                 ProtectedTcpConnector.connect(upstream, new InetSocketAddress(loopback, 0),
                         observer, 3000, authorized, service::protect);
@@ -172,6 +177,10 @@ final class FixtureTcpPath {
                 InetAddress host = InetAddress.getByAddress(new byte[] {10, 0, 2, 2});
                 Network network = findHostUpstream(connectivity, host);
                 if (network == null || observerPort != HOST_OBSERVER_PORT) return;
+                Set<RouteInfo> routes = AndroidUpstreamRoute.matchingRoutes(connectivity.getLinkProperties(network), host);
+                if (routes.isEmpty()) return;
+                authorized = () -> ownerAuthorized.getAsBoolean() && isHostUpstream(connectivity, network)
+                        && routes.equals(AndroidUpstreamRoute.matchingRoutes(connectivity.getLinkProperties(network), host));
                 observer = new InetSocketAddress(host, HOST_OBSERVER_PORT);
                 ProtectedTcpConnector.connect(upstream, new InetSocketAddress(0),
                         observer, 3000, authorized, service::protect, socket -> {
@@ -206,14 +215,19 @@ final class FixtureTcpPath {
     @SuppressWarnings("deprecation")
     private static Network findHostUpstream(ConnectivityManager connectivity, InetAddress host) {
         for (Network network : connectivity.getAllNetworks()) {
-            NetworkCapabilities caps = connectivity.getNetworkCapabilities(network);
-            if (caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-                    && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            if (isHostUpstream(connectivity, network)
                     && AndroidUpstreamRoute.hasUsableRoute(connectivity.getLinkProperties(network), host)) {
                 return network;
             }
         }
         return null;
+    }
+
+    private static boolean isHostUpstream(ConnectivityManager connectivity, Network network) {
+        NetworkCapabilities caps = connectivity.getNetworkCapabilities(network);
+        return caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                && (Build.VERSION.SDK_INT < 28 || caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED));
     }
 
     private boolean isStillAuthorized(ConnectivityManager connectivity, InetSocketAddress client,
