@@ -45,7 +45,7 @@ jobs:
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "17.0.21+2"
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
         with:
           gradle-version: "8.9"
@@ -123,6 +123,10 @@ jobs:
             printf 'branch_commit=%s\n' "$BRANCH_COMMIT"
             printf 'artifact_status=unsigned-build-validation\n'
           } > "$evidence_dir/BUILD-ORIGIN"
+          {
+            java -version 2>&1
+            gradle --version
+          } > "$evidence_dir/BUILD-TOOLCHAIN"
           git -C "$(git rev-parse --show-toplevel)" -c tar.umask=0022 \
             archive --format=tar --prefix=watch-dawg-deep-sentinel/ HEAD \
             | gzip -n -9 > "$evidence_dir/watch-dawg-deep-sentinel-source.tar.gz"
@@ -159,6 +163,7 @@ jobs:
           path: |
             android-sensor/app/build/reports/deep-sentinel/release-sbom.json
             android-sensor/app/build/reports/deep-sentinel/BUILD-ORIGIN
+            android-sensor/app/build/reports/deep-sentinel/BUILD-TOOLCHAIN
             android-sensor/app/build/reports/deep-sentinel/RELEASE-BUILD-SHA256SUMS
             android-sensor/app/build/reports/deep-sentinel/AAB-ENTRIES.tsv
           if-no-files-found: error
