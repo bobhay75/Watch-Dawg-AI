@@ -74,6 +74,7 @@ class DeepSentinelActivity : Activity() {
 
     private data class PendingExport(val bytes: ByteArray, val lease: GateKeeper.Lease)
     private data class SubscriptionCounts(val active: Int, val embedded: Int?)
+    private data class OutboundSample(val bytes: Long, val elapsedMillis: Long)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -362,20 +363,32 @@ class DeepSentinelActivity : Activity() {
         }
     }
 
-    private fun showNetworkActivity() {
+    private fun showNetworkActivity(previous: OutboundSample? = null) {
         if (!isUnlocked()) return
         val content = dashboardScreen("Network activity")
         observeDefaultNetwork(content)
         content.button("Review VPN in Android Settings") {
             openSettings(Settings.ACTION_VPN_SETTINGS)
         }
-        content.line("Watch-Dawg outbound traffic since boot · " + observe {
-            val sent = TrafficStats.getUidTxBytes(Process.myUid())
-            if (sent < 0) "Unsupported · Android did not report a counter"
-            else "Monitoring only · %,d bytes".format(sent)
-        })
-        content.line("This snapshot covers the Watch-Dawg Android UID. Refresh to read it again.")
-        content.button("Refresh outbound total") { showNetworkActivity() }
+        val sent = runCatching { TrafficStats.getUidTxBytes(Process.myUid()) }.getOrNull()
+        val sample = sent?.takeIf { it >= 0 }?.let { OutboundSample(it, SystemClock.elapsedRealtime()) }
+        val total = when {
+            sample != null -> "Monitoring only · %,d bytes".format(sample.bytes)
+            sent == null -> "Error · Android could not read the counter"
+            else -> "Unsupported · Android did not report a counter"
+        }
+        content.line("Watch-Dawg outbound traffic since boot · $total")
+        if (sample != null && previous != null) {
+            val millis = sample.elapsedMillis - previous.elapsedMillis
+            val change = if (sample.bytes >= previous.bytes && millis > 0) {
+                "%,d bytes over %.1f seconds".format(sample.bytes - previous.bytes, millis / 1000.0)
+            } else {
+                "Unverified · Counter or time changed unexpectedly"
+            }
+            content.line("Since the last refresh · $change")
+        }
+        content.line("These counters cover the Watch-Dawg Android UID.")
+        content.button("Refresh outbound total") { showNetworkActivity(sample) }
         content.heading("Network coverage")
         content.line("Outbound filtering and other apps' traffic · Unsupported")
         content.line("Bluetooth, USB, NFC, and tethered traffic · Unsupported")

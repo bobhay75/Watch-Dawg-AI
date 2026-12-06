@@ -348,6 +348,14 @@ public final class DeepSentinelActivityTest
             authenticateDashboard(activity, ui);
 
             tapDashboardButton(activity, "Review network activity");
+            assertFalse(dashboardHasTextContaining(activity, "Since the last refresh"));
+            tapDashboardButton(activity, "Refresh outbound total");
+            if (android.net.TrafficStats.getUidTxBytes(Process.myUid()) >= 0) {
+                assertTrue(dashboardHasTextContaining(activity, "Since the last refresh"));
+                assertTrue(dashboardHasTextContaining(activity, "bytes over"));
+            } else {
+                assertTrue(dashboardHasTextContaining(activity, "Android did not report a counter"));
+            }
             tapDashboardButton(activity, "Review VPN in Android Settings");
             awaitSettingsFocus(ui);
             assertTrue(dashboardHasText(activity, "Unlock with Android screen lock"));
