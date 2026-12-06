@@ -72,7 +72,7 @@ jobs:
           aapt=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name aapt | sort -V | tail -n 1)
           release_apk=android-sensor/app/build/outputs/apk/release/app-release-unsigned.apk
           manifest=$("$aapt" dump xmltree "$release_apk" AndroidManifest.xml)
-          if grep -Eq 'NetGuardProbeService|DeepSentinelAdminReceiver' <<< "$manifest"; then
+          if grep -Eq 'NetGuardProbeService|DeepSentinelAdminReceiver|FixtureNotificationListener|android:(debuggable|testOnly).*0xffffffff' <<< "$manifest"; then
             echo '::error::An emulator-only or Managed preview component is present in the release variant.'
             exit 1
           fi

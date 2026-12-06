@@ -42,6 +42,12 @@ if ! grep -Fxq "sdkVersion:'$min_sdk'" <<< "$apk_manifest" ||
   echo 'APK Android SDK levels do not match the expected release.' >&2
   exit 1
 fi
+apk_xml=$("${AAPT:-aapt}" dump xmltree "$1" AndroidManifest.xml)
+if grep -Eq 'application-debuggable' <<< "$apk_manifest" ||
+   grep -Eq 'android:testOnly.*0xffffffff|NetGuardProbeService|DeepSentinelAdminReceiver|FixtureNotificationListener' <<< "$apk_xml"; then
+  echo 'APK contains debug or test-only application settings or components.' >&2
+  exit 1
+fi
 "$java" -jar "$bundletool" validate --bundle="$2"
 bundle_package=$("$java" -jar "$bundletool" dump manifest --bundle="$2" --xpath=/manifest/@package)
 bundle_code=$("$java" -jar "$bundletool" dump manifest --bundle="$2" --xpath=/manifest/@android:versionCode)
@@ -55,6 +61,11 @@ bundle_min_sdk=$("$java" -jar "$bundletool" dump manifest --bundle="$2" --xpath=
 bundle_target_sdk=$("$java" -jar "$bundletool" dump manifest --bundle="$2" --xpath=/manifest/uses-sdk/@android:targetSdkVersion)
 if [[ "$bundle_min_sdk" != "$min_sdk" || "$bundle_target_sdk" != "$target_sdk" ]]; then
   echo 'App Bundle Android SDK levels do not match the expected release.' >&2
+  exit 1
+fi
+bundle_xml=$("$java" -jar "$bundletool" dump manifest --bundle="$2")
+if grep -Eq 'android:(debuggable|testOnly)="true"|NetGuardProbeService|DeepSentinelAdminReceiver|FixtureNotificationListener' <<< "$bundle_xml"; then
+  echo 'App Bundle contains debug or test-only application settings or components.' >&2
   exit 1
 fi
 echo 'APK and App Bundle match the expected Watch-Dawg package, version, and Android SDK levels'
