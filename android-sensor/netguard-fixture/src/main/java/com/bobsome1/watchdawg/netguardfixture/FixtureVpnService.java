@@ -7,10 +7,11 @@ import android.content.Intent;
 import android.net.ConnectivityManager;
 import android.net.VpnService;
 import android.os.ParcelFileDescriptor;
+import android.system.Os;
 import android.system.OsConstants;
+import android.system.StructPollfd;
 import android.util.Log;
 
-import java.io.FileInputStream;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -110,9 +111,18 @@ public final class FixtureVpnService extends VpnService {
         byte[] packet = new byte[32768];
         ParcelFileDescriptor current = tunnel;
         if (current == null) return;
-        try (FileInputStream input = new FileInputStream(current.getFileDescriptor())) {
+        StructPollfd poll = new StructPollfd();
+        poll.fd = current.getFileDescriptor();
+        poll.events = (short) OsConstants.POLLIN;
+        StructPollfd[] descriptors = {poll};
+        try {
             while (!stopping) {
-                int length = input.read(packet);
+                if (Os.poll(descriptors, 250) == 0) continue;
+                if (stopping) return;
+                if ((poll.revents & OsConstants.POLLIN) == 0) {
+                    throw new IOException("TUN became unavailable");
+                }
+                int length = Os.read(poll.fd, packet, 0, packet.length);
                 if (length <= 0) continue;
                 Flow flow = parseUdpFlow(packet, length);
                 if (flow == null) continue;
