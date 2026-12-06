@@ -27,7 +27,7 @@ public final class FixtureVpnActivity extends Activity {
         content.addView(start);
         Button stop = new Button(this);
         stop.setText("Stop fixture VPN");
-        stop.setOnClickListener(view -> stopService(serviceIntent()));
+        stop.setOnClickListener(view -> stopVpn());
         content.addView(stop);
         setContentView(content);
     }
@@ -63,8 +63,16 @@ public final class FixtureVpnActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        stopService(serviceIntent());
+        stopVpn();
         super.onDestroy();
+    }
+
+    void stopVpn() {
+        if (FixtureVpnService.tunnel != null) {
+            startService(serviceIntent().setAction(FixtureVpnService.ACTION_STOP));
+        } else {
+            stopService(serviceIntent());
+        }
     }
 
     private Intent serviceIntent() {

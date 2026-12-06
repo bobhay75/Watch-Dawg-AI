@@ -13,11 +13,18 @@ import java.io.IOException;
 public final class FixtureVpnService extends VpnService {
     static final String IPV4_DESTINATION = "198.51.100.7";
     static final String IPV6_DESTINATION = "2001:db8::7";
+    static final String ACTION_STOP = "com.bobsome1.watchdawg.netguardfixture.STOP";
     private static final String CHANNEL = "netguard-fixture";
     static volatile ParcelFileDescriptor tunnel;
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && ACTION_STOP.equals(intent.getAction())) {
+            closeFixture();
+            stopForeground(STOP_FOREGROUND_REMOVE);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         NotificationManager notifications = getSystemService(NotificationManager.class);
         notifications.createNotificationChannel(new NotificationChannel(
                 CHANNEL, "NetGuard fixture", NotificationManager.IMPORTANCE_LOW));

@@ -3,7 +3,6 @@ package com.bobsome1.watchdawg.netguardfixture;
 import android.app.UiAutomation;
 import android.app.Activity;
 import android.accessibilityservice.AccessibilityServiceInfo;
-import android.content.Intent;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -71,7 +70,7 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
             assertTrue("The fixture VPN did not stop", awaitVpn(connectivity, false));
             assertNull(FixtureVpnService.tunnel);
         } finally {
-            activity.stopService(new Intent(activity, FixtureVpnService.class));
+            getInstrumentation().runOnMainSync(activity::stopVpn);
         }
     }
 
