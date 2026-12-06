@@ -614,7 +614,7 @@ public final class DeepSentinelActivityTest
         assertTrue("The disposable emulator must have no configured accessibility services",
                 services.isEmpty() || services.equals("null"));
         assertTrue("Only restore the disposable emulator's known accessibility setting",
-                enabled.equals("null") || enabled.equals("0"));
+                enabled.equals("null") || enabled.equals("0") || enabled.equals("1"));
         assertFalse(dashboardHasTextContaining(activity, "FixtureAccessibilityService"));
         try {
             runShell(ui, "settings put secure enabled_accessibility_services " + component);
@@ -625,7 +625,7 @@ public final class DeepSentinelActivityTest
             if (services.equals("null")) runShell(ui, "settings delete secure enabled_accessibility_services");
             else runShell(ui, "settings put secure enabled_accessibility_services ''");
             if (enabled.equals("null")) runShell(ui, "settings delete secure accessibility_enabled");
-            else runShell(ui, "settings put secure accessibility_enabled 0");
+            else runShell(ui, "settings put secure accessibility_enabled " + enabled);
         }
         await("The disabled fixture must disappear without reopening the review",
                 () -> !dashboardHasTextContaining(activity, "FixtureAccessibilityService"));
