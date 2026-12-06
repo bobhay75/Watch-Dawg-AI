@@ -1,0 +1,52 @@
+package com.bobsome1.watchdawg.sensor
+
+import com.bobsome1.watchdawg.netguard.ProtectedTcpConnector
+import java.io.IOException
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.SocketTimeoutException
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ProtectedTcpConnectorTest {
+    @Test
+    fun bindsBeforeProtectionAndConnectsOnlyToTheNumericPeer() {
+        for (address in listOf("127.0.0.1", "::1")) {
+            val loopback = InetAddress.getByName(address)
+            ServerSocket(0, 1, loopback).use { observer ->
+                observer.soTimeout = 1000
+                val local = InetSocketAddress(loopback, 0)
+                val peer = InetSocketAddress(loopback, observer.localPort)
+                Socket().use {
+                    ProtectedTcpConnector.connect(it, local, peer, 1000) { socket ->
+                        assertTrue(socket.isBound)
+                        assertFalse(socket.isConnected)
+                        true
+                    }
+                    assertEquals(peer, it.remoteSocketAddress)
+                    observer.accept().use { inbound -> assertEquals(it.localPort, inbound.port) }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun deniedProtectionSendsNoConnectionToThePeer() {
+        val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+        ServerSocket(0, 1, loopback).use { observer ->
+            observer.soTimeout = 200
+            Socket().use { socket ->
+                assertThrows(IOException::class.java) {
+                    ProtectedTcpConnector.connect(socket, InetSocketAddress(loopback, 0),
+                        InetSocketAddress(loopback, observer.localPort), 1000) { false }
+                }
+                assertThrows(SocketTimeoutException::class.java) { observer.accept().close() }
+            }
+        }
+    }
+}

@@ -5,6 +5,7 @@ plugins {
 android {
     namespace = "com.bobsome1.watchdawg.netguardfixture"
     compileSdk = 35
+    sourceSets.getByName("main").java.srcDir(rootProject.file("netguard-common/src/main/java"))
 
     defaultConfig {
         applicationId = "com.bobsome1.watchdawg.netguardfixture"
