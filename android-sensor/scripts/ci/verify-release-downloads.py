@@ -27,6 +27,16 @@ def expected_artifacts(trusted):
                 or not re.fullmatch(r"[0-9a-f]{64}", digest)):
             raise ValueError("Invalid release artifact metadata")
         expected[name] = (size, digest)
+    acceptance = manifest.get("pixel_acceptance")
+    if (not isinstance(acceptance, dict)
+            or acceptance.get("schema") != "watchdawg.pixel-acceptance-evidence.v1"
+            or acceptance.get("scope") != "report_completeness_and_checksums"
+            or acceptance.get("edition") != "consumer"
+            or acceptance.get("apk_sha256") != artifacts["apk"]["sha256"]
+            or not all(isinstance(acceptance.get(key), str)
+                       and re.fullmatch(r"[0-9a-f]{64}", acceptance[key])
+                       for key in ("preflight_sha256", "report_sha256"))):
+        raise ValueError("Manifest must bind Pixel acceptance evidence to its Consumer APK")
     return expected
 
 

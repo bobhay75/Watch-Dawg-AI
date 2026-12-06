@@ -197,6 +197,29 @@ class DistributionStagingTest(unittest.TestCase):
             stage = root / "stage"
             command = [sys.executable, str(scripts / "prepare-distribution-staging.py"),
                        str(trusted), str(artifacts)]
+            missing_evidence = root / "missing-evidence"
+            missing = subprocess.run([*command, str(missing_evidence)], capture_output=True, text=True)
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertIn("must bind Pixel acceptance", missing.stderr)
+            self.assertFalse(missing_evidence.exists())
+
+            manifest["pixel_acceptance"] = {
+                "schema": "watchdawg.pixel-acceptance-evidence.v1",
+                "scope": "report_completeness_and_checksums",
+                "edition": "consumer",
+                "apk_sha256": "0" * 64,
+                "preflight_sha256": "1" * 64,
+                "report_sha256": "2" * 64,
+            }
+            trusted.write_text(json.dumps(manifest), encoding="ascii")
+            wrong_evidence = root / "wrong-evidence"
+            wrong = subprocess.run([*command, str(wrong_evidence)], capture_output=True, text=True)
+            self.assertNotEqual(wrong.returncode, 0)
+            self.assertIn("must bind Pixel acceptance", wrong.stderr)
+            self.assertFalse(wrong_evidence.exists())
+
+            manifest["pixel_acceptance"]["apk_sha256"] = manifest["artifacts"]["apk"]["sha256"]
+            trusted.write_text(json.dumps(manifest), encoding="ascii")
             subprocess.run([*command, str(stage)], capture_output=True, check=True)
             page = (stage / "index.html").read_text(encoding="utf-8")
             self.assertIn('<meta name="robots" content="noindex">', page)
