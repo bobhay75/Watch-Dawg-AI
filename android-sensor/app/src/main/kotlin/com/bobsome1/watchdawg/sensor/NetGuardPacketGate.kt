@@ -32,7 +32,7 @@ internal class NetGuardPacketGate(
         // Android lookups can outlast a lock or a VPN state transition.
         val decision = policy.decide(metadata, app, foreground, isUnlocked(), isReady())
         val flow = if (decision.allowed && app != null && tuple != null) {
-            NetGuardFlowKey(app, tuple, decision.ruleGeneration)
+            NetGuardFlowKey(app, tuple, decision.ruleGeneration, decision.leaseGeneration)
         } else null
         if (flow != null && flow.tuple.remote.requiresDnsPolicy()) {
             val payloadOffset = metadata?.udpPayloadOffset
@@ -42,6 +42,9 @@ internal class NetGuardPacketGate(
         }
         if (flow != null && !policy.isCurrentFlow(flow)) {
             return NetGuardPacketAssessment(NetGuardDecision(false, NetGuardDecisionReason.POLICY_CHANGED), tuple)
+        }
+        if (flow != null && flow.leaseGeneration > 0 && !policy.hasTemporaryFlowAuthorization(flow)) {
+            return NetGuardPacketAssessment(NetGuardDecision(false, NetGuardDecisionReason.DEFAULT_DENY), tuple)
         }
         return NetGuardPacketAssessment(decision, tuple, flow, if (flow != null) metadata?.udpPayloadOffset else null)
     }
@@ -64,8 +67,8 @@ internal class NetGuardPacketGate(
             policy.revokeAppTemporaryAuthorizations(app)
             return false
         }
-        return NetGuardFlowAttribution.stillOwns(flow, identity) && mayKeepFlows() && policy.isCurrentFlow(flow) &&
-            policy.hasTemporaryFlowAuthorization(app, flow.tuple.remote, flow.tuple.local)
+        return NetGuardFlowAttribution.stillOwns(flow, identity) && mayKeepFlows() &&
+            policy.hasTemporaryFlowAuthorization(flow)
     }
 
     private fun isReady() = runCatching(isVpnReady).getOrDefault(false)

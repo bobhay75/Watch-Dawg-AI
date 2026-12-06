@@ -408,7 +408,7 @@ class NetGuardProbeService : VpnService() {
     }
 
     private fun hasFlowLease(flow: NetGuardFlowKey): Boolean =
-        policy?.hasTemporaryFlowAuthorization(flow.app, flow.tuple.remote, flow.tuple.local) == true
+        policy?.hasTemporaryFlowAuthorization(flow) == true
 
     private fun revokeFixtureFlow(port: Int) = synchronized(relayLock) {
         val app = relayApp ?: return@synchronized

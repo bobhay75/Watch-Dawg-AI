@@ -76,6 +76,20 @@ class NetGuardFlowTableTest {
     }
 
     @Test
+    fun renewingALeaseCannotReuseItsPreviousSocket() {
+        val table = NetGuardFlowTable<Handle>(1, 20) { 100 }
+        val previous = flow(51_000).copy(ruleGeneration = 1, leaseGeneration = 1)
+        val renewed = previous.copy(leaseGeneration = 2)
+        val old = Handle()
+        val next = Handle()
+        table.acquire(previous) { old }
+        assertSame(next, table.acquire(renewed) { next })
+        assertTrue(old.closed)
+        assertNull(table.acquire(previous) { error("A superseded lease must not reopen") })
+        assertTrue(table.isCurrent(renewed, next))
+    }
+
+    @Test
     fun failsClosedWhenTheMonotonicClockMovesBackward() {
         var now = 100L
         val table = NetGuardFlowTable<Handle>(2, 20) { now }

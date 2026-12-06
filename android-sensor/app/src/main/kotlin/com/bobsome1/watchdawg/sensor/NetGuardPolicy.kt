@@ -49,6 +49,7 @@ internal data class NetGuardDecision(
     val allowed: Boolean,
     val reason: NetGuardDecisionReason,
     val ruleGeneration: Long = 0,
+    val leaseGeneration: Long = 0,
 )
 
 /**
@@ -67,6 +68,7 @@ internal class NetGuardPolicy(
         val destination: NetGuardDestination,
         val localEndpoint: NetGuardLocalEndpoint?,
         val expiresAt: Long,
+        val generation: Long,
     )
 
     private val rules = mutableSetOf<NetGuardRule>()
@@ -74,6 +76,7 @@ internal class NetGuardPolicy(
     private var lastLeaseClock = 0L
     private var signedRevision = 0L
     private var ruleGeneration = 0L
+    private var leaseGeneration = 0L
 
     init {
         require(maximumLeaseMillis in 1..MAXIMUM_ALLOWED_LEASE_MILLIS)
@@ -188,7 +191,7 @@ internal class NetGuardPolicy(
     fun permitsDnsQuery(flow: NetGuardFlowKey, packet: ByteArray, offset: Int, length: Int): Boolean {
         val destination = flow.tuple.remote.normalizedOrNull() ?: return false
         val rule = rules.firstOrNull { it.app == flow.app && it.destination == destination } ?: return false
-        if (rule.requireDnsLease && !hasTemporaryFlowAuthorization(flow.app, destination, flow.tuple.local)) return false
+        if (rule.requireDnsLease && !hasTemporaryFlowAuthorization(flow)) return false
         return NetGuardDnsPolicy.permitsQuery(packet, offset, length, rule.dnsNames)
     }
 
@@ -217,6 +220,7 @@ internal class NetGuardPolicy(
             if (existingRule?.requireDnsLease != true || existingRule.dnsNames.isEmpty() || local == null) return false
         } else if (existingRule != null) return false
         if (now > Long.MAX_VALUE - durationMillis) return false
+        if (leaseGeneration == Long.MAX_VALUE) return false
         val sameDestination = leases.filter { it.app == app && it.destination == normalizedDestination }
         // A broad lease would continue to authorize a flow after its narrower lease is removed.
         if (sameDestination.any { (it.localEndpoint == null) != (local == null) }) return false
@@ -224,7 +228,7 @@ internal class NetGuardPolicy(
             sameDestination.none { it.localEndpoint == local }
         ) return false
         leases.removeAll { it.app == app && it.destination == normalizedDestination && it.localEndpoint == local }
-        leases += TemporaryLease(app, normalizedDestination, local, now + durationMillis)
+        leases += TemporaryLease(app, normalizedDestination, local, now + durationMillis, ++leaseGeneration)
         return true
     }
 
@@ -265,12 +269,12 @@ internal class NetGuardPolicy(
         val local = metadata.sourcePort?.let { NetGuardLocalEndpoint(metadata.sourceAddress, it) }
             ?.normalizedOrNull(metadata.ipVersion) ?: return deny(NetGuardDecisionReason.MALFORMED_PACKET)
         val matchingLeases = if (foreground) leases else backgroundLeases
-        if (matchingLeases.any {
+        val lease = matchingLeases.firstOrNull {
                 it.app == app && it.destination == destination && (it.localEndpoint == null || it.localEndpoint == local)
-            }
-        ) {
+        }
+        if (lease != null) {
             return if (foreground) {
-                NetGuardDecision(true, NetGuardDecisionReason.ALLOWED_BY_TEMPORARY_LEASE, ruleGeneration)
+                NetGuardDecision(true, NetGuardDecisionReason.ALLOWED_BY_TEMPORARY_LEASE, ruleGeneration, lease.generation)
             } else {
                 deny(NetGuardDecisionReason.BACKGROUND_NOT_ALLOWED)
             }
@@ -315,14 +319,20 @@ internal class NetGuardPolicy(
     }
 
     @Synchronized
+    fun hasTemporaryFlowAuthorization(flow: NetGuardFlowKey): Boolean =
+        flow.ruleGeneration == ruleGeneration && flow.leaseGeneration > 0 &&
+            hasTemporaryFlowAuthorization(flow.app, flow.tuple.remote, flow.tuple.local, flow.leaseGeneration)
+
+    @Synchronized
     fun hasTemporaryFlowAuthorization(app: NetGuardAppIdentity, destination: NetGuardDestination,
-        localEndpoint: NetGuardLocalEndpoint): Boolean {
+        localEndpoint: NetGuardLocalEndpoint, expectedGeneration: Long? = null): Boolean {
         purgeExpired()
         val normalizedDestination = destination.normalizedOrNull() ?: return false
         val local = localEndpoint.normalizedOrNull(destination.ipVersion) ?: return false
         return leases.any {
             it.app == app && it.destination == normalizedDestination &&
-                (it.localEndpoint == null || it.localEndpoint == local)
+                (it.localEndpoint == null || it.localEndpoint == local) &&
+                (expectedGeneration == null || it.generation == expectedGeneration)
         }
     }
 

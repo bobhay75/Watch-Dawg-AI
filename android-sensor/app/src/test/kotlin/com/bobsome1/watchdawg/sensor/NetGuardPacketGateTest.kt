@@ -19,10 +19,12 @@ class NetGuardPacketGateTest {
         }
         val remote = NetGuardDestination(4, "198.51.100.7", 17, 5300)
         val local = NetGuardLocalEndpoint("198.18.0.1", 30001)
-        val flow = NetGuardFlowKey(app, NetGuardTransportTuple(local, remote))
         val policy = NetGuardPolicy({ 1L })
         val gate = NetGuardPacketGate(identity, policy, { true }, { true }, { true })
         assertTrue(policy.authorizeTemporarily(app, remote, 5000, true, true, true, true, local))
+        val frame = "4500001c0000000040110000c6120001c6336407753114b400080000"
+            .chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val flow = checkNotNull(gate.inspect(frame, frame.size).flow)
         assertTrue(gate.mayKeepTemporaryFlow(flow))
 
         owner = app.uid + 1

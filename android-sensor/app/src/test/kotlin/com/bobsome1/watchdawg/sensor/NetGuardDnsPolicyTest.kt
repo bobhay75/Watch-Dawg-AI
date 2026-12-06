@@ -71,7 +71,6 @@ class NetGuardDnsPolicyTest {
         val owner = NetGuardAppIdentity(10_123, "org.example.dns", "a".repeat(64))
         val endpoint = NetGuardDestination(4, "192.0.2.53", 17, 53)
         val local = NetGuardLocalEndpoint("192.0.2.1", 50_001)
-        val flow = NetGuardFlowKey(owner, NetGuardTransportTuple(local, endpoint))
         val policy = NetGuardPolicy({ now })
         val rule = NetGuardRule(owner, endpoint, dnsNames = approved, requireDnsLease = true)
         // A standing rule must not weaken a conflicting requirement for a lease.
@@ -84,12 +83,20 @@ class NetGuardDnsPolicyTest {
         assertFalse(policy.decide(packet, owner, true, true, true).allowed)
         assertFalse(policy.authorizeTemporarily(owner, endpoint, 100, true, true, true, true))
         assertTrue(policy.authorizeTemporarily(owner, endpoint, 100, true, true, true, true, local))
-        assertTrue(policy.decide(packet, owner, true, true, true).allowed)
+        val decision = policy.decide(packet, owner, true, true, true)
+        assertTrue(decision.allowed)
+        val flow = NetGuardFlowKey(owner, NetGuardTransportTuple(local, endpoint), decision.ruleGeneration,
+            decision.leaseGeneration)
         assertTrue(permits(flow))
         assertFalse(permits(flow.copy(tuple = flow.tuple.copy(local = local.copy(port = 50_002)))))
         now += 100
         assertFalse(permits(flow))
         assertFalse(policy.decide(packet, owner, true, true, true).allowed)
+        assertTrue(policy.authorizeTemporarily(owner, endpoint, 100, true, true, true, true, local))
+        val renewed = policy.decide(packet, owner, true, true, true)
+        assertTrue(renewed.allowed)
+        assertFalse(permits(flow))
+        assertTrue(permits(flow.copy(leaseGeneration = renewed.leaseGeneration)))
     }
 
     @Test
