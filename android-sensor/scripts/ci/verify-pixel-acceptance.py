@@ -25,6 +25,7 @@ EDITION_CASES = {
         "vpn_ipv4_udp",
         "vpn_ipv6_udp",
         "vpn_dns",
+        "vpn_temporary_lease",
         "vpn_upstream_loss",
         "vpn_stop_and_service_revocation",
         "vpn_process_termination",

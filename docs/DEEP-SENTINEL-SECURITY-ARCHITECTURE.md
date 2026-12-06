@@ -111,6 +111,7 @@ Record actual outcomes on the authorized Pixel. Keep attachments beside the repo
 | `emergency_dialer_compatibility` | Verify Android emergency dialer access throughout. Use an authorized test facility for any live communication test. |
 | `battery_and_performance` | Record idle and active runs with durations, battery deltas, and measured responsiveness against the target for the tested build. |
 | `vpn_consent`, `vpn_ipv4_udp`, `vpn_ipv6_udp`, `vpn_dns` | For the VPN preview, exercise consent refusal and approval, independent IPv4 and IPv6 UDP echo, signed DNS names and a denied query or mismatched reply. |
+| `vpn_temporary_lease` | For the VPN preview, verify that the host sees the owner-approved probe during the countdown, sees no unleased traffic before or after the grant, and sees no further traffic on that test flow after manual revocation. Record the dashboard state and independent host observations. |
 | `vpn_upstream_loss`, `vpn_stop_and_service_revocation`, `vpn_process_termination`, `vpn_leakage_boundary` | For the VPN preview, observe Wi-Fi loss and replacement, explicit and platform shutdown, process loss, and independent packet presence or absence on the documented routes. |
 | `managed_camera`, `managed_screen_capture`, `managed_location`, `managed_microphone`, `managed_policy_recovery` | For the Managed preview, record both observed restrictions and recovery, with essential services available. |
 

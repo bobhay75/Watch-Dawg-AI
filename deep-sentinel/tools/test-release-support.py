@@ -132,6 +132,11 @@ class PixelEvidenceTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "has not passed: vpn_dns"):
                 acceptance.verify(preflight_record, report, apk, edition)
             cases["vpn_dns"]["status"] = "passed"
+            lease = cases.pop("vpn_temporary_lease")
+            report.write_text(json.dumps(results), encoding="ascii")
+            with self.assertRaisesRegex(ValueError, "vpn_temporary_lease"):
+                acceptance.verify(preflight_record, report, apk, edition)
+            cases["vpn_temporary_lease"] = lease
             report.write_text(json.dumps(results), encoding="ascii")
             observation.write_text("changed", encoding="ascii")
             with self.assertRaisesRegex(ValueError, "attachment checksum mismatch"):
