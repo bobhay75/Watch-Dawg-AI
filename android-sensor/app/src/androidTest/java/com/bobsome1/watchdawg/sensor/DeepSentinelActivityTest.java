@@ -280,7 +280,7 @@ public final class DeepSentinelActivityTest
             NetGuardPolicyTrust.VpnPlan plan = restored.reviewVpnPlan(installed).getSecond();
             assertNotNull(plan);
             assertEquals(DeviceIdentity.sha256Hex(current), plan.getPayloadFingerprint());
-            NetGuardPolicy loaded = restored.loadReviewedVpnPolicy(plan, installed);
+            NetGuardPolicy loaded = restored.loadReviewedVpnStore(plan, installed).verifiedPolicy();
             assertNotNull(loaded);
             IpPacketParser.Metadata packet = new IpPacketParser.Metadata(4, "192.0.2.4", "192.0.2.1",
                     17, 50001, 5300, false, false, 28, 28);
@@ -303,7 +303,7 @@ public final class DeepSentinelActivityTest
             assertEquals(Long.valueOf(43L), restored.importPolicy(
                     restored.reviewPolicy(stored, newer, newerSignature), newer, newerSignature));
             assertEquals(plan.getScope(), restored.reviewVpnPlan(installed).getSecond().getScope());
-            assertNull(restored.loadReviewedVpnPolicy(plan, installed));
+            assertNull(restored.loadReviewedVpnStore(plan, installed));
             File snapshot = new File(isolated, "deep-sentinel-netguard-rules-v1");
             java.nio.file.Files.write(snapshot.toPath(), new byte[] { 1, 2, 3 });
             try {

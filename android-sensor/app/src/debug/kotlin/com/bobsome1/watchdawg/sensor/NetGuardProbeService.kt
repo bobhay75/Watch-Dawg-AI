@@ -7,6 +7,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.ConnectivityManager
@@ -23,14 +24,15 @@ import android.os.ParcelFileDescriptor
 import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
-import android.util.AtomicFile
 import com.bobsome1.watchdawg.netguard.AndroidUpstreamRoute
 import java.io.File
 import java.io.IOException
 import java.net.SocketTimeoutException
+import java.nio.file.Files
 import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.Signature
+import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
 
 /** Debug-only probe that can send fixed synthetic test bytes to the emulator host. */
@@ -40,7 +42,7 @@ class NetGuardProbeService : VpnService() {
     private var upstreamCallback: ConnectivityManager.NetworkCallback? = null
     private var policy: NetGuardPolicy? = null
     private var fixtureSigningKey: KeyPair? = null
-    private var fixturePolicyFile: File? = null
+    private var fixturePolicyDirectory: File? = null
     private var fixturePolicyStore: NetGuardPolicyStore? = null
     private var fixturePolicyRevision = 0L
     @Volatile private var fixturePolicyReady = false
@@ -115,35 +117,45 @@ class NetGuardProbeService : VpnService() {
                 .generateKeyPair()
             fixtureSigningKey = keys
             fixturePolicyRevision = 0L
-            val checkpoint = File.createTempFile("netguard-fixture-policy-", ".snapshot", cacheDir)
-            check(checkpoint.delete())
-            fixturePolicyFile = checkpoint
-            fixturePolicyStore = NetGuardPolicyStore(checkpoint,
-                NetGuardPolicy(SystemClock::elapsedRealtime, trustedPolicyKey = keys.public))
+            val directory = Files.createTempDirectory(cacheDir.toPath(), "netguard-fixture-policy-").toFile()
+            fixturePolicyDirectory = directory
+            val fixtureContext = object : ContextWrapper(this) {
+                override fun getNoBackupFilesDir(): File = directory
+            }
+            val trust = NetGuardPolicyTrust(fixtureContext)
+            val signer = NetGuardPolicyTrust.Enrollment(keys.public as ECPublicKey, minimumRevision = 1L)
+            trust.enroll(signer)
             val ownApp = checkNotNull(identity.identityForUid(Process.myUid()))
             relayApp = ownApp
             decisionOnlyRules = listOf(
                 NetGuardRule(ownApp, NetGuardDestination(4, IPV4, 17, ALLOWED_PORT), allowInBackground = true),
                 NetGuardRule(ownApp, NetGuardDestination(6, IPV6, 17, ALLOWED_PORT), allowInBackground = true),
             )
-            check(installFixtureRules(decisionOnlyRules +
+            val standingRules = decisionOnlyRules +
                 listOf(
                     NetGuardRule(ownApp, relayDestination, allowInBackground = true),
                     NetGuardRule(ownApp, relayIpv4Resolver,
                         dnsNames = setOf("fixture.invalid"), requireDnsLease = true),
                     NetGuardRule(ownApp, NetGuardDestination(6, RELAY_IPV6, 17, DNS_PORT),
                         allowInBackground = true, dnsNames = setOf("fixture.invalid")),
-                ),
-            ))
-            val restoredStore = NetGuardPolicyStore(checkpoint, NetGuardPolicy(SystemClock::elapsedRealtime,
-                trustedPolicyKey = keys.public, minimumSignedRevision = fixturePolicyRevision))
+                )
+            val payload = NetGuardPolicy.signedPayload(1L, standingRules)
+            val signature = Signature.getInstance("SHA256withECDSA").apply {
+                initSign(keys.private)
+                update(payload)
+            }.sign()
+            val review = checkNotNull(trust.reviewPolicy(signer, payload, signature))
+            fixturePolicyRevision = checkNotNull(trust.importPolicy(review, payload, signature))
+            val plan = checkNotNull(trust.reviewVpnPlan(identity)?.second)
+            check(VpnService.prepare(this) == null)
+            val restoredStore = checkNotNull(trust.loadReviewedVpnStore(plan, identity))
             val policy = checkNotNull(restoredStore.verifiedPolicy())
             check(policy.acceptedSignedRevision() == fixturePolicyRevision)
             this.policy = policy
             fixturePolicyStore = restoredStore
             restoredPolicyRevision = policy.acceptedSignedRevision()
             fixturePolicyReady = true
-            val scope = checkNotNull(policy.tunnelScope(identity))
+            val scope = plan.scope
             val builder = Builder()
                 .setSession("NetGuard authorization test")
                 .setMtu(RELAY_MTU)
@@ -515,8 +527,8 @@ class NetGuardProbeService : VpnService() {
             policy = null
             fixtureSigningKey = null
             fixturePolicyStore = null
-            fixturePolicyFile?.let { AtomicFile(it).delete() }
-            fixturePolicyFile = null
+            fixturePolicyDirectory?.deleteRecursively()
+            fixturePolicyDirectory = null
         }
         runCatching { descriptor?.close() }
         val stopped = reader

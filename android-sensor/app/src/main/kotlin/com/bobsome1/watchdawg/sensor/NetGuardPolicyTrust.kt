@@ -122,24 +122,24 @@ internal class NetGuardPolicyTrust(context: Context) {
 
     /** The signed revision remains visible even when its VPN plan cannot be used. */
     fun reviewVpnPlan(identity: NetGuardIdentitySource): Pair<Long, VpnPlan?>? = synchronized(lock) {
-        loadVpnSnapshot(identity)?.let { (policy, plan) -> policy.acceptedSignedRevision() to plan }
+        loadVpnSnapshot(identity)?.let { (store, plan) -> checkNotNull(store.verifiedRevision()) to plan }
     }
 
     /** Call after authentication and Android consent. Discard the request if the plan changed. */
-    fun loadReviewedVpnPolicy(expected: VpnPlan, identity: NetGuardIdentitySource): NetGuardPolicy? =
+    fun loadReviewedVpnStore(expected: VpnPlan, identity: NetGuardIdentitySource): NetGuardPolicyStore? =
         synchronized(lock) {
-            val (policy, current) = loadVpnSnapshot(identity) ?: return null
-            policy.takeIf { current == expected }
+            val (store, current) = loadVpnSnapshot(identity) ?: return null
+            store.takeIf { current == expected }
         }
 
-    private fun loadVpnSnapshot(identity: NetGuardIdentitySource): Pair<NetGuardPolicy, VpnPlan?>? {
+    private fun loadVpnSnapshot(identity: NetGuardIdentitySource): Pair<NetGuardPolicyStore, VpnPlan?>? {
         val enrollment = read() ?: return null
         val store = openPolicyStore(enrollment)
         val policy = store.verifiedPolicy() ?: return null
-        val scope = policy.tunnelScope(identity) ?: return policy to null
+        val scope = policy.tunnelScope(identity) ?: return store to null
         val plan = VpnPlan(enrollment.fingerprint, enrollment.minimumRevision,
             policy.acceptedSignedRevision(), checkNotNull(store.verifiedPayloadFingerprint()), scope)
-        return policy to plan
+        return store to plan
     }
 
     /** A fresh engine with verified standing rules and no temporary grants. */

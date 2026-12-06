@@ -52,7 +52,7 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
         approve(ui);
 
         Intent service = new Intent(activity, NetGuardProbeService.class);
-        int baselineSnapshots = countFixtureSnapshots(activity);
+        int baselinePolicyDirectories = countFixturePolicyDirectories(activity);
         Network originalVpn;
         try {
             waitForProbeActivity(ui, activity.getPackageName());
@@ -66,7 +66,7 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
             assertEquals("The VPN must use the persisted and reverified policy", 1L,
                     NetGuardProbeService.restoredPolicyRevision);
             assertEquals(AndroidVpnPosture.VPN, AndroidVpnPosture.read(connectivity));
-            assertEquals(baselineSnapshots + 1, countFixtureSnapshots(activity));
+            assertEquals(baselinePolicyDirectories + 1, countFixturePolicyDirectories(activity));
             for (String destination : new String[] {NetGuardProbeService.IPV4, NetGuardProbeService.IPV6}) {
                 assertDecision(vpn, destination, NetGuardProbeService.ALLOWED_PORT, "ALLOWED_BY_RULE");
                 assertDecision(vpn, destination, NetGuardProbeService.ALLOWED_PORT + 1, "DEFAULT_DENY");
@@ -74,7 +74,7 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
             assertRelayLifecycle(activity, service, vpn, ui);
             assertDecision(vpn, NetGuardProbeService.IPV4, NetGuardProbeService.ALLOWED_PORT, "ALLOWED_BY_RULE");
         } finally {
-            stopProbe(activity, service, connectivity, baselineSnapshots);
+            stopProbe(activity, service, connectivity, baselinePolicyDirectories);
         }
         try {
             getInstrumentation().runOnMainSync(() -> activity.startForegroundService(service));
@@ -90,24 +90,24 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
                 assertReply(sender, "NETGUARD-FORWARDED", "NETGUARD-RETURN");
             }
         } finally {
-            stopProbe(activity, service, connectivity, baselineSnapshots);
+            stopProbe(activity, service, connectivity, baselinePolicyDirectories);
         }
     }
 
     private void stopProbe(DeepSentinelActivity activity, Intent service, ConnectivityManager connectivity,
-            int baselineSnapshots) {
+            int baselinePolicyDirectories) {
         getInstrumentation().runOnMainSync(() ->
                 activity.startService(new Intent(service).setAction(NetGuardProbeService.STOP)));
         assertNull("The debug probe must remove its VPN when stopped", awaitVpn(connectivity, false));
-        awaitRelayState("The debug probe must remove its temporary policy snapshot",
-                () -> countFixtureSnapshots(activity) == baselineSnapshots);
+        awaitRelayState("The debug probe must remove its temporary policy directory",
+                () -> countFixturePolicyDirectories(activity) == baselinePolicyDirectories);
     }
 
-    private static int countFixtureSnapshots(DeepSentinelActivity activity) {
-        String[] snapshots = activity.getCacheDir().list((dir, name) ->
-                name.startsWith("netguard-fixture-policy-") && name.endsWith(".snapshot"));
-        assertNotNull(snapshots);
-        return snapshots.length;
+    private static int countFixturePolicyDirectories(DeepSentinelActivity activity) {
+        java.io.File[] directories = activity.getCacheDir().listFiles(file ->
+                file.isDirectory() && file.getName().startsWith("netguard-fixture-policy-"));
+        assertNotNull(directories);
+        return directories.length;
     }
 
     private void assertRelayLifecycle(DeepSentinelActivity activity, Intent service, Network vpn, UiAutomation ui)
