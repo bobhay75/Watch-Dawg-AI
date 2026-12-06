@@ -54,6 +54,18 @@ class GateKeeperTest {
     }
 
     @Test
+    fun pickerCancellationRevokesOnlyTheMatchingExport() {
+        gate.credentialConfirmed()
+        val first = checkNotNull(gate.authorizeExport())
+        gate.cancelExport(first)
+        assertFalse(gate.consumeExport(first))
+        val second = checkNotNull(gate.authorizeExport())
+        gate.cancelExport(first)
+        assertTrue(gate.consumeExport(second))
+        assertNotNull(gate.dashboardLease())
+    }
+
+    @Test
     fun exportInheritsTheSessionDeadline() {
         gate.credentialConfirmed()
         val dashboard = checkNotNull(gate.dashboardLease())

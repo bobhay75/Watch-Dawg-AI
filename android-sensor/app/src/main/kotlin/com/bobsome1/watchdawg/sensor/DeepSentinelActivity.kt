@@ -101,7 +101,10 @@ class DeepSentinelActivity : Activity() {
             if (resultCode == RESULT_OK && destination != null && export != null) {
                 saveExport(export, destination)
             } else {
-                export?.bytes?.fill(0)
+                export?.let {
+                    gateKeeper.cancelExport(it.lease)
+                    it.bytes.fill(0)
+                }
             }
         }
         if (requestCode == CONFIRM_CREDENTIAL) {
@@ -662,12 +665,16 @@ class DeepSentinelActivity : Activity() {
     }
 
     private fun discardPendingExport() {
-        pendingExport?.bytes?.fill(0)
+        pendingExport?.let {
+            gateKeeper.cancelExport(it.lease)
+            it.bytes.fill(0)
+        }
         pendingExport = null
     }
 
     private fun saveExport(export: PendingExport, destination: Uri) {
         if (destination.scheme != "content") {
+            gateKeeper.cancelExport(export.lease)
             export.bytes.fill(0)
             showMessage("Export expired or destination unavailable. Unlock and try again.")
             return

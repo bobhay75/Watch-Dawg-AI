@@ -46,6 +46,11 @@ internal class GateKeeper(
     }
 
     @Synchronized
+    fun cancelExport(lease: Lease) {
+        if (export === lease) export = null
+    }
+
+    @Synchronized
     fun background(pickerPending: Boolean) {
         dashboard = null
         if (!pickerPending) export = null
