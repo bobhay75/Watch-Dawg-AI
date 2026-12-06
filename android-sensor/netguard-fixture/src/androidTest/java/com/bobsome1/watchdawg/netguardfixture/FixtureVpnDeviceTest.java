@@ -15,6 +15,7 @@ import android.net.NetworkCapabilities;
 import android.net.RouteInfo;
 import android.net.VpnService;
 import android.os.Build;
+import android.os.ParcelFileDescriptor;
 import android.os.Process;
 import android.os.SystemClock;
 import android.provider.Settings;
@@ -24,6 +25,7 @@ import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
 
+import java.io.InputStream;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
@@ -98,6 +100,60 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
                     .setAction(FixtureVpnService.ACTION_EGRESS_TEST));
         });
         assertTrue("Android did not activate the egress fixture", awaitVpn(connectivity, true));
+        assertProtectedProbe();
+        assertWifiTransitionKeepsScopedRoute(connectivity, ui);
+        click(activity, "Stop fixture VPN");
+        assertTrue("The second egress control requires VPN teardown", awaitVpn(connectivity, false));
+        assertDirectEcho("NETGUARD-AFTER");
+    }
+
+    private static void assertWifiTransitionKeepsScopedRoute(ConnectivityManager connectivity, UiAutomation ui)
+            throws Exception {
+        assertTrue("The hosted fixture requires an initial Wi-Fi network", awaitWifi(connectivity, true));
+        try {
+            setEmulatorWifi(ui, false);
+            assertTrue("The emulator did not lose its Wi-Fi network", awaitWifi(connectivity, false));
+            assertTrue("The scoped fixture VPN disappeared during Wi-Fi loss", isVpnActive(connectivity));
+            assertProtectedProbe();
+        } finally {
+            setEmulatorWifi(ui, true);
+        }
+        assertTrue("The emulator did not restore its Wi-Fi network", awaitWifi(connectivity, true));
+        assertTrue("The scoped fixture VPN disappeared during Wi-Fi restoration", isVpnActive(connectivity));
+        assertProtectedProbe();
+    }
+
+    private static boolean awaitWifi(ConnectivityManager connectivity, boolean available) {
+        long deadline = SystemClock.elapsedRealtime() + 15000;
+        while (SystemClock.elapsedRealtime() < deadline) {
+            boolean foundWifi = false;
+            for (Network network : connectivity.getAllNetworks()) {
+                NetworkCapabilities capabilities = connectivity.getNetworkCapabilities(network);
+                if (capabilities != null && capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                        && !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                    foundWifi = true;
+                    break;
+                }
+            }
+            if (foundWifi == available) return true;
+            SystemClock.sleep(100);
+        }
+        return false;
+    }
+
+    private static void setEmulatorWifi(UiAutomation ui, boolean enabled) throws Exception {
+        assertTrue("Wi-Fi transitions require the disposable Android emulator",
+                "ranchu".equals(Build.HARDWARE) || "goldfish".equals(Build.HARDWARE));
+        String command = enabled ? "cmd wifi set-wifi-enabled enabled" : "cmd wifi set-wifi-enabled disabled";
+        try (InputStream output = new ParcelFileDescriptor.AutoCloseInputStream(ui.executeShellCommand(command))) {
+            while (output.read() != -1) {
+                // State verification uses ConnectivityManager.
+            }
+        }
+    }
+
+    private static void assertProtectedProbe() throws Exception {
+        int observationsBefore = FixtureVpnService.egressObservations.get();
         try (DatagramSocket socket = new DatagramSocket()) {
             InetAddress host = InetAddress.getByName(FixtureVpnService.EGRESS_TEST_HOST);
             socket.connect(host, FixtureVpnService.EGRESS_TEST_PORT);
@@ -112,14 +168,11 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
                 } catch (SocketTimeoutException expected) {
                     // The CI host independently checks that it never received the probe.
                 }
-            } while (FixtureVpnService.egressObservations.get() == 0
+            } while (FixtureVpnService.egressObservations.get() == observationsBefore
                     && SystemClock.elapsedRealtime() < deadline);
             assertTrue("The fixture must observe the probe on its TUN interface",
-                    FixtureVpnService.egressObservations.get() > 0);
+                    FixtureVpnService.egressObservations.get() > observationsBefore);
         }
-        click(activity, "Stop fixture VPN");
-        assertTrue("The second egress control requires VPN teardown", awaitVpn(connectivity, false));
-        assertDirectEcho("NETGUARD-AFTER");
     }
 
     private static void assertDirectEcho(String phase) throws Exception {
