@@ -7,7 +7,11 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Intent
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.net.RouteInfo
 import android.net.VpnService
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
@@ -15,12 +19,22 @@ import android.util.Log
 import com.bobsome1.watchdawg.sensor.NetGuardVpnStartRequest.Status
 import com.bobsome1.watchdawg.netguard.AndroidUpstreamRoute
 import java.io.IOException
+import java.net.InetAddress
 
 /** Single-app, destination-scoped UDP preview. Only the authenticated dashboard can request startup. */
 class NetGuardOwnerVpnService : VpnService() {
     private val lock = Any()
     @Volatile private var tunnel: ParcelFileDescriptor? = null
-    private var socket: NetGuardUdpTransport.ProtectedSocket? = null
+    private data class UpstreamExchange(
+        val socket: NetGuardUdpTransport.ProtectedSocket,
+        val peer: InetAddress,
+        val routes: Set<RouteInfo>,
+    )
+
+    private var exchange: UpstreamExchange? = null
+    private var upstreamObserver: ConnectivityManager.NetworkCallback? = null
+    @Volatile private var upstreamBlocked = false
+    @Volatile private var upstreamLost = false
     private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -69,6 +83,7 @@ class NetGuardOwnerVpnService : VpnService() {
             val descriptor = checkNotNull(builder.establish())
             NetGuardVpnStartRequest.resetTraffic()
             tunnel = descriptor
+            observeUpstream(descriptor, upstream)
             report(Status.OPEN)
             val gate = NetGuardPacketGate(identity, policy,
                 isVpnReady = {
@@ -107,8 +122,7 @@ class NetGuardOwnerVpnService : VpnService() {
                         report(when {
                             generation != NetGuardPolicyTrust.policyChangeGeneration -> Status.POLICY_CHANGED
                             !ownerAvailable() -> Status.PAUSED
-                            !mayKeepFlows ||
-                                !AndroidUpstreamRoute.isUsableNetwork(connectivity.getNetworkCapabilities(upstream)) ->
+                            !mayKeepFlows || !upstreamAvailable(upstream) ->
                                 Status.UPSTREAM_UNAVAILABLE
                             else -> Status.OPEN
                         })
@@ -139,6 +153,54 @@ class NetGuardOwnerVpnService : VpnService() {
         }
     }
 
+    private fun observeUpstream(descriptor: ParcelFileDescriptor, upstream: Network) = synchronized(lock) {
+        upstreamBlocked = false
+        upstreamLost = false
+        val observer = object : ConnectivityManager.NetworkCallback() {
+            override fun onLost(network: Network) {
+                synchronized(lock) {
+                    if (network != upstream || tunnel !== descriptor) return
+                    upstreamLost = true
+                    exchange?.socket?.close()
+                }
+            }
+
+            override fun onBlockedStatusChanged(network: Network, blocked: Boolean) {
+                synchronized(lock) {
+                    if (network != upstream || tunnel !== descriptor) return
+                    upstreamBlocked = blocked
+                    if (blocked) exchange?.socket?.close()
+                }
+            }
+
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                synchronized(lock) {
+                    if (network != upstream || tunnel !== descriptor) return
+                    if (!AndroidUpstreamRoute.isUsableNetwork(capabilities)) exchange?.socket?.close()
+                }
+            }
+
+            override fun onLinkPropertiesChanged(network: Network, links: LinkProperties) {
+                synchronized(lock) {
+                    if (network != upstream || tunnel !== descriptor) return
+                    val active = exchange ?: return
+                    if (AndroidUpstreamRoute.matchingRoutes(links, active.peer) != active.routes) {
+                        active.socket.close()
+                    }
+                }
+            }
+        }
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .build()
+        connectivity.registerNetworkCallback(request, observer)
+        upstreamObserver = observer
+    }
+
+    private fun upstreamAvailable(upstream: Network): Boolean = !upstreamLost && !upstreamBlocked &&
+        AndroidUpstreamRoute.isUsableNetwork(connectivity.getNetworkCapabilities(upstream))
+
     private fun exchange(descriptor: ParcelFileDescriptor, upstream: Network, gate: NetGuardPacketGate,
         frame: ByteArray, length: Int, flow: NetGuardFlowKey, payloadOffset: Int) {
         val remote = flow.tuple.remote
@@ -146,7 +208,7 @@ class NetGuardOwnerVpnService : VpnService() {
         val routes = AndroidUpstreamRoute.matchingRoutes(connectivity.getLinkProperties(upstream), peer)
         val authorized = {
             routes.isNotEmpty() && tunnel === descriptor && gate.inspect(frame, length).flow == flow &&
-                AndroidUpstreamRoute.isUsableNetwork(connectivity.getNetworkCapabilities(upstream)) &&
+                upstreamAvailable(upstream) &&
                 AndroidUpstreamRoute.matchingRoutes(connectivity.getLinkProperties(upstream), peer) == routes
         }
         val current = synchronized(lock) {
@@ -154,7 +216,7 @@ class NetGuardOwnerVpnService : VpnService() {
                 NetGuardUdpTransport.open(remote, 200, authorized, ::protect) {
                     upstream.bindSocket(it)
                     true
-                }?.also { socket = it }
+                }?.also { exchange = UpstreamExchange(it, peer, routes) }
             } catch (_: IOException) {
                 null
             }
@@ -183,7 +245,7 @@ class NetGuardOwnerVpnService : VpnService() {
         } finally {
             synchronized(lock) {
                 current.close()
-                if (socket === current) socket = null
+                if (exchange?.socket === current) exchange = null
             }
         }
     }
@@ -193,10 +255,14 @@ class NetGuardOwnerVpnService : VpnService() {
     }
 
     private fun closeTunnel() = synchronized(lock) {
-        socket?.close()
-        socket = null
         val descriptor = tunnel
         tunnel = null
+        upstreamObserver?.let { observer ->
+            runCatching { connectivity.unregisterNetworkCallback(observer) }
+        }
+        upstreamObserver = null
+        exchange?.socket?.close()
+        exchange = null
         NetGuardVpnStartRequest.resetTraffic()
         if (NetGuardVpnStartRequest.status.tunnelOpened) report(Status.CLOSED)
         runCatching { descriptor?.close() }
