@@ -4,7 +4,7 @@
 **Working branch:** `deep-sentinel-v1`  
 **Starting PR:** [#38](https://github.com/bobhay75/Watch-Dawg-AI/pull/38)  
 **Target product device:** Google Pixel 7 Pro  
-**Last updated:** 2026-12-05 (America/Chicago)
+**Last updated:** 2026-12-06 (UTC)
 
 ## Verified starting state
 
@@ -44,12 +44,13 @@ The new correlation tests and CI workflow passed GitHub Actions reference tests 
 | Area | Status | Verified basis |
 |---|---|---|
 | Reference permission policy | Implemented as synthetic-input example | 9 Node tests passed before the current edits |
-| Event correlation | Implemented as reference logic; tests pending in this session | No Android observation source or app integration |
-| Native Android UI and policy state | Not implemented | Existing Survival app does not contain Deep Sentinel modules |
+| Event correlation | Reference implementation tested | No Android observation source or app integration |
+| Native Android UI | Consumer dashboard preview | Local posture, credential-gated session and module coverage labels. Device runtime acceptance pending. |
 | GateKeeper permission enforcement | Unsupported | Ordinary app has no authority to revoke other apps' permissions |
 | Camera/microphone/screen/location system-wide enforcement | Unsupported in Consumer tier pending API/device verification | Device-owner APIs and coverage have not been validated |
 | NetGuard local VPN | Not implemented | No `VpnService` implementation present in starting PR |
-| GhostWatch / SignalGuard | Not implemented | No verified OS/carrier integrations in starting PR |
+| GhostWatch | Monitoring preview | Android-reported enabled accessibility service and active administrator counts. No remote-access verdict or containment. |
+| SignalGuard | Not implemented | No device or carrier integration |
 | BlackBox encrypted evidence chain | Not implemented for Deep Sentinel | Existing snapshot signing is not yet shown to meet this event-log requirement |
 | Managed tier | Not implemented or provisioned | No device-owner enrollment evidence |
 | Hardened AOSP tier | Not implemented | No AOSP image, kernel integration, or device validation |
@@ -57,13 +58,24 @@ The new correlation tests and CI workflow passed GitHub Actions reference tests 
 
 ## Blockers and owner actions
 
-- **Physical-device acceptance:** this workspace has no `adb` or Pixel 7 Pro connection. When a test APK is ready, owner participation will be required to install and run the physical-device checklist or connect the device through an available authorized test environment. Do not treat emulator results as a substitute.
+- **Physical-device acceptance:** Android tools were staged in task storage. This workspace has no accessible Pixel 7 Pro connection. When a test APK is ready, owner participation will be required to install and run the physical-device checklist or connect the device through an available authorized test environment. Do not treat emulator results as a substitute.
 - **Release signing:** a production signature requires an owner-controlled signing setup. Never send private signing keys or passwords in chat. A protected CI secret or locally controlled signing process must be established before a signed release can be produced.
 - Continue independent implementation and emulator/CI work while those owner actions are pending.
 
+## December 6 native dashboard milestone
+
+- Verified draft PR #38 against `main` at `3448fec`. Integrated remote branch updates through `b2d85be`, including the baseline Android workflow and backend and TLS proxy OS package fixes.
+- Reran the Deep Sentinel reference suite (15 passing) and repository Node suite (58 passing). The first Node attempt lacked Playwright because the default npm cache was read-only. A clean install using a task-local cache resolved it.
+- At `e4b70a0`, GitHub Actions passed the reference and Android regression jobs. The backend integration and operations recovery jobs failed their image vulnerability gates for patchable OS packages. The branch now contains targeted fixes. Retain both gates and verify the latest results before release.
+- Added a non-exported Kotlin dashboard to the existing Android Sensor app. It uses Android credential confirmation, closes the local session when backgrounded or expired, and requests protection for its own window. It reads three local posture signals on demand and retains no observations.
+- Added a locked-start and secure-window instrumentation test. The test checks the Android window flag and initial UI. This does not verify system-wide capture enforcement.
+- Local Android validation passed under JDK 17 and Gradle 8.9. All 79 JVM tests passed, Android lint completed, both debug APKs assembled, and `apksigner verify` accepted both debug signatures. These are development builds.
+- At `b2d85be` the hosted backend integration passed. Operations recovery progressed past its proxy scan and then failed in a disposable TLS request with `BrokenPipeError`. That failure remains a release blocker.
+- Added an API 35 emulator instrumentation step to the Deep Sentinel workflow. Physical Pixel 7 Pro acceptance is a separate gate.
+
 ## Next action
 
-Publish the proxy and backend package fixes and inspect the rescan results. If checks pass, add a separate native capability/status layer that reports only what Android APIs actually enforce. Investigate any remaining unfixed high findings before release. Do not merge or publish a product release until native build, security, device, and release gates pass.
+Verify the dashboard build and instrumentation results on the latest PR head. Use the preview acceptance checklist in `deep-sentinel/README.md` for physical device testing. Continue with trusted Android identity and policy adapters, encrypted evidence, and the native VPN before preparing any release. Preserve the API, recovery, and security checks.
 
 ## Release gates not yet passed
 

@@ -37,6 +37,11 @@
             android:name=".SurvivalActivity"
             android:exported="false" />
 
+        <activity
+            android:name=".DeepSentinelActivity"
+            android:exported="false"
+            android:theme="@style/DeepSentinelTheme" />
+
         <service
             android:name=".CollectionJobService"
             android:exported="false"

@@ -1,14 +1,16 @@
-name: Deep Sentinel Reference Tests
+name: Deep Sentinel Validation
 
 on:
   pull_request:
     paths:
       - "deep-sentinel/**"
+      - "android-sensor/**"
       - ".github/workflows/deep-sentinel.yml"
   push:
     branches: [main]
     paths:
       - "deep-sentinel/**"
+      - "android-sensor/**"
       - ".github/workflows/deep-sentinel.yml"
 
 permissions:
@@ -30,7 +32,7 @@ jobs:
 
   android-regression:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -44,4 +46,25 @@ jobs:
           gradle-version: "8.9"
       - name: Run Android unit tests, lint, and debug build
         working-directory: android-sensor
-        run: gradle --no-daemon --stacktrace :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+        run: gradle --no-daemon --stacktrace :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Enable hardware acceleration for the Android emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-watchdawg-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run API 35 dashboard instrumentation
+        uses: ReactiveCircus/android-emulator-runner@b530d96654c385303d652368551fb075bc2f0b6b # v2.35.0
+        with:
+          api-level: "35"
+          target: google_apis
+          arch: x86_64
+          working-directory: android-sensor
+          script: gradle --no-daemon --stacktrace :app:connectedDebugAndroidTest
+      - name: Upload Android instrumentation results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: deep-sentinel-instrumentation-results
+          path: android-sensor/app/build/outputs/androidTest-results/connected/
+          if-no-files-found: ignore

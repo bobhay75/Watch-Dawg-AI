@@ -100,6 +100,9 @@ public final class MainActivity extends Activity {
         content.addView(button("Open Survival OS V1", view ->
                 startActivity(new Intent(this, SurvivalActivity.class))));
 
+        content.addView(button("Open Deep Sentinel", view ->
+                startActivity(new Intent(this, DeepSentinelActivity.class))));
+
         TextView usageHelp = new TextView(this);
         usageHelp.setText(USAGE_ACCESS_HELP);
         usageHelp.setTextSize(15f);
