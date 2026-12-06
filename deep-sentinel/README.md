@@ -203,6 +203,15 @@ check that the entries still appear after authentication. Verify that
 canceling the file picker writes no evidence and that an expired session
 requires a new export request.
 
+For the retention test, use an authorized test installation with synthetic
+records. Record at least 17 entries with the 32-record limit. Export a copy,
+then choose **Evidence retention**, select **16**, and cancel at the confirmation.
+Confirm that the previous sequence range is still present in a new export.
+Repeat and apply the change. Export again and verify that the chain contains
+the newest 16 records and that the sequence and boundary hashes agree with
+the retained section of the earlier export. Reopen the app and confirm the
+16-record setting persists.
+
 To verify an export offline, use the fingerprint from the device's
 independently authenticated Sensor enrollment record:
 
