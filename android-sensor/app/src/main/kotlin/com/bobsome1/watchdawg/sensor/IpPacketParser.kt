@@ -1,5 +1,6 @@
 package com.bobsome1.watchdawg.sensor
 
+import java.net.Inet6Address
 import java.net.InetAddress
 
 /** Extracts only IP flow metadata from a packet. Payload bytes are never returned or retained. */
@@ -63,6 +64,7 @@ internal object IpPacketParser {
 
         var nextHeader = packet[6].toInt() and 0xff
         if (strict && (totalLength != frameLength ||
+                isIpv4Mapped(packet, 8) || isIpv4Mapped(packet, 24) ||
                 !validTransport(packet, IPV6_HEADER_LENGTH, totalLength, nextHeader))) return null
         var offset = IPV6_HEADER_LENGTH
         var extensionCount = 0
@@ -125,8 +127,17 @@ internal object IpPacketParser {
         return u16(packet, offset) to u16(packet, offset + 2)
     }
 
-    private fun address(packet: ByteArray, offset: Int, length: Int): String =
-        requireNotNull(InetAddress.getByAddress(packet.copyOfRange(offset, offset + length)).hostAddress)
+    // An IPv4-mapped literal can select an IPv4 socket path despite its IPv6 header.
+    private fun isIpv4Mapped(packet: ByteArray, offset: Int): Boolean =
+        (offset until offset + 10).all { packet[it] == 0.toByte() } &&
+            u16(packet, offset + 10) == 0xffff
+
+    private fun address(packet: ByteArray, offset: Int, length: Int): String {
+        val bytes = packet.copyOfRange(offset, offset + length)
+        val address = if (length == IPV6_ADDRESS_LENGTH) Inet6Address.getByAddress(null, bytes, -1)
+        else InetAddress.getByAddress(bytes)
+        return requireNotNull(address.hostAddress)
+    }
 
     private fun u16(packet: ByteArray, offset: Int): Int =
         ((packet[offset].toInt() and 0xff) shl 8) or (packet[offset + 1].toInt() and 0xff)

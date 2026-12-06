@@ -125,6 +125,20 @@ class IpPacketParserTest {
         assertNull(IpPacketParser.parse(withExtension, strict = true))
     }
 
+    @Test
+    fun strictIpv6RejectsMappedEndpointsBeforeAttribution() {
+        val udp = byteArrayOf(0x14, 0xe9.toByte(), 0, 53, 0, 8, 0, 0)
+        for (offset in listOf(8, 24)) {
+            val packet = ipv6(UDP, udp)
+            byteArrayOf(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, -1, -64, 0, 2, 1)
+                .copyInto(packet, offset)
+            val metadata = checkNotNull(IpPacketParser.parse(packet))
+            val endpoint = if (offset == 8) metadata.sourceAddress else metadata.destinationAddress
+            assertTrue(endpoint.contains(':'))
+            assertNull(IpPacketParser.parse(packet, strict = true))
+        }
+    }
+
     private fun ipv4(
         headerLength: Int = 20,
         protocol: Int,
