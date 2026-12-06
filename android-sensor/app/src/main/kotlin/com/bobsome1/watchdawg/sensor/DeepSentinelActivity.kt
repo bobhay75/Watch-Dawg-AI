@@ -453,7 +453,55 @@ class DeepSentinelActivity : Activity() {
                     confirmManagedPolicy(control, blocked = !blocked, action = action)
                 }
             }
+            content.button("Review an app’s microphone permission") { showManagedMicrophoneLookup() }
             content.button("Return to dashboard") { showDashboard() }
+        }
+    }
+
+    private fun showManagedMicrophoneLookup() {
+        if (!isManagedPreview || !isUnlocked()) return
+        val content = dashboardScreen("Managed MicLock preview")
+        content.line("Enter the package name of a test app that declares microphone access. " +
+            "Only select apps you do not rely on for calls, communications, or accessibility.")
+        val input = EditText(this).apply {
+            id = android.R.id.edit
+            hint = "Android package name"
+            setSingleLine()
+        }
+        content.addView(input)
+        content.button("Review microphone permission") {
+            val name = input.text.toString().trim()
+            if (OwnerAppBaseline.isPackageName(name)) showManagedMicrophonePolicy(name)
+            else showMessage("Enter a valid Android package name.")
+        }
+        content.button("Return to Managed policies") { showManagedPolicies() }
+    }
+
+    private fun showManagedMicrophonePolicy(name: String) {
+        runDashboardTask({ managedPolicies.readMicrophone(name) }) { policy ->
+            val content = dashboardScreen("Managed MicLock preview")
+            content.heading(policy.target.packageName)
+            content.line("Android UID ${policy.target.uid}")
+            content.line("Signer SHA-256\n${policy.target.signerFingerprints.joinToString("\n")}")
+            content.line(if (policy.deniedByOwner) "Device-owner denial set" else "Device-owner denial clear")
+            content.line(if (policy.effectiveGrant) "Android reports permission granted" else "Android reports permission denied")
+            val denied = !policy.deniedByOwner
+            val action = if (denied) "Deny microphone permission" else "Clear microphone denial"
+            content.button(action) {
+                val message = if (denied) "This Android policy revokes microphone permission for ${policy.target.packageName}."
+                    else "This clears the device-owner policy for ${policy.target.packageName}. Android may still require the app to request permission again."
+                showProtectedDialog(AlertDialog.Builder(this)
+                    .setTitle(action)
+                    .setMessage(message)
+                    .setPositiveButton("Confirm") { _, _ ->
+                        runDashboardTask({ managedPolicies.setMicrophone(policy, denied) }) {
+                            showManagedMicrophonePolicy(name)
+                        }
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .create())
+            }
+            content.button("Review another app") { showManagedMicrophoneLookup() }
         }
     }
 
