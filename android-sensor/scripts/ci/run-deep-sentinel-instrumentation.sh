@@ -41,6 +41,10 @@ if [ -f "$fixture_dir/active" ]; then
   echo "The host received protected fixture traffic" >&2
   result=1
 fi
+if [ -f "$fixture_dir/wifi-lost" ] || [ -f "$fixture_dir/wifi-restored" ]; then
+  echo "The host received a protected fixture probe during Wi-Fi loss or restoration" >&2
+  result=1
+fi
 if [ -f "$fixture_dir/revoked" ]; then
   echo "The host received a probe after the relay was revoked" >&2
   result=1

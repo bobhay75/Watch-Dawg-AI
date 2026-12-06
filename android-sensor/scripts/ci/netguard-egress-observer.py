@@ -12,6 +12,8 @@ probes = {
     b"NETGUARD-MANAGED-ACTIVE": "managed-active",
     b"NETGUARD-MANAGED-AFTER": "managed-after",
     b"NETGUARD-ACTIVE": "active",
+    b"NETGUARD-WIFI-LOST": "wifi-lost",
+    b"NETGUARD-WIFI-RESTORED": "wifi-restored",
     b"NETGUARD-AFTER": "after",
     b"NETGUARD-FORWARDED": "forwarded",
     b"NETGUARD-REVOKED": "revoked",
@@ -39,7 +41,8 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as listener:
                     evidence.write_text(str(peer[1]), encoding="ascii")
             else:
                 (result_dir / phase).touch()
-            if phase in {"before", "active", "after", "managed-before", "managed-active", "managed-after"}:
+            if phase in {"before", "active", "after", "managed-before", "managed-active",
+                         "managed-after", "wifi-lost", "wifi-restored"}:
                 listener.sendto(packet, peer)
             elif phase == "forwarded":
                 listener.sendto(b"NETGUARD-RETURN", peer)

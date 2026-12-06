@@ -174,7 +174,7 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
                     .setAction(FixtureVpnService.ACTION_EGRESS_TEST));
         });
         assertTrue("Android did not activate the egress fixture", awaitVpn(connectivity, true));
-        assertProtectedProbe();
+        assertProtectedProbe("NETGUARD-ACTIVE");
         assertWifiTransitionKeepsScopedRoute(connectivity, ui);
         click(activity, "Stop fixture VPN");
         assertTrue("The second egress control requires VPN teardown", awaitVpn(connectivity, false));
@@ -188,13 +188,13 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
             setEmulatorWifi(ui, false);
             assertTrue("The emulator did not lose its Wi-Fi network", awaitWifi(connectivity, false));
             assertTrue("The scoped fixture VPN disappeared during Wi-Fi loss", isVpnActive(connectivity));
-            assertProtectedProbe();
+            assertProtectedProbe("NETGUARD-WIFI-LOST");
         } finally {
             setEmulatorWifi(ui, true);
         }
         assertTrue("The emulator did not restore its Wi-Fi network", awaitWifi(connectivity, true));
         assertTrue("The scoped fixture VPN disappeared during Wi-Fi restoration", isVpnActive(connectivity));
-        assertProtectedProbe();
+        assertProtectedProbe("NETGUARD-WIFI-RESTORED");
     }
 
     private static boolean awaitWifi(ConnectivityManager connectivity, boolean available) {
@@ -226,12 +226,12 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
         }
     }
 
-    private static void assertProtectedProbe() throws Exception {
+    private static void assertProtectedProbe(String phase) throws Exception {
         int observationsBefore = FixtureVpnService.egressObservations.get();
         try (DatagramSocket socket = new DatagramSocket()) {
             InetAddress host = InetAddress.getByName(FixtureVpnService.EGRESS_TEST_HOST);
             socket.connect(host, FixtureVpnService.EGRESS_TEST_PORT);
-            byte[] probe = "NETGUARD-ACTIVE".getBytes(StandardCharsets.US_ASCII);
+            byte[] probe = phase.getBytes(StandardCharsets.US_ASCII);
             socket.setSoTimeout(300);
             long deadline = SystemClock.elapsedRealtime() + 5000;
             do {
