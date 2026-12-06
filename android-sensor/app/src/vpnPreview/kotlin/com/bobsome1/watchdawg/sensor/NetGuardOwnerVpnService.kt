@@ -5,6 +5,7 @@ import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.LinkProperties
@@ -13,6 +14,7 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.RouteInfo
 import android.net.VpnService
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
 import android.util.Log
@@ -59,11 +61,7 @@ class NetGuardOwnerVpnService : VpnService() {
             notifications.createNotificationChannel(
                 NotificationChannel(CHANNEL, "NetGuard VPN preview", NotificationManager.IMPORTANCE_LOW)
             )
-            startForeground(2, Notification.Builder(this, CHANNEL)
-                .setSmallIcon(android.R.drawable.stat_sys_warning)
-                .setContentTitle("Limited NetGuard VPN preview")
-                .setContentText("Watch-Dawg destinations only. Stop in Watch-Dawg or Android VPN settings.")
-                .build())
+            startForeground(NOTIFICATION_ID, notification())
             check(AndroidVpnPosture.read(connectivity) == AndroidVpnPosture.NON_VPN && prepare(this) == null)
             val upstream = checkNotNull(connectivity.activeNetwork)
             check(AndroidUpstreamRoute.isUsableNetwork(connectivity.getNetworkCapabilities(upstream)))
@@ -108,6 +106,28 @@ class NetGuardOwnerVpnService : VpnService() {
             stopSelf(startId)
         }
         return START_NOT_STICKY
+    }
+
+    private fun notification(): Notification {
+        val openDashboard = PendingIntent.getActivity(this, 0,
+            Intent(this, DeepSentinelActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val notification = Notification.Builder(this, CHANNEL)
+            .setSmallIcon(android.R.drawable.stat_sys_warning)
+            .setContentTitle("Limited NetGuard VPN preview")
+            .setContentText("Watch-Dawg destinations only")
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setOngoing(true)
+            .setContentIntent(openDashboard)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val stop = PendingIntent.getService(this, 1,
+                Intent(this, NetGuardOwnerVpnService::class.java).setAction(NetGuardVpnStartRequest.STOP),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            notification.addAction(Notification.Action.Builder(
+                null, "Stop VPN preview", stop
+            ).setAuthenticationRequired(true).build())
+        }
+        return notification.build()
     }
 
     private fun ownerAvailable(): Boolean =
@@ -285,6 +305,7 @@ class NetGuardOwnerVpnService : VpnService() {
 
     private companion object {
         const val CHANNEL = "netguard-owner-preview"
+        const val NOTIFICATION_ID = 2
         const val MTU = 1500
     }
 }
