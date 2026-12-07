@@ -80,7 +80,7 @@ internal class NetGuardPolicy(
         val generation: Long,
     )
 
-    private val rules = mutableSetOf<NetGuardRule>()
+    private var rules = emptyMap<Pair<NetGuardAppIdentity, NetGuardDestination>, NetGuardRule>()
     private val leases = mutableListOf<TemporaryLease>()
     private var lastLeaseClock = 0L
     private var signedRevision = 0L
@@ -94,19 +94,19 @@ internal class NetGuardPolicy(
     @Synchronized
     fun tunnelScope(identity: NetGuardIdentitySource): NetGuardTunnelScope? {
         if (signedRevision == 0L || rules.isEmpty() || identity.sdkInt < 29) return null
-        val apps = rules.map { it.app }.toSet()
+        val apps = rules.values.map { it.app }.toSet()
         val verified = runCatching {
             apps.all { !identity.hasAmbiguousUid(it.uid) && identity.identityForUid(it.uid) == it }
         }.getOrDefault(false)
         if (!verified) return null
-        return NetGuardTunnelScope(apps.map { it.packageName }.toSet(), rules.map {
+        return NetGuardTunnelScope(apps.map { it.packageName }.toSet(), rules.values.map {
             val destination = it.destination
             NetGuardTunnelRoute(destination.address, if (destination.ipVersion == 4) 32 else 128)
         }.toSet())
     }
 
     @Synchronized
-    fun previewUdpRoutes(): Set<NetGuardTunnelRoute> = rules.asSequence()
+    fun previewUdpRoutes(): Set<NetGuardTunnelRoute> = rules.values.asSequence()
         .filter { rule ->
             rule.destination.protocolNumber == UDP &&
                 (!rule.destination.requiresDnsPolicy() || rule.dnsNames.isNotEmpty())
@@ -121,7 +121,7 @@ internal class NetGuardPolicy(
     @Synchronized
     fun previewProbeRule(packageName: String): NetGuardRule? {
         if (signedRevision == 0L) return null
-        return rules.singleOrNull { rule ->
+        return rules.values.singleOrNull { rule ->
             rule.app.packageName == packageName && rule.destination.protocolNumber == UDP &&
                 !rule.destination.requiresDnsPolicy()
         }
@@ -236,7 +236,7 @@ internal class NetGuardPolicy(
 
     private fun installRules(normalized: List<NetGuardRule>) {
         // Conflicting entries must require foreground regardless of their input order.
-        val replacement = normalized.groupBy { it.app to it.destination }.values.map { matching ->
+        val replacement = normalized.groupBy { it.app to it.destination }.mapValues { (_, matching) ->
             val first = matching.first()
             first.copy(allowInBackground = matching.all { it.allowInBackground },
                 dnsNames = matching.drop(1).fold(first.dnsNames) { names, rule -> names intersect rule.dnsNames },
@@ -245,8 +245,7 @@ internal class NetGuardPolicy(
                 requireTcpLease = matching.any { it.requireTcpLease })
         }
         ruleGeneration = Math.incrementExact(ruleGeneration)
-        rules.clear()
-        rules.addAll(replacement)
+        rules = replacement
         // A trust-policy change invalidates any temporary exception bound to the old rules.
         leases.clear()
     }
@@ -257,7 +256,7 @@ internal class NetGuardPolicy(
     @Synchronized
     fun permitsDnsQuery(flow: NetGuardFlowKey, packet: ByteArray, offset: Int, length: Int): Boolean {
         val destination = flow.tuple.remote.normalizedOrNull() ?: return false
-        val rule = rules.firstOrNull { it.app == flow.app && it.destination == destination } ?: return false
+        val rule = rules[flow.app to destination] ?: return false
         if (rule.requireDnsLease && !hasTemporaryFlowAuthorization(flow)) return false
         return NetGuardDnsPolicy.permitsQuery(packet, offset, length, rule.dnsNames)
     }
@@ -284,7 +283,7 @@ internal class NetGuardPolicy(
         ) return false
         val normalizedDestination = destination.normalizedOrNull() ?: return false
         val local = localEndpoint?.let { it.normalizedOrNull(destination.ipVersion) ?: return false }
-        val existingRule = rules.firstOrNull { it.app == app && it.destination == normalizedDestination }
+        val existingRule = rules[app to normalizedDestination]
         if (normalizedDestination.requiresDnsPolicy()) {
             if (existingRule?.requireDnsLease != true || existingRule.dnsNames.isEmpty() || local == null) return false
         } else if (trustedPolicyKey != null && normalizedDestination.protocolNumber == TCP) {
@@ -365,7 +364,7 @@ internal class NetGuardPolicy(
 
     private fun decideStandingRule(app: NetGuardAppIdentity, destination: NetGuardDestination,
         foreground: Boolean): NetGuardDecision {
-        val rule = rules.firstOrNull { it.app == app && it.destination == destination }
+        val rule = rules[app to destination]
             ?: return deny(NetGuardDecisionReason.DEFAULT_DENY)
         if (rule.requireDnsLease || rule.requireUdpLease || rule.requireTcpLease) return deny(NetGuardDecisionReason.DEFAULT_DENY)
         if (!foreground && !rule.allowInBackground) {
