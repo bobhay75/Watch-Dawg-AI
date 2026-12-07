@@ -563,12 +563,12 @@ class DeepSentinelActivity : Activity() {
         content.button("Refresh outbound total") { showNetworkActivity(sample) }
         if (packageManager.resolveService(vpnPreviewIntent(), 0) != null && NetGuardVpnStartRequest.status.tunnelOpened) {
             content.heading("NetGuard VPN preview activity")
-            vpnTrafficLabel = content.line(vpnTrafficText())
+            val tcpTarget = NetGuardVpnStartRequest.tcpProbeTarget
+            if (tcpTarget == null) vpnTrafficLabel = content.line(vpnTrafficText())
             if (Build.VERSION.SDK_INT >= 35) {
                 val recording = content.line("Watch-Dawg recording visibility · Unverified · Waiting for Android")
                 observeScreenRecording(recording)
             }
-            val tcpTarget = NetGuardVpnStartRequest.tcpProbeTarget
             if (tcpTarget != null) {
                 content.line("One TCP test peer · ${endpointLabel(tcpTarget.destination)}")
                 if (NetGuardVpnStartRequest.status == NetGuardVpnStartRequest.Status.TCP_OPEN) {
@@ -813,7 +813,8 @@ class DeepSentinelActivity : Activity() {
             .setMessage(if (tcpTest && peer != null) {
                 "Route only Watch-Dawg traffic to the signed test address in revision ${plan.revision}. " +
                     "The test sends a fixed request to ${endpointLabel(peer)}. Other traffic from this app to that " +
-                    "address may be interrupted. Android always-on and lockdown are unavailable."
+                    "address may be interrupted. Other destinations and apps use Android’s normal routing. " +
+                    "Android always-on and lockdown are unavailable."
             } else "This test build routes only Watch-Dawg traffic to the signed UDP destination addresses. " +
                 "It forwards individual UDP exchanges. DNS is limited to signed names and direct A or AAAA answers. " +
                 "Other traffic to those addresses may be interrupted. All other destinations and apps use Android’s normal routing. " +
