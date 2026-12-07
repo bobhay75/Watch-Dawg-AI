@@ -479,6 +479,13 @@ class DeepSentinelActivity : Activity() {
         )
         return buildString {
             append(sent).append('\n').append(received)
+            traffic.uploadReviewThreshold?.let { threshold ->
+                if (traffic.uploadReviewTriggered) {
+                    append("\nReview suggested · The preview reached your %,d-byte session threshold.".format(threshold))
+                } else {
+                    append("\nSession upload review threshold · %,d payload bytes".format(threshold))
+                }
+            }
             if (traffic.busyDrops > 0) {
                 append("\n%,d UDP datagrams dropped while the preview was busy".format(traffic.busyDrops))
             }
@@ -486,6 +493,31 @@ class DeepSentinelActivity : Activity() {
                 append("\n%,d UDP datagrams dropped because the upstream changed or was unavailable".format(traffic.upstreamDrops))
             }
         }
+    }
+
+    private fun reviewVpnUploadThreshold() {
+        val session = authorizedDashboardLease() ?: return
+        val input = EditText(this).apply {
+            hint = "Preview payload bytes"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setSingleLine()
+            NetGuardVpnStartRequest.traffic.uploadReviewThreshold?.let { setText(it.toString()) }
+        }
+        showProtectedDialog(AlertDialog.Builder(this)
+            .setTitle("Session upload review threshold")
+            .setMessage("Show a review notice when this VPN preview session sends the selected number of UDP payload bytes.")
+            .setView(input)
+            .setPositiveButton("Set threshold") { _, _ ->
+                if (authorizedDashboardLease() !== session) return@setPositiveButton
+                val bytes = input.text.toString().toLongOrNull()?.takeIf { it > 0 }
+                if (bytes == null) showMessage("Enter a positive number of bytes.")
+                else NetGuardVpnStartRequest.configureUploadReview(bytes)
+            }
+            .setNeutralButton("Clear threshold") { _, _ ->
+                if (authorizedDashboardLease() === session) NetGuardVpnStartRequest.configureUploadReview(null)
+            }
+            .setNegativeButton("Cancel", null)
+            .create())
     }
 
     private fun showNetworkActivity(previous: OutboundSample? = null) {
@@ -514,6 +546,7 @@ class DeepSentinelActivity : Activity() {
             vpnTrafficLabel = content.line(vpnTrafficText())
             content.line("The preview filters only Watch-Dawg traffic to destinations with signed UDP rules.")
             content.line("Other destinations and apps use Android’s normal routing.")
+            content.button("Set session upload review threshold") { reviewVpnUploadThreshold() }
             val target = NetGuardVpnStartRequest.probeTarget
             if (target != null && NetGuardVpnStartRequest.status == NetGuardVpnStartRequest.Status.OPEN) {
                 val probeLabel = if (target.requestLease == null) "Send VPN test datagram" else "Authorize one VPN test datagram"

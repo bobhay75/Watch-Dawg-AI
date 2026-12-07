@@ -30,7 +30,11 @@ internal object NetGuardVpnStartRequest {
         val policyDeniedFrames: Long = 0,
         val busyDrops: Long = 0,
         val upstreamDrops: Long = 0,
-    )
+        val uploadReviewThreshold: Long? = null,
+    ) {
+        val uploadReviewTriggered: Boolean
+            get() = uploadReviewThreshold?.let { forwardedPayloadBytes >= it } ?: false
+    }
 
     class ProbeLease(val expiresAtMillis: Long, private val revoke: () -> Unit) : AutoCloseable {
         private val closed = AtomicBoolean()
@@ -57,6 +61,13 @@ internal object NetGuardVpnStartRequest {
     @Synchronized
     fun resetTraffic() {
         traffic = Traffic()
+    }
+
+    @Synchronized
+    fun configureUploadReview(thresholdBytes: Long?) {
+        require(thresholdBytes == null || thresholdBytes > 0)
+        if (!status.tunnelOpened) return
+        traffic = traffic.copy(uploadReviewThreshold = thresholdBytes)
     }
 
     @Synchronized
