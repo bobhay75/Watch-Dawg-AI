@@ -287,6 +287,8 @@ internal class NetGuardPolicy(
         val existingRule = rules.firstOrNull { it.app == app && it.destination == normalizedDestination }
         if (normalizedDestination.requiresDnsPolicy()) {
             if (existingRule?.requireDnsLease != true || existingRule.dnsNames.isEmpty() || local == null) return false
+        } else if (trustedPolicyKey != null && normalizedDestination.protocolNumber == TCP) {
+            if (existingRule?.requireTcpLease != true || local == null) return false
         } else if (existingRule != null && (!(existingRule.requireUdpLease || existingRule.requireTcpLease) || local == null)) {
             return false
         }

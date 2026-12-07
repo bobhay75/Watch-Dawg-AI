@@ -88,6 +88,8 @@ class NetGuardPolicyTest {
         val local = NetGuardLocalEndpoint(packet.sourceAddress, checkNotNull(packet.sourcePort))
         assertFalse(signedPolicy.decide(packet, app, true, true, true).allowed)
         assertFalse(signedPolicy.authorizeTemporarily(app, destination, 1000, true, true, true, true))
+        val unsignedPort = destination.copy(port = destination.port + 1)
+        assertFalse(signedPolicy.authorizeTemporarily(app, unsignedPort, 1000, true, true, true, true, local))
         assertTrue(signedPolicy.authorizeTemporarily(app, destination, 1000, true, true, true, true, local))
         assertEquals(NetGuardDecisionReason.ALLOWED_BY_TEMPORARY_LEASE,
             signedPolicy.decide(packet, app, true, true, true).reason)
