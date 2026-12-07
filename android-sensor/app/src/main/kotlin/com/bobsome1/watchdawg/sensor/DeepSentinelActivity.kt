@@ -1046,6 +1046,7 @@ class DeepSentinelActivity : Activity() {
                 val suspend = !policy.suspended
                 val action = if (suspend) "Suspend selected app" else "Resume selected app"
                 content.button(action) {
+                    val session = authorizedDashboardLease() ?: return@button
                     showProtectedDialog(AlertDialog.Builder(this)
                         .setTitle(action)
                         .setMessage(if (suspend) {
@@ -1054,7 +1055,7 @@ class DeepSentinelActivity : Activity() {
                             "Android will clear the suspension applied by this administrator."
                         })
                         .setPositiveButton("Confirm") { _, _ ->
-                            val session = authorizedDashboardLease() ?: return@setPositiveButton
+                            if (authorizedDashboardLease() !== session) return@setPositiveButton
                             runDashboardTask({
                                 managedPolicies.setContainment(policy, suspend) { authorizedDashboardLease() === session }
                             }) { showManagedContainment(name) }
@@ -1104,13 +1105,14 @@ class DeepSentinelActivity : Activity() {
             }
             val action = if (denied) "Deny ${permission.label} permission" else "Clear ${permission.label} denial"
             content.button(action) {
+                val session = authorizedDashboardLease() ?: return@button
                 val message = if (denied) "This Android policy revokes ${permission.label} permission for ${policy.target.packageName}."
                     else "This clears the device-owner policy for ${policy.target.packageName}. Android may still require the app to request permission again."
                 showProtectedDialog(AlertDialog.Builder(this)
                     .setTitle(action)
                     .setMessage(message)
                     .setPositiveButton("Confirm") { _, _ ->
-                        val session = authorizedDashboardLease() ?: return@setPositiveButton
+                        if (authorizedDashboardLease() !== session) return@setPositiveButton
                         runDashboardTask({
                             managedPolicies.setAppPermission(policy, denied) { authorizedDashboardLease() === session }
                         }) {
@@ -1125,7 +1127,7 @@ class DeepSentinelActivity : Activity() {
     }
 
     private fun confirmManagedPolicy(control: ManagedSentinelPolicies.Control, blocked: Boolean, action: String) {
-        if (!isUnlocked()) return
+        val session = authorizedDashboardLease() ?: return
         dismissEvidenceDialog()
         val dialog = AlertDialog.Builder(this)
             .setTitle("$action for ${control.label.lowercase()}?")
@@ -1140,7 +1142,7 @@ class DeepSentinelActivity : Activity() {
                 "This clears the policy applied by Watch-Dawg."
             })
             .setPositiveButton(action) { _, _ ->
-                val session = authorizedDashboardLease() ?: return@setPositiveButton
+                if (authorizedDashboardLease() !== session) return@setPositiveButton
                 runDashboardTask({
                     managedPolicies.set(control, blocked) { authorizedDashboardLease() === session }
                 }) { showManagedPolicies() }
