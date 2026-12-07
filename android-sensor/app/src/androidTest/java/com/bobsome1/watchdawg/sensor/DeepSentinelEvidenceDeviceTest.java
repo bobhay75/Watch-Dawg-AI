@@ -69,8 +69,22 @@ public final class DeepSentinelEvidenceDeviceTest extends InstrumentationTestCas
 
             evidence.retain(storage, 2);
             File blockedTemporaryPath = new File(directory, journal.getName() + ".tmp");
-            assertTrue(blockedTemporaryPath.mkdir());
             byte[] previousCiphertext = Files.readAllBytes(journal.toPath());
+            try {
+                evidence.append(storage, posture, null, () -> false);
+                fail("Expired authorization must reject a record append");
+            } catch (IllegalStateException expected) {
+                assertEquals("The owner review expired", expected.getMessage());
+            }
+            try {
+                evidence.retain(storage, 1, () -> false);
+                fail("Expired authorization must reject a retention reduction");
+            } catch (IllegalStateException expected) {
+                assertEquals("The owner review expired", expected.getMessage());
+            }
+            assertTrue(Arrays.equals(previousCiphertext, Files.readAllBytes(journal.toPath())));
+            assertFalse(blockedTemporaryPath.exists());
+            assertTrue(blockedTemporaryPath.mkdir());
             try {
                 evidence.retain(storage, 1);
                 fail("Retention must report an error when the journal cannot be replaced");

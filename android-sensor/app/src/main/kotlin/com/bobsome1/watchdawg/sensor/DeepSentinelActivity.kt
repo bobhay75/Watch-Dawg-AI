@@ -396,16 +396,14 @@ class DeepSentinelActivity : Activity() {
             "Records are encrypted on this device. Signed exports identify this installation " +
             "and go to the file provider you choose.")
         content.button("Record current posture") {
-            if (isUnlocked()) {
-                val posture = runCatching { readPosture() }.getOrElse {
-                    showMessage("Android posture unavailable")
-                    return@button
-                }
-                runDashboardTask(
-                    { DeepSentinelEvidence.append(applicationContext, posture) },
-                    finish = { showMessage("Recorded posture event ${it.sequence}") },
-                )
+            val session = authorizedDashboardLease() ?: return@button
+            val posture = runCatching { readPosture() }.getOrElse {
+                showMessage("Android posture unavailable")
+                return@button
             }
+            runDashboardTask({
+                DeepSentinelEvidence.append(applicationContext, posture) { authorizedDashboardLease() === session }
+            }) { showMessage("Recorded posture event ${it.sequence}") }
         }
         content.button("Review evidence") {
             runDashboardTask(
@@ -1085,8 +1083,9 @@ class DeepSentinelActivity : Activity() {
                     val posture = readPosture()
                     val state = if (observed.suspended) DeepSentinelEvidence.ContainmentObservation.SUSPENDED
                         else DeepSentinelEvidence.ContainmentObservation.AVAILABLE
-                    check(authorizedDashboardLease() === session)
-                    DeepSentinelEvidence.append(applicationContext, posture, state)
+                    DeepSentinelEvidence.append(applicationContext, posture, state) {
+                        authorizedDashboardLease() === session
+                    }
                 }) { showMessage("Recorded containment observation ${it.sequence}") }
             }
             content.button("Review another app") { showManagedContainmentLookup() }
@@ -1858,7 +1857,7 @@ class DeepSentinelActivity : Activity() {
     )
 
     private fun chooseRetention() {
-        if (!isUnlocked()) return
+        val session = authorizedDashboardLease() ?: return
         AlertDialog.Builder(this)
             .setTitle("Maximum retained records")
             .setItems(arrayOf("16", "32", "128")) { _, index ->
@@ -1867,8 +1866,11 @@ class DeepSentinelActivity : Activity() {
                     .setTitle("Keep up to $limit records?")
                     .setMessage("Reducing retention permanently removes older records from this device.")
                     .setPositiveButton("Apply") { _, _ ->
+                        if (authorizedDashboardLease() !== session) return@setPositiveButton
                         runDashboardTask({
-                            DeepSentinelEvidence.retain(applicationContext, limit)
+                            DeepSentinelEvidence.retain(applicationContext, limit) {
+                                authorizedDashboardLease() === session
+                            }
                         }) { dismissEvidenceDialog(); showDashboard() }
                     }
                     .setNegativeButton("Cancel", null)

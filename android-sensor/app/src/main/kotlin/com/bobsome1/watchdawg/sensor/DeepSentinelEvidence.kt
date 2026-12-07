@@ -72,7 +72,8 @@ internal object DeepSentinelEvidence {
 
     @JvmOverloads
     @Synchronized
-    fun append(context: Context, posture: Posture, containment: ContainmentObservation? = null): Record {
+    fun append(context: Context, posture: Posture, containment: ContainmentObservation? = null,
+        isAuthorized: () -> Boolean = { true }): Record {
         val journal = read(context)
         val records = journal.records
         val last = records.lastOrNull()
@@ -90,7 +91,7 @@ internal object DeepSentinelEvidence {
             if (bootCount >= 0) CaptureClock(bootCount, SystemClock.elapsedRealtime()) else null,
             containment,
         )
-        write(file(context), journal.copy(records = (records + record).takeLast(journal.retention)))
+        write(file(context), journal.copy(records = (records + record).takeLast(journal.retention)), isAuthorized)
         return record
     }
 
@@ -105,12 +106,13 @@ internal object DeepSentinelEvidence {
     @Synchronized
     fun history(context: Context): List<Record> = read(context).records
 
+    @JvmOverloads
     @Synchronized
-    fun retain(context: Context, retention: Int) {
+    fun retain(context: Context, retention: Int, isAuthorized: () -> Boolean = { true }) {
         require(retention in 1..MAX_RECORDS)
         val journal = read(context)
         val retained = Journal(journal.records.takeLast(retention), retention)
-        if (journal != retained) write(file(context), retained)
+        if (journal != retained) write(file(context), retained, isAuthorized)
     }
 
     @Synchronized
@@ -207,7 +209,7 @@ internal object DeepSentinelEvidence {
         }
     }
 
-    private fun write(file: File, journal: Journal) {
+    private fun write(file: File, journal: Journal, isAuthorized: () -> Boolean) {
         val payload = CanonicalJson.encode(
             mapOf(
                 "retention" to journal.retention,
@@ -222,7 +224,9 @@ internal object DeepSentinelEvidence {
         require(cipher.iv.size == IV_BYTES)
         val encrypted = cipher.iv + cipher.doFinal(payload)
         require(encrypted.size <= MAX_BYTES)
-        DurableFile.replace(file, encrypted)
+        DurableFile.replace(file, encrypted) {
+            check(isAuthorized()) { "The owner review expired" }
+        }
     }
 
     private fun key(create: Boolean): SecretKey {
