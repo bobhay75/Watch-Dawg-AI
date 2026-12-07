@@ -438,8 +438,22 @@ public final class DeepSentinelActivityTest
         assertNull(handoff.take(expired));
         String nonce = handoff.offer(staged, android.os.SystemClock.elapsedRealtime() + 10_000L);
         assertNull(handoff.take("different-request"));
-        assertEquals(staged, handoff.take(nonce));
-        assertNull(handoff.take(nonce));
+        NetGuardVpnStartRequest.Start udp = handoff.takeStart(nonce);
+        assertNotNull(udp);
+        assertEquals(staged, udp.getPlan());
+        assertFalse(udp.getTcpTest());
+        assertNull(handoff.takeStart(nonce));
+
+        long deadline = SystemClock.elapsedRealtime() + 10_000L;
+        String discarded = handoff.offer(staged, deadline);
+        String tcpNonce = handoff.offer(staged, deadline, true);
+        assertNull(handoff.takeStart(discarded));
+        NetGuardVpnStartRequest.Start tcp = handoff.takeStart(tcpNonce);
+        assertNotNull(tcp);
+        assertEquals(staged, tcp.getPlan());
+        assertTrue(tcp.getTcpTest());
+        assertEquals(deadline, tcp.getDeadline());
+        assertNull(handoff.takeStart(tcpNonce));
     }
 
     public void testStartsLockedWithSecureWindow() {
