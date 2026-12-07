@@ -827,6 +827,15 @@ public final class DeepSentinelActivityTest
 
     @DeviceCredentialFixture
     public void testIsolatedOwnerTcpConsentAndFixedExchange() throws Exception {
+        verifyIsolatedOwnerTcp(51885, false);
+    }
+
+    @DeviceCredentialFixture
+    public void testIsolatedOwnerTcpManualRevocation() throws Exception {
+        verifyIsolatedOwnerTcp(51886, true);
+    }
+
+    private void verifyIsolatedOwnerTcp(int port, boolean revoke) throws Exception {
         DeepSentinelActivity activity = getActivity();
         if (!activity.getPackageName().endsWith(".tcppreview")) return;
         assertTrue("Use only the disposable Android emulator",
@@ -860,7 +869,7 @@ public final class DeepSentinelActivityTest
             NetGuardAppIdentity owner = new AndroidNetGuardIdentitySource(
                     connectivity, activity.getPackageManager(), Build.VERSION.SDK_INT).identityForUid(Process.myUid());
             assertNotNull(owner);
-            NetGuardRule tcp = new NetGuardRule(owner, new NetGuardDestination(4, "10.0.2.2", 6, 51885),
+            NetGuardRule tcp = new NetGuardRule(owner, new NetGuardDestination(4, "10.0.2.2", 6, port),
                     false, java.util.Collections.emptySet(), false, false, true);
             byte[] payload = NetGuardPolicy.Companion.signedPayload(43L, java.util.Collections.singletonList(tcp));
             tapDashboardButton(activity, "Import signed NetGuard rules");
@@ -895,7 +904,7 @@ public final class DeepSentinelActivityTest
                 activeVpn.bindSocket(unleased);
                 unleased.bind(new InetSocketAddress(InetAddress.getByName("198.18.0.1"), 0));
                 try {
-                    unleased.connect(new InetSocketAddress(peer, 51885), 750);
+                    unleased.connect(new InetSocketAddress(peer, port), 750);
                     fail("The signed TCP peer accepted a connection without a lease");
                 } catch (SocketTimeoutException expected) {
                     // The exact route drops the unleased opening.
@@ -903,7 +912,26 @@ public final class DeepSentinelActivityTest
             }
             tapDashboardButton(activity, "Review TCP test exchange");
             clickDialogButton(ui, "Send fixed test request");
-            awaitDashboardText(activity, "TCP test reply matched.");
+            if (revoke) {
+                awaitDashboardText(activity, "Revoke VPN test authorization");
+                try (Socket observer = new Socket()) {
+                    observer.connect(new InetSocketAddress(InetAddress.getLoopbackAddress(), 51887), 500);
+                    observer.setSoTimeout(1500);
+                    assertEquals("The separate observer must receive the request before revocation",
+                            '1', observer.getInputStream().read());
+                }
+                getInstrumentation().runOnMainSync(() -> {
+                    View revokeButton = findText(activity.getWindow().getDecorView(), "Revoke VPN test authorization");
+                    assertNotNull(revokeButton);
+                    assertTrue("The authorization must still be active", revokeButton.isShown());
+                    assertTrue(revokeButton.performClick());
+                });
+                await("The dashboard must report that the revoked test ended without a reply", () ->
+                        dashboardHasText(activity, "The TCP test did not complete within its authorization.") ||
+                        dashboardHasText(activity, "TCP test reply was incomplete, different, or outside the lease."));
+            } else {
+                awaitDashboardText(activity, "TCP test reply matched.");
+            }
             assertFalse(dashboardHasText(activity, "Review TCP test exchange"));
         } finally {
             Intent stop = new Intent().setClassName(activity, "com.bobsome1.watchdawg.sensor.NetGuardOwnerTcpVpnService")
@@ -911,6 +939,10 @@ public final class DeepSentinelActivityTest
             activity.startService(stop);
             await("Owner TCP VPN must close", () -> AndroidVpnPosture.read(connectivity) == AndroidVpnPosture.NON_VPN);
             if (keyguard.isDeviceSecure()) runShell(ui, "locksettings clear --old " + FIXTURE_PIN);
+            File directory = activity.getNoBackupFilesDir();
+            for (String name : Arrays.asList("deep-sentinel-netguard-trust-v1", "deep-sentinel-netguard-rules-v1")) {
+                new android.util.AtomicFile(new File(directory, name)).delete();
+            }
         }
     }
 

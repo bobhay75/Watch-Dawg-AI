@@ -105,6 +105,20 @@ def observe_tcp(listener, prefix, send_reply=True):
                 continue
 
 
+def signal_revoke_request(listener):
+    while True:
+        connection, _ = listener.accept()
+        with connection:
+            deadline = monotonic() + 2
+            received = result_dir / "owner-tcp-revoke-host-forwarded"
+            while not received.is_file() and monotonic() < deadline:
+                sleep(0.02)
+            try:
+                connection.sendall(b"1" if received.is_file() else b"0")
+            except OSError:
+                pass
+
+
 with (
     socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as listener,
     socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as dns_listener,
@@ -112,6 +126,7 @@ with (
     socket.socket() as tcp_listener,
     socket.socket() as owner_tcp_listener,
     socket.socket() as owner_tcp_revoke_listener,
+    socket.socket() as owner_tcp_revoke_signal,
 ):
     dns_listener.bind(("127.0.0.1", 53))
     listener.bind(("127.0.0.1", 51883))
@@ -127,6 +142,10 @@ with (
         Thread(target=observe_tcp, args=(server, prefix, send_reply), daemon=True).start()
     Thread(target=observe_denied_port, args=(denied_listener,), daemon=True).start()
     Thread(target=observe_owner_dns, args=(dns_listener,), daemon=True).start()
+    owner_tcp_revoke_signal.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    owner_tcp_revoke_signal.bind(("127.0.0.1", 51887))
+    owner_tcp_revoke_signal.listen(1)
+    Thread(target=signal_revoke_request, args=(owner_tcp_revoke_signal,), daemon=True).start()
     (result_dir / "ready").touch()
     parallel = {}
     while True:

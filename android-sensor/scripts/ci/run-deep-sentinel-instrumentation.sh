@@ -6,7 +6,11 @@ mkdir -p "$results_dir" || exit 1
 fixture_dir=$(mktemp -d) || exit 1
 observer_pid=
 previous_stay_on=
+owner_tcp_reverse=
 cleanup() {
+  if [ -n "$owner_tcp_reverse" ]; then
+    adb reverse --remove tcp:51887 >/dev/null 2>&1 || true
+  fi
   if [ -n "$observer_pid" ]; then
     kill "$observer_pid" 2>/dev/null || true
     wait "$observer_pid" 2>/dev/null || true
@@ -65,9 +69,14 @@ timeout --kill-after=20s 8m gradle --no-daemon --stacktrace --continue "-PnetGua
   :app:connectedDebugAndroidTest :netguard-fixture:connectedDebugAndroidTest
 result=$?
 if [ "$#" -eq 1 ]; then
+  if adb reverse tcp:51887 tcp:51887 >/dev/null; then
+    owner_tcp_reverse=1
+  else
+    exit 1
+  fi
   if ! timeout --kill-after=20s 5m gradle --no-daemon --stacktrace \
       "-PnetGuardOwnerTcpAar=$fixture_aar" -PdeepSentinelTestOwnerTcpPreview \
-      "-Pandroid.testInstrumentationRunnerArguments.class=$dashboard_test#testIsolatedOwnerTcpConsentAndFixedExchange" \
+      "-Pandroid.testInstrumentationRunnerArguments.class=$dashboard_test#testIsolatedOwnerTcpConsentAndFixedExchange,$dashboard_test#testIsolatedOwnerTcpManualRevocation" \
       :app:connectedOwnerTcpPreviewAndroidTest; then
     result=1
   fi
@@ -89,6 +98,16 @@ if [ "$#" -eq 1 ]; then
   else
     printf 'Observed owner TCP request and end-of-stream after %s ms.\n' \
       "$owner_tcp_close_ms" | tee "$results_dir/netguard-owner-tcp-host.txt"
+  fi
+  owner_revoke_ms=$(cat "$fixture_dir/owner-tcp-revoke-host-close-ms" 2>/dev/null)
+  owner_revoke_accepts=$(cat "$fixture_dir/owner-tcp-revoke-host-accepts" 2>/dev/null)
+  printf 'accepted-streams %s\nclose-ms %s\n' "${owner_revoke_accepts:-0}" "${owner_revoke_ms:-unobserved}" \
+    > "$results_dir/netguard-owner-tcp-revoke-observations.txt"
+  if [ "$owner_revoke_accepts" != 1 ] || [ ! -f "$fixture_dir/owner-tcp-revoke-host-forwarded" ] ||
+     [ ! -f "$fixture_dir/owner-tcp-revoke-host-closed" ] ||
+     [[ ! "$owner_revoke_ms" =~ ^[0-9]{1,5}$ ]] || [ "$owner_revoke_ms" -ge 750 ]; then
+    echo "The owner TCP observer did not verify stream closure within 750 ms of the held request." >&2
+    result=1
   fi
 fi
 for phase in forwarded restart-forwarded binary-udp dns-ipv4 leased leased-peer survivor tcp-host-forwarded tcp-host-closed; do
