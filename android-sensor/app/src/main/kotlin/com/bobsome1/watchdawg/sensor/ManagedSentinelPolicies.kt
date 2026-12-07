@@ -21,6 +21,7 @@ internal class ManagedSentinelPolicies(context: Context) {
     )
 
     enum class AppPermission(val permission: String, val label: String, val module: String) {
+        CAMERA(Manifest.permission.CAMERA, "camera", "EyeLock"),
         MICROPHONE(Manifest.permission.RECORD_AUDIO, "microphone", "MicLock"),
         BACKGROUND_LOCATION(Manifest.permission.ACCESS_BACKGROUND_LOCATION, "background location", "GeoLock"),
     }

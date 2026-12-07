@@ -955,6 +955,9 @@ class DeepSentinelActivity : Activity() {
                     confirmManagedPolicy(control, blocked = !blocked, action = action)
                 }
             }
+            content.button("Review an app’s camera permission") {
+                showManagedPermissionLookup(ManagedSentinelPolicies.AppPermission.CAMERA)
+            }
             content.button("Review an app’s microphone permission") {
                 showManagedPermissionLookup(ManagedSentinelPolicies.AppPermission.MICROPHONE)
             }

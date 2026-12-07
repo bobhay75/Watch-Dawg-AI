@@ -1298,6 +1298,9 @@ public final class DeepSentinelActivityTest
             tapDashboardButton(activity, "Review another app");
             tapDashboardButton(activity, "Return to Managed policies");
             verifyManagedBackgroundLocationPolicy(ui, activity, policies, verifyDialer);
+            tapDashboardButton(activity, "Review another app");
+            tapDashboardButton(activity, "Return to Managed policies");
+            verifyManagedCameraPermissionPolicy(ui, activity, policies, verifyDialer);
             tapDashboardButton(activity, "Lock dashboard");
             assertFalse(dashboardHasText(activity, "Managed policy preview"));
         } finally {
@@ -1375,6 +1378,36 @@ public final class DeepSentinelActivityTest
             verifyDialer.run();
         } finally {
             runShell(ui, "pm revoke --user 0 " + peer + " " + coarse);
+        }
+    }
+
+    private void verifyManagedCameraPermissionPolicy(UiAutomation ui, DeepSentinelActivity activity,
+            DevicePolicyManager policies, Runnable verifyDialer) throws Exception {
+        String peer = "com.bobsome1.watchdawg.netguardfixture.competitor";
+        String permission = Manifest.permission.CAMERA;
+        android.content.ComponentName admin = new android.content.ComponentName(activity,
+                "com.bobsome1.watchdawg.sensor.DeepSentinelAdminReceiver");
+        PackageManager packages = activity.getPackageManager();
+        try {
+            runShell(ui, "pm grant --user 0 " + peer + " " + permission);
+            assertEquals(PackageManager.PERMISSION_GRANTED, packages.checkPermission(permission, peer));
+            tapDashboardButton(activity, "Review an app’s camera permission");
+            lookUpManagedPermissionPeer(activity, peer, "Review camera permission");
+            awaitDashboardText(activity, "Android reports permission granted");
+            tapDashboardButton(activity, "Deny camera permission");
+            clickDialogButton(ui, "Confirm");
+            awaitDashboardText(activity, "Device-owner denial set");
+            assertEquals(PackageManager.PERMISSION_DENIED, packages.checkPermission(permission, peer));
+            assertFalse(policies.getCameraDisabled(admin));
+            verifyDialer.run();
+            tapDashboardButton(activity, "Clear camera denial");
+            clickDialogButton(ui, "Confirm");
+            awaitDashboardText(activity, "Device-owner denial clear");
+            assertEquals(DevicePolicyManager.PERMISSION_GRANT_STATE_DEFAULT,
+                    policies.getPermissionGrantState(admin, peer, permission));
+            assertEquals(PackageManager.PERMISSION_DENIED, packages.checkPermission(permission, peer));
+        } finally {
+            runShell(ui, "pm revoke --user 0 " + peer + " " + permission);
         }
     }
 
