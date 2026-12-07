@@ -15,6 +15,20 @@ class GateKeeperTest {
     private val gate = GateKeeper({ now }, { locked })
 
     @Test
+    fun credentialPromptCannotRecoverANewerDeadboltEngagement() {
+        val original = Any()
+        val newer = Any()
+        val recovery = DeepSentinelActivity.CredentialRequest(true, original)
+        val unlock = DeepSentinelActivity.CredentialRequest(false, original)
+        assertTrue(recovery.authorizes(true, original))
+        assertFalse(recovery.authorizes(true, newer))
+        assertFalse(recovery.authorizes(false, original))
+        assertTrue(unlock.authorizes(false, original))
+        assertFalse(unlock.authorizes(false, newer))
+        assertFalse(unlock.authorizes(true, original))
+    }
+
+    @Test
     fun deniesByDefaultAndExpiresAtTheMonotonicDeadline() {
         assertNull(gate.dashboardLease())
         assertNull(gate.authorizeExport())
