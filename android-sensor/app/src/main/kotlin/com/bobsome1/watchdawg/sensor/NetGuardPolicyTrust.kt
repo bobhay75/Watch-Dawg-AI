@@ -92,12 +92,16 @@ internal class NetGuardPolicyTrust(context: Context) {
         }
     }
 
-    fun enroll(enrollment: Enrollment) = synchronized(lock) {
+    @JvmOverloads
+    fun enroll(enrollment: Enrollment, isAuthorized: () -> Boolean = { true }) = synchronized(lock) {
         check(read() == null) { "A NetGuard policy signer is already enrolled" }
+        check(isAuthorized()) { "The owner review expired" }
         write(enrollment.copy(lockedMinimum = false, acceptedPolicy = null))
     }
 
-    fun replaceBeforeImport(expected: Enrollment, replacement: Enrollment) = synchronized(lock) {
+    @JvmOverloads
+    fun replaceBeforeImport(expected: Enrollment, replacement: Enrollment,
+        isAuthorized: () -> Boolean = { true }) = synchronized(lock) {
         val current = checkNotNull(read())
         check(current.fingerprint == expected.fingerprint && current.minimumRevision == expected.minimumRevision &&
             current.lockedMinimum == expected.lockedMinimum) { "The enrolled signer changed before confirmation" }
@@ -105,6 +109,7 @@ internal class NetGuardPolicyTrust(context: Context) {
         check(!current.lockedMinimum || replacement.minimumRevision >= current.minimumRevision) {
             "A recovered revision floor cannot be lowered"
         }
+        check(isAuthorized()) { "The owner review expired" }
         write(replacement.copy(lockedMinimum = current.lockedMinimum, acceptedPolicy = null))
     }
 
@@ -153,7 +158,9 @@ internal class NetGuardPolicyTrust(context: Context) {
         ReviewedPolicy(enrolled.fingerprint, enrolled.minimumRevision, previous, revision, DeviceIdentity.sha256Hex(stable))
     }
 
-    fun importPolicy(review: ReviewedPolicy, payload: ByteArray, signature: ByteArray): Long? = synchronized(lock) {
+    @JvmOverloads
+    fun importPolicy(review: ReviewedPolicy, payload: ByteArray, signature: ByteArray,
+        isAuthorized: () -> Boolean = { true }): Long? = synchronized(lock) {
         if (payload.size !in 1..NetGuardPolicy.MAX_SIGNED_PAYLOAD_BYTES) return null
         if (signature.size !in 1..NetGuardPolicy.MAX_SIGNATURE_BYTES) return null
         val stable = payload.copyOf()
@@ -165,6 +172,7 @@ internal class NetGuardPolicyTrust(context: Context) {
         if (store.verifiedRevision() != review.previousRevision ||
             store.reviewRevision(stable, stableSignature) != review.revision
         ) return null
+        if (!isAuthorized()) return null
         policyChangeGeneration++
         // A torn write must block the prior snapshot instead of restoring superseded rules.
         write(enrolled.copy(acceptedPolicy = AcceptedPolicy(review.revision, review.payloadFingerprint)))
@@ -185,9 +193,11 @@ internal class NetGuardPolicyTrust(context: Context) {
         ResetReview(enrolled.fingerprint, enrolled.minimumRevision, revision, staged.isFailure, replacementMinimum)
     }
 
-    fun resetStagedPolicy(review: ResetReview): Boolean = synchronized(lock) {
+    @JvmOverloads
+    fun resetStagedPolicy(review: ResetReview, isAuthorized: () -> Boolean = { true }): Boolean = synchronized(lock) {
         val enrolled = read() ?: return false
         if (reviewReset(enrolled, review.replacementMinimum) != review) return false
+        if (!isAuthorized()) return false
         // Commit the higher floor before removing the policy. An interrupted reset fails closed.
         policyChangeGeneration++
         write(enrolled.copy(

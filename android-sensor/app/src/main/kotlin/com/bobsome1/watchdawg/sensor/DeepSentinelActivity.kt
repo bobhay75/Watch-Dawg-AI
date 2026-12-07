@@ -830,9 +830,9 @@ class DeepSentinelActivity : Activity() {
                             .setPositiveButton(if (enrolled == null) "Enroll signer" else "Replace signer") { _, _ ->
                                 if (authorizedDashboardLease() !== session) return@setPositiveButton
                                 runDashboardTask({
-                                    check(authorizedDashboardLease() === session)
-                                    if (enrolled == null) trust.enroll(candidate)
-                                    else trust.replaceBeforeImport(enrolled, candidate)
+                                    val authorized = { authorizedDashboardLease() === session }
+                                    if (enrolled == null) trust.enroll(candidate, authorized)
+                                    else trust.replaceBeforeImport(enrolled, candidate, authorized)
                                 }) { showNetGuardPolicyTrust() }
                             }
                             .setNegativeButton("Cancel", null)
@@ -873,8 +873,7 @@ class DeepSentinelActivity : Activity() {
                         .setPositiveButton("Remove staged policy") { _, _ ->
                             if (authorizedDashboardLease() !== session) return@setPositiveButton
                             runDashboardTask({
-                                check(authorizedDashboardLease() === session)
-                                trust.resetStagedPolicy(review)
+                                trust.resetStagedPolicy(review) { authorizedDashboardLease() === session }
                             }) { changed ->
                                 if (NetGuardVpnStartRequest.status.tunnelOpened) stopVpnPreview()
                                 if (changed) showNetGuardPolicyTrust()
@@ -924,8 +923,7 @@ class DeepSentinelActivity : Activity() {
                             .setPositiveButton("Import policy") { _, _ ->
                                 if (authorizedDashboardLease() !== session) return@setPositiveButton
                                 runDashboardTask({
-                                    check(authorizedDashboardLease() === session)
-                                    trust.importPolicy(reviewed, payload, signed)
+                                    trust.importPolicy(reviewed, payload, signed) { authorizedDashboardLease() === session }
                                 }) { revision ->
                                     if (revision == null) showMessage("Policy rejected. Reopen the review and try again.")
                                     else {

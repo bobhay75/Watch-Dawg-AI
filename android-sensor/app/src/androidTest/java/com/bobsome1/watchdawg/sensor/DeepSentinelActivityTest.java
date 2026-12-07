@@ -314,6 +314,8 @@ public final class DeepSentinelActivityTest
             byte[] nextSignature = signPolicyBytes(original, next);
             NetGuardPolicyTrust.ReviewedPolicy nextReview = reopened.reviewPolicy(stored, next, nextSignature);
             assertNotNull(nextReview);
+            assertNull(reopened.importPolicy(originalReview, current, signature, () -> false));
+            assertNull(reopened.read().getAcceptedPolicy());
             assertEquals(Long.valueOf(42L), reopened.importPolicy(originalReview, current, signature));
             NetGuardPolicyTrust restored = new NetGuardPolicyTrust(context);
             assertEquals(Long.valueOf(42L), restored.stagedRevision());
@@ -387,6 +389,8 @@ public final class DeepSentinelActivityTest
             assertNotNull(recovery);
             assertTrue(recovery.getIntegrityError());
             assertTrue("Reviewing recovery must leave the snapshot in place", snapshot.exists());
+            assertFalse(restored.resetStagedPolicy(recovery, () -> false));
+            assertEquals(recovery, restored.reviewReset(restored.read(), recovery.getReplacementMinimum()));
             assertTrue(restored.resetStagedPolicy(recovery));
             NetGuardPolicyTrust recovered = new NetGuardPolicyTrust(context);
             NetGuardPolicyTrust.Enrollment afterReset = recovered.read();
