@@ -113,6 +113,7 @@ class DeepSentinelActivity : Activity() {
     private data class PendingExport(val bytes: ByteArray, val lease: GateKeeper.Lease)
     private var outboundTotalLabel: TextView? = null
     private var vpnTrafficLabel: TextView? = null
+    private var watchDawgVisibleInRecording = false
 
     private data class OutboundSample(val bytes: Long, val elapsedMillis: Long)
 
@@ -484,6 +485,10 @@ class DeepSentinelActivity : Activity() {
                     append("\nSession upload review threshold · %,d payload bytes".format(threshold))
                 }
             }
+            if (watchDawgVisibleInRecording && traffic.uploadReviewTriggered) {
+                append("\nReview suggested · Low severity. Android reports Watch-Dawg visible in a recording, " +
+                    "and the VPN session has reached your cumulative UDP upload threshold.")
+            }
             if (traffic.busyDrops > 0) {
                 append("\n%,d UDP datagrams dropped while the preview was busy".format(traffic.busyDrops))
             }
@@ -550,6 +555,10 @@ class DeepSentinelActivity : Activity() {
         if (packageManager.resolveService(vpnPreviewIntent(), 0) != null && NetGuardVpnStartRequest.status.tunnelOpened) {
             content.heading("NetGuard VPN preview activity")
             vpnTrafficLabel = content.line(vpnTrafficText())
+            if (Build.VERSION.SDK_INT >= 35) {
+                val recording = content.line("Watch-Dawg recording visibility · Unverified · Waiting for Android")
+                observeScreenRecording(recording)
+            }
             content.line("The preview filters only Watch-Dawg traffic to destinations with signed UDP rules.")
             content.line("Other destinations and apps use Android’s normal routing.")
             content.button("Set session upload review threshold") { reviewVpnUploadThreshold() }
@@ -1538,16 +1547,23 @@ class DeepSentinelActivity : Activity() {
         val callback = object : Consumer<Int> {
             override fun accept(state: Int) {
                 if (screenRecordingCallback !== this || !label.isAttachedToWindow || !isUnlocked()) return
-                label.text = screenRecordingStatus(state)
+                updateRecordingVisible(label, state)
             }
         }
         screenRecordingCallback = callback
-        label.text = try {
-            screenRecordingStatus(windowManager.addScreenRecordingCallback(mainExecutor, callback))
+        try {
+            updateRecordingVisible(label, windowManager.addScreenRecordingCallback(mainExecutor, callback))
         } catch (_: RuntimeException) {
             stopScreenRecordingObservation()
-            "Watch-Dawg recording visibility · Error · Android observation unavailable"
+            label.text = "Watch-Dawg recording visibility · Error · Android observation unavailable"
         }
+    }
+
+    @TargetApi(35)
+    private fun updateRecordingVisible(label: TextView, state: Int) {
+        watchDawgVisibleInRecording = state == WindowManager.SCREEN_RECORDING_STATE_VISIBLE
+        label.text = screenRecordingStatus(state)
+        vpnTrafficLabel?.let { it.text = vpnTrafficText() }
     }
 
     @TargetApi(35)
@@ -1560,6 +1576,7 @@ class DeepSentinelActivity : Activity() {
     }
 
     private fun stopScreenRecordingObservation() {
+        watchDawgVisibleInRecording = false
         val callback = screenRecordingCallback ?: return
         screenRecordingCallback = null
         if (Build.VERSION.SDK_INT >= 35) runCatching { windowManager.removeScreenRecordingCallback(callback) }

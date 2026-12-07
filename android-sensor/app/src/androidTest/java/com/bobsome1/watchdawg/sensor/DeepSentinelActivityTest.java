@@ -948,6 +948,8 @@ public final class DeepSentinelActivityTest
                         () -> dashboardHasTextContaining(activity, "The preview reached your"));
                 NetGuardVpnStartRequest.Traffic beforeDeniedProbe = NetGuardVpnStartRequest.INSTANCE.getTraffic();
                 assertTrue(beforeDeniedProbe.getUploadReviewTriggered());
+                assertFalse("A traffic threshold alone must not produce a recording correlation",
+                        dashboardHasTextContaining(activity, "VPN session has reached your cumulative UDP upload threshold"));
                 tapDashboardButton(activity, "Set session upload review threshold");
                 clickDialogButton(ui, "Clear threshold");
                 await("Clearing the threshold must remove its notice",

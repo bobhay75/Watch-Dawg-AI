@@ -167,6 +167,14 @@ emergency calls and essential-service compatibility still require acceptance.
 
 To reverse a microphone denial, return to the same package and choose **Clear microphone denial**. This clears the device-owner policy. The app may need to request microphone permission again through Android. Changes to app roles after denial, third-party communications dependencies, and emergency calling compatibility still require validation. Per-app live microphone attribution and temporary microphone authorization remain unimplemented. The Managed permission review does not open the microphone.
 
+On Android 15 and later, the open NetGuard activity review can show a
+low-severity notice when Android reports Watch-Dawg visible in a recording
+and the active VPN preview has reached the owner’s cumulative UDP upload
+threshold. The notice pairs current observations for the Watch-Dawg app and
+its scoped VPN session. The cumulative counter can include traffic sent
+before recording visibility changed. The preview does not capture media or
+retain the notice.
+
 ### Signed NetGuard rule snapshots
 
 The Kotlin policy engine can verify `SHA256withECDSA` signatures over UTF-8
