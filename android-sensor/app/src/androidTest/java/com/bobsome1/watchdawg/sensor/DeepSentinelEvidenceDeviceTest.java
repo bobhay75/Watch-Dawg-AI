@@ -105,6 +105,12 @@ public final class DeepSentinelEvidenceDeviceTest extends InstrumentationTestCas
             assertEquals(1, evidence.history(storage).size());
             assertEquals(4L, evidence.history(storage).get(0).getSequence());
 
+            evidence.retain(storage, 2);
+            evidence.append(storage, posture, DeepSentinelEvidence.ContainmentObservation.SUSPENDED);
+            byte[] containmentExport = evidence.signedExport(storage);
+            assertEquals(DeepSentinelEvidence.ContainmentObservation.SUSPENDED,
+                    evidence.history(storage).get(1).getContainment());
+
             byte[] altered = Files.readAllBytes(journal.toPath());
             altered[altered.length - 1] ^= 1;
             Files.write(journal.toPath(), altered);
@@ -118,6 +124,7 @@ public final class DeepSentinelEvidenceDeviceTest extends InstrumentationTestCas
             if ("ranchu".equals(Build.HARDWARE) || "goldfish".equals(Build.HARDWARE)) {
                 Files.write(new File(app.getCacheDir(), "ci-blackbox-first.json").toPath(), firstExport);
                 Files.write(new File(app.getCacheDir(), "ci-blackbox-retained.json").toPath(), retainedExport);
+                Files.write(new File(app.getCacheDir(), "ci-blackbox-containment.json").toPath(), containmentExport);
                 Files.write(new File(app.getCacheDir(), "ci-blackbox-key-id").toPath(),
                         DeviceIdentity.keyId().getBytes(java.nio.charset.StandardCharsets.US_ASCII));
             }

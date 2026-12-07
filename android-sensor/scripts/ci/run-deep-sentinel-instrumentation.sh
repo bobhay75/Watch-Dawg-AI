@@ -168,7 +168,7 @@ if [ "$result" -eq 0 ]; then
   fi
 fi
 if [ "$result" -eq 0 ]; then
-  for evidence in ci-blackbox-first.json ci-blackbox-retained.json ci-blackbox-key-id; do
+  for evidence in ci-blackbox-first.json ci-blackbox-retained.json ci-blackbox-containment.json ci-blackbox-key-id; do
     if ! timeout 15s adb exec-out run-as com.bobsome1.watchdawg.sensor cat "cache/$evidence" > "$fixture_dir/$evidence"; then
       echo "Could not read the synthetic Android BlackBox export fixture." >&2
       result=1
@@ -176,7 +176,7 @@ if [ "$result" -eq 0 ]; then
     fi
   done
   if ! timeout 15s adb shell run-as com.bobsome1.watchdawg.sensor rm -f \
-    cache/ci-blackbox-first.json cache/ci-blackbox-retained.json cache/ci-blackbox-key-id; then
+    cache/ci-blackbox-first.json cache/ci-blackbox-retained.json cache/ci-blackbox-containment.json cache/ci-blackbox-key-id; then
     result=1
   fi
 fi
@@ -198,7 +198,15 @@ assert.equal(verified.firstSequence, 2);
 assert.equal(verified.lastSequence, 3);
 assert.throws(() => verifyPostureExport(first, key, { sequence: checkpoint.lastSequence, hash: checkpoint.lastHash }),
   /does not extend the checkpoint/);
-console.log("Verified the Android-signed retained export against its earlier checkpoint and rejected replay.");
+const containment = read("containment.json");
+const mixed = verifyPostureExport(containment, key, { sequence: verified.lastSequence, hash: verified.lastHash });
+assert.equal(mixed.firstSequence, 4);
+assert.equal(mixed.lastSequence, 5);
+const payload = JSON.parse(Buffer.from(JSON.parse(containment).signed_payload, "base64").toString("utf8"));
+assert.equal(payload.format, "watchdawg.deep-sentinel.posture.v2");
+assert.equal(Object.hasOwn(payload.records[0], "managed_containment"), false);
+assert.equal(payload.records[1].managed_containment, "suspended");
+console.log("Verified Android-signed posture and containment exports against their checkpoints and rejected replay.");
 JS
   if [ "$?" -ne 0 ]; then
     echo "The offline verifier could not authenticate Android's BlackBox exports." >&2
