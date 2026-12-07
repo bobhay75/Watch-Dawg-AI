@@ -149,17 +149,48 @@ final class FixtureTcpPath {
         }
     }
 
+    private Socket acceptAuthorizedProxy(ServerSocket proxy, byte[] proxyPassword) throws IOException {
+        while (!closed) {
+            Socket candidate = proxy.accept();
+            boolean admitted = false;
+            try {
+                synchronized (this) {
+                    if (closed) return null;
+                    incoming = candidate;
+                }
+                if (flowClaim.current() == null) continue;
+                InetSocketAddress peer;
+                try {
+                    peer = AuthenticatedSocksPeer.readConnect(candidate, proxyPassword, 1500);
+                } catch (IOException rejected) {
+                    // An incomplete local handshake does not consume the approved flow.
+                    continue;
+                }
+                admitted = !closed && flowClaim.claim(peer) != null;
+                if (admitted) return candidate;
+            } finally {
+                if (!admitted) closeSocket(candidate);
+            }
+        }
+        return null;
+    }
+
     private void relay(ServerSocket proxy, byte[] proxyPassword) {
-        try (Socket control = proxy.accept(); Socket upstream = new Socket()) {
+        try (Socket control = acceptAuthorizedProxy(proxy, proxyPassword)) {
+            if (control != null) relayApprovedConnection(control, flowClaim.current());
+        } catch (IOException error) {
+            synchronized (this) {
+                if (!closed) Log.w(TAG, "Fixture TCP exchange ended", error);
+            }
+        }
+    }
+
+    private void relayApprovedConnection(Socket control, TcpOpeningClaim.Opening opening) throws IOException {
+        try (Socket upstream = new Socket()) {
             synchronized (this) {
                 if (closed) return;
-                incoming = control;
                 protectedSocket = upstream;
             }
-            if (flowClaim.current() == null) return;
-            InetSocketAddress peer = AuthenticatedSocksPeer.readConnect(control, proxyPassword, FIXTURE_READ_LIMIT_MILLIS);
-            TcpOpeningClaim.Opening opening = flowClaim.claim(peer);
-            if (opening == null) return;
             ConnectivityManager connectivity = service.getSystemService(ConnectivityManager.class);
             BooleanSupplier ownerAuthorized = () -> isStillAuthorized(connectivity, opening);
             BooleanSupplier authorized;
@@ -196,10 +227,6 @@ final class FixtureTcpPath {
             control.getOutputStream().write(REPLY);
             ProtectedTcpConnector.read(control, new byte[1], 0, 1,
                     SystemClock.elapsedRealtime() + FIXTURE_READ_LIMIT_MILLIS, authorized);
-        } catch (IOException error) {
-            synchronized (this) {
-                if (!closed) Log.w(TAG, "Fixture TCP exchange ended", error);
-            }
         }
     }
 
