@@ -81,7 +81,7 @@ def reply_after_owner_lease(listener, payload, peer):
     (result_dir / "owner-vpn-lease-late-reply").touch()
 
 
-def observe_tcp(listener):
+def observe_tcp(listener, prefix):
     while True:
         connection, _ = listener.accept()
         with connection:
@@ -90,13 +90,13 @@ def observe_tcp(listener):
                 with connection.makefile("rb") as stream:
                     if stream.read(len(b"NETGUARD-TCP")) != b"NETGUARD-TCP":
                         continue
-                    (result_dir / "tcp-host-forwarded").touch()
+                    (result_dir / f"{prefix}-forwarded").touch()
                     started = monotonic()
                     connection.sendall(b"NETGUARD-TCP-RETURN")
                     if stream.read(1) == b"":
-                        (result_dir / "tcp-host-closed").touch()
+                        (result_dir / f"{prefix}-closed").touch()
                         elapsed_ms = round((monotonic() - started) * 1000)
-                        (result_dir / "tcp-host-close-ms").write_text(str(elapsed_ms), encoding="ascii")
+                        (result_dir / f"{prefix}-close-ms").write_text(str(elapsed_ms), encoding="ascii")
             except OSError:
                 continue
 
@@ -106,6 +106,7 @@ with (
     socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as dns_listener,
     socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as denied_listener,
     socket.socket() as tcp_listener,
+    socket.socket() as owner_tcp_listener,
 ):
     dns_listener.bind(("127.0.0.1", 53))
     listener.bind(("127.0.0.1", 51883))
@@ -115,7 +116,11 @@ with (
     tcp_listener.listen(2)
     Thread(target=observe_denied_port, args=(denied_listener,), daemon=True).start()
     Thread(target=observe_owner_dns, args=(dns_listener,), daemon=True).start()
-    Thread(target=observe_tcp, args=(tcp_listener,), daemon=True).start()
+    owner_tcp_listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    owner_tcp_listener.bind(("127.0.0.1", 51885))
+    owner_tcp_listener.listen(2)
+    Thread(target=observe_tcp, args=(tcp_listener, "tcp-host"), daemon=True).start()
+    Thread(target=observe_tcp, args=(owner_tcp_listener, "owner-tcp-host"), daemon=True).start()
     (result_dir / "ready").touch()
     parallel = {}
     while True:

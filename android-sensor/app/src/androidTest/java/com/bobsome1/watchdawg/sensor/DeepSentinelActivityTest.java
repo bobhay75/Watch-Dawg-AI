@@ -823,6 +823,81 @@ public final class DeepSentinelActivityTest
         }
     }
 
+    @DeviceCredentialFixture
+    public void testIsolatedOwnerTcpConsentAndFixedExchange() throws Exception {
+        DeepSentinelActivity activity = getActivity();
+        if (!activity.getPackageName().endsWith(".tcppreview")) return;
+        assertTrue("Use only the disposable Android emulator",
+                "ranchu".equals(Build.HARDWARE) || "goldfish".equals(Build.HARDWARE));
+        KeyguardManager keyguard = activity.getSystemService(KeyguardManager.class);
+        assertFalse(keyguard.isDeviceSecure());
+        UiAutomation ui = getInstrumentation().getUiAutomation(
+                UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
+        AccessibilityServiceInfo info = ui.getServiceInfo();
+        info.flags |= AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+                | AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+        ui.setServiceInfo(info);
+        ConnectivityManager connectivity = activity.getSystemService(ConnectivityManager.class);
+        try {
+            runShell(ui, "locksettings set-pin " + FIXTURE_PIN);
+            assertTrue(keyguard.isDeviceSecure());
+            authenticateDashboard(activity, ui);
+            tapDashboardButton(activity, "Review network activity");
+            tapDashboardButton(activity, "Review NetGuard policy signer");
+            KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
+            generator.initialize(new ECGenParameterSpec("secp256r1"));
+            KeyPair keys = generator.generateKeyPair();
+            setPolicyField(activity, "P-256 public key in Base64 DER format",
+                    java.util.Base64.getEncoder().encodeToString(keys.getPublic().getEncoded()));
+            setPolicyField(activity, "Minimum policy revision", "43");
+            tapDashboardButton(activity, "Review signer enrollment");
+            clickDialogButton(ui, "Enroll signer");
+            awaitDashboardText(activity, "No signed policy staged");
+
+            NetGuardAppIdentity owner = new AndroidNetGuardIdentitySource(
+                    connectivity, activity.getPackageManager(), Build.VERSION.SDK_INT).identityForUid(Process.myUid());
+            assertNotNull(owner);
+            NetGuardRule tcp = new NetGuardRule(owner, new NetGuardDestination(4, "10.0.2.2", 6, 51885),
+                    false, java.util.Collections.emptySet(), false, false, true);
+            byte[] payload = NetGuardPolicy.Companion.signedPayload(43L, java.util.Collections.singletonList(tcp));
+            tapDashboardButton(activity, "Import signed NetGuard rules");
+            setPolicyField(activity, "Signed policy JSON", new String(payload, StandardCharsets.UTF_8));
+            setPolicyField(activity, "Base64 signature",
+                    java.util.Base64.getEncoder().encodeToString(signPolicyBytes(keys, payload)));
+            tapDashboardButton(activity, "Review policy import");
+            clickDialogButton(ui, "Import policy");
+            awaitDashboardText(activity, "Verified staged policy revision 43");
+            assertFalse(dashboardHasText(activity, "Review limited VPN preview"));
+            runShell(ui, "cmd appops set --user 0 " + activity.getPackageName() + " ACTIVATE_VPN default");
+            assertNotNull(VpnService.prepare(activity));
+            tapDashboardButton(activity, "Review limited TCP test");
+            clickDialogButton(ui, "Request VPN access");
+            AndroidVpnConsent.click(ui, "android:id/button1");
+            await("Owner TCP VPN must open", () -> AndroidVpnPosture.read(connectivity) == AndroidVpnPosture.VPN);
+            LinkProperties links = connectivity.getLinkProperties(connectivity.getActiveNetwork());
+            assertNotNull(links);
+            InetAddress peer = InetAddress.getByName("10.0.2.2");
+            assertTrue(links.getRoutes().stream().anyMatch(route ->
+                    route.getDestination().getPrefixLength() == 32 && route.matches(peer)));
+            assertFalse(links.getRoutes().stream().anyMatch(RouteInfo::isDefaultRoute));
+
+            await("The dashboard must regain focus after granting VPN consent",
+                    () -> dashboardHasFocus(activity));
+            authenticateDashboard(activity, ui);
+            tapDashboardButton(activity, "Review network activity");
+            tapDashboardButton(activity, "Review TCP test exchange");
+            clickDialogButton(ui, "Send fixed test request");
+            awaitDashboardText(activity, "TCP test reply matched.");
+            assertFalse(dashboardHasText(activity, "Review TCP test exchange"));
+        } finally {
+            Intent stop = new Intent().setClassName(activity, "com.bobsome1.watchdawg.sensor.NetGuardOwnerTcpVpnService")
+                    .setAction(NetGuardVpnStartRequest.STOP);
+            activity.startService(stop);
+            await("Owner TCP VPN must close", () -> AndroidVpnPosture.read(connectivity) == AndroidVpnPosture.NON_VPN);
+            if (keyguard.isDeviceSecure()) runShell(ui, "locksettings clear --old " + FIXTURE_PIN);
+        }
+    }
+
     private Intent ownerVpnService(DeepSentinelActivity activity) {
         return new Intent().setClassName(activity,
                 "com.bobsome1.watchdawg.sensor.NetGuardOwnerVpnService");

@@ -17,6 +17,8 @@ android {
     sourceSets.getByName("debug").java.srcDir("src/vpnPreview/kotlin")
     if (providers.gradleProperty("deepSentinelTestManagedPreview").isPresent) {
         testBuildType = "managedPreview"
+    } else if (providers.gradleProperty("deepSentinelTestOwnerTcpPreview").isPresent) {
+        testBuildType = "ownerTcpPreview"
     }
 
     defaultConfig {

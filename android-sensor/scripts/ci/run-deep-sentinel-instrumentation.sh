@@ -64,6 +64,21 @@ timeout --kill-after=20s 8m gradle --no-daemon --stacktrace --continue "-PnetGua
   :netguard-fixture:lintDebug :netguard-fixture:installCompetitor :netguard-fixture:assembleManagedVpn \
   :app:connectedDebugAndroidTest :netguard-fixture:connectedDebugAndroidTest
 result=$?
+if [ "$#" -eq 1 ]; then
+  if ! timeout --kill-after=20s 5m gradle --no-daemon --stacktrace \
+      "-PnetGuardOwnerTcpAar=$fixture_aar" -PdeepSentinelTestOwnerTcpPreview \
+      "-Pandroid.testInstrumentationRunnerArguments.class=$dashboard_test#testIsolatedOwnerTcpConsentAndFixedExchange" \
+      :app:connectedOwnerTcpPreviewAndroidTest; then
+    result=1
+  fi
+  if [ ! -f "$fixture_dir/owner-tcp-host-forwarded" ] || [ ! -f "$fixture_dir/owner-tcp-host-closed" ]; then
+    echo "The owner TCP host observer did not verify the fixed request and stream closure." >&2
+    result=1
+  else
+    printf 'Observed owner TCP request and end-of-stream after %s ms.\n' \
+      "$(cat "$fixture_dir/owner-tcp-host-close-ms")" | tee "$results_dir/netguard-owner-tcp-host.txt"
+  fi
+fi
 for phase in forwarded restart-forwarded binary-udp dns-ipv4 leased leased-peer survivor tcp-host-forwarded tcp-host-closed; do
   observed=no
   [ ! -f "$fixture_dir/$phase" ] || observed=yes
