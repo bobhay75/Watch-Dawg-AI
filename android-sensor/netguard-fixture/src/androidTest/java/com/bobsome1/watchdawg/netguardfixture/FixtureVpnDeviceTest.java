@@ -1,6 +1,7 @@
 package com.bobsome1.watchdawg.netguardfixture;
 
 import com.bobsome1.watchdawg.netguard.AndroidVpnConsent;
+import com.bobsome1.watchdawg.netguard.NetGuardTcpTestExchange;
 import android.app.UiAutomation;
 import android.app.Activity;
 import android.accessibilityservice.AccessibilityService;
@@ -119,10 +120,10 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
                     assertEquals(ipv6, connection.getInetAddress() instanceof Inet6Address);
                     connection.setSoTimeout(7000);
                     DataInputStream input = new DataInputStream(connection.getInputStream());
-                    byte[] payload = new byte[FixtureTcpPath.REQUEST.length];
+                    byte[] payload = new byte[NetGuardTcpTestExchange.request().length];
                     input.readFully(payload);
-                    assertTrue(Arrays.equals(FixtureTcpPath.REQUEST, payload));
-                    connection.getOutputStream().write(FixtureTcpPath.REPLY);
+                    assertTrue(Arrays.equals(NetGuardTcpTestExchange.request(), payload));
+                    connection.getOutputStream().write(NetGuardTcpTestExchange.reply());
                     assertEquals("Relay shutdown must close the protected TCP stream", -1, input.read());
                 }
                 return null;
@@ -146,10 +147,10 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
                 vpn.bindSocket(client);
                 client.connect(new InetSocketAddress(target, FixtureTcpPath.PORT), 5000);
                 client.setSoTimeout(5000);
-                client.getOutputStream().write(FixtureTcpPath.REQUEST);
-                byte[] response = new byte[FixtureTcpPath.REPLY.length];
+                client.getOutputStream().write(NetGuardTcpTestExchange.request());
+                byte[] response = new byte[NetGuardTcpTestExchange.reply().length];
                 new DataInputStream(client.getInputStream()).readFully(response);
-                assertTrue(Arrays.equals(FixtureTcpPath.REPLY, response));
+                assertTrue(Arrays.equals(NetGuardTcpTestExchange.reply(), response));
                 client.setSoTimeout(150);
                 try {
                     client.getInputStream().read();

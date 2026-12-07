@@ -98,6 +98,23 @@ public final class ProtectedTcpConnector {
         return -1;
     }
 
+    public static boolean readExact(Socket socket, byte[] message, long deadline, BooleanSupplier authorized)
+            throws IOException {
+        boolean complete = false;
+        try {
+            int offset = 0;
+            while (offset < message.length) {
+                int count = read(socket, message, offset, message.length - offset, deadline, authorized);
+                if (count <= 0) return false;
+                offset += count;
+            }
+            complete = SystemClock.elapsedRealtime() < deadline && authorized.getAsBoolean();
+            return complete;
+        } finally {
+            if (!complete) Arrays.fill(message, (byte) 0);
+        }
+    }
+
     /** The caller serializes writes with revocation for this exact peer. */
     public static boolean write(Socket socket, InetSocketAddress peer, byte[] bytes, int offset,
             int length, BooleanSupplier authorized) throws IOException {

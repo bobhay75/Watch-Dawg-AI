@@ -15,6 +15,7 @@ import android.util.Log;
 import com.bobsome1.watchdawg.netguard.AndroidUpstreamRoute;
 import com.bobsome1.watchdawg.netguard.AuthenticatedSocksPeer;
 import com.bobsome1.watchdawg.netguard.NativeNetGuardTunnel;
+import com.bobsome1.watchdawg.netguard.NetGuardTcpTestExchange;
 import com.bobsome1.watchdawg.netguard.NetGuardUpstreamRoute;
 import com.bobsome1.watchdawg.netguard.ProtectedTcpConnector;
 import com.bobsome1.watchdawg.netguard.TcpOpeningClaim;
@@ -25,7 +26,6 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
-import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.Arrays;
 import java.util.Base64;
@@ -35,8 +35,6 @@ import java.util.function.BooleanSupplier;
 final class FixtureTcpPath {
     static final int PORT = 5310;
     static final int HOST_OBSERVER_PORT = 51884;
-    static final byte[] REQUEST = "NETGUARD-TCP".getBytes(StandardCharsets.US_ASCII);
-    static final byte[] REPLY = "NETGUARD-TCP-RETURN".getBytes(StandardCharsets.US_ASCII);
     private static final int FIXTURE_READ_LIMIT_MILLIS = 5000;
     private static final String TAG = "FixtureTcpPath";
     private final VpnService service;
@@ -188,33 +186,9 @@ final class FixtureTcpPath {
                 ProtectedTcpConnector.connectOnNetwork(upstream, new InetSocketAddress(0), observer, 3000,
                         ownerAuthorized, service::protect, connectivity, network, route);
             }
-            if (!authorized.getAsBoolean()) return;
-            control.getOutputStream().write(new byte[] {5, 0, 0, (byte) (ipv6 ? 4 : 1)});
-            control.getOutputStream().write(loopback.getAddress());
-            control.getOutputStream().write(new byte[] {0, 0});
-            byte[] payload = new byte[REQUEST.length];
-            if (!readWhileAuthorized(control, payload, authorized)
-                    || !Arrays.equals(REQUEST, payload)
-                    || !ProtectedTcpConnector.write(upstream, observer, payload, 0, payload.length, authorized)) return;
-            byte[] reply = new byte[REPLY.length];
-            if (!readWhileAuthorized(upstream, reply, authorized)
-                    || !Arrays.equals(REPLY, reply) || !authorized.getAsBoolean()) return;
-            control.getOutputStream().write(REPLY);
-            ProtectedTcpConnector.read(control, new byte[1], 0, 1,
+            NetGuardTcpTestExchange.relay(control, upstream, observer,
                     SystemClock.elapsedRealtime() + FIXTURE_READ_LIMIT_MILLIS, authorized);
         }
-    }
-
-    static boolean readWhileAuthorized(Socket socket, byte[] message,
-            BooleanSupplier authorized) throws IOException {
-        long deadline = SystemClock.elapsedRealtime() + FIXTURE_READ_LIMIT_MILLIS;
-        int offset = 0;
-        while (offset < message.length) {
-            int count = ProtectedTcpConnector.read(socket, message, offset, message.length - offset, deadline, authorized);
-            if (count <= 0) return false;
-            offset += count;
-        }
-        return authorized.getAsBoolean();
     }
 
     @SuppressWarnings("deprecation")
