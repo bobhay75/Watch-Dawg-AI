@@ -9,7 +9,7 @@ Deep Sentinel is currently a local Android posture dashboard with explicit capab
 | Tier | Current state | Enforcement boundary |
 | --- | --- | --- |
 | Consumer | Preview | Reads Android-reported settings on demand; secure-window protection applies only to Deep Sentinel's own screen. |
-| Managed | Test preview | A separate test build includes camera, screen capture, location sharing, and per-app microphone restrictions. The MicLock dashboard apply-and-clear flow passed on Android 15 in an emulator. Physical-device acceptance remains pending. |
+| Managed | Test preview | A separate test build includes device-wide camera, screen capture, and location sharing restrictions, plus per-app camera, microphone, and background location controls. The Android 15 emulator verified the per-app permission changes and recovery. Physical-device acceptance remains pending. |
 | Hardened | Unsupported | No AOSP image, system service, SELinux policy, or kernel integration is implemented or validated. |
 
 Every capability is labeled Enforced, Monitoring only, Disabled, Unsupported, Unverified, or Error based on the available evidence. A status shown for one boundary does not imply coverage of another boundary.
@@ -138,6 +138,15 @@ To recover, unlock the dashboard, open **Review Managed preview policies**, and 
 
 For per-app microphone review, open **Review Managed preview policies**, choose **Review an app’s microphone permission**, and enter the Android package name of an eligible test app. Confirm the displayed package, UID, and signer before choosing **Deny microphone permission**. A new restriction requires an authenticated dashboard session and a separate confirmation. The preview checks the selected app and Android's policy again before changing it. It excludes shared-UID and system apps, default and system dialers, apps that declare Android accessibility or Telecom services, and active administrators from new restrictions. Choose a test app that you do not rely on for communications or accessibility.
 
+The same Managed review offers **Review an app’s camera permission** and,
+on Android 10 and newer, **Review an app’s background location permission**.
+Android 15 emulator tests verified that camera denial changed the target
+app's permission while the device-wide camera policy stayed clear. Background
+location denial preserved the target's coarse foreground location grant.
+Clearing either denial returns the relevant permission policy to Android's
+default state. The controls currently apply an owner-confirmed denial until
+the owner clears it.
+
 To reverse a microphone denial, return to the same package and choose **Clear microphone denial**. This clears the device-owner policy. The app may need to request microphone permission again through Android. Changes to app roles after denial, third-party communications dependencies, and emergency calling compatibility still require validation. Per-app live microphone attribution and temporary microphone authorization remain unimplemented. The Managed permission review does not open the microphone.
 
 ### Signed NetGuard rule snapshots
@@ -192,11 +201,13 @@ and license paths in that source tree.
 | YAML | `0c82efd10dc67b9e7f159d2c7f5d1dc3c1b5bc11` | `third-part/yaml/LICENSE` |
 
 The Android makefile provides the source dependency inventory. The AAR's
-checksum identifies the prebuilt archive used in testing. Two local builds
-using Android NDK r27d produced all four ABIs. The local binaries matched
-one another and the AAR binaries byte for byte outside their 20-byte GNU
-build IDs. Exact binary reproducibility and physical load testing remain
-unverified.
+checksum identifies the upstream prebuilt archive available to the local test
+runner. CI builds all four ABIs from the pinned source with Android NDK r27d
+and canonical source and toolchain paths. The complete locally built AAR
+matched the hosted AAR at SHA-256
+`2568dc70a4ed3bb0efea297cc19e1191fd75ba8f686eefb795d29c833aa249d2`.
+The Android emulator exercised the source-built fixture. Physical loading and
+general TCP forwarding in the owner VPN remain pending.
 
 The pinned source contains MIT terms for the tunnel, its core, the task
 system, and the YAML library, plus BSD three-clause terms for lwIP.
