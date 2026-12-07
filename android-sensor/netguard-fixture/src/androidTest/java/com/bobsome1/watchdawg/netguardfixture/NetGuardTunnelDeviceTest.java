@@ -9,6 +9,7 @@ import android.system.StructPollfd;
 import android.test.InstrumentationTestCase;
 
 import com.bobsome1.watchdawg.netguard.AuthenticatedSocksPeer;
+import com.bobsome1.watchdawg.netguard.ProtectedTcpConnector;
 
 import hev.htproxy.TProxyService;
 
@@ -117,6 +118,21 @@ public final class NetGuardTunnelDeviceTest extends InstrumentationTestCase {
                     () -> checks.getAndIncrement() == 0));
             assertEquals(0, message[0]);
             assertEquals(2, checks.get());
+        }
+    }
+
+    public void testTcpReadRejectsQueuedBytesAtDeadline() throws Exception {
+        InetAddress loopback = InetAddress.getLoopbackAddress();
+        try (ServerSocket listener = new ServerSocket(0, 1, loopback);
+                Socket sender = new Socket(loopback, listener.getLocalPort());
+                Socket receiver = listener.accept()) {
+            sender.getOutputStream().write(42);
+            byte[] message = new byte[1];
+            long deadline = SystemClock.elapsedRealtime();
+            assertEquals(-1, ProtectedTcpConnector.read(receiver, message, 0, message.length, deadline, () -> true));
+            assertEquals(0, message[0]);
+            receiver.setSoTimeout(TIMEOUT_MS);
+            assertEquals(42, receiver.getInputStream().read());
         }
     }
 
