@@ -9,7 +9,7 @@ Deep Sentinel is currently a local Android posture dashboard with explicit capab
 | Tier | Current state | Enforcement boundary |
 | --- | --- | --- |
 | Consumer | Preview | Reads Android-reported settings on demand; secure-window protection applies only to Deep Sentinel's own screen. |
-| Managed | Test preview | A separate test build includes device-wide camera, screen capture, and location sharing restrictions, plus per-app camera, microphone, and background location controls. The Android 15 emulator verified the per-app permission changes and recovery. Physical-device acceptance remains pending. |
+| Managed | Test preview | A separate test build includes device-wide camera, screen capture, and location sharing restrictions, plus per-app camera, microphone, and background location controls and owner-confirmed app suspension. The Android 15 emulator verified the per-app permission changes, suspension, and recovery. Physical-device acceptance remains pending. |
 | Hardened | Unsupported | No AOSP image, system service, SELinux policy, or kernel integration is implemented or validated. |
 
 Every capability is labeled Enforced, Monitoring only, Disabled, Unsupported, Unverified, or Error based on the available evidence. A status shown for one boundary does not imply coverage of another boundary.
@@ -146,6 +146,23 @@ location denial preserved the target's coarse foreground location grant.
 Clearing either denial returns the relevant permission policy to Android's
 default state. The controls currently apply an owner-confirmed denial until
 the owner clears it.
+
+For GhostWatch containment, unlock the enrolled Managed preview, open
+**Review Managed preview policies**, and choose **Review an app for containment**.
+Enter the eligible test app’s package name and review its UID and signing
+fingerprints. Choose **Suspend selected app** and confirm. To recover, open
+the same package and choose **Resume selected app**. The dashboard reads the
+effective suspension state from Android after each action. Suspension can
+persist after closing the dashboard. A separate administrator may still
+apply its own suspension.
+
+The preview excludes system apps, shared UIDs, active administrators,
+identified phone, messaging and home apps, and apps declaring accessibility
+or Telecom services from new containment. It disables suspension when a
+required role cannot be checked. The Android 15 emulator verified cancel,
+suspend, and resume, plus continued emergency-number classification. Physical
+emergency calls and essential-service compatibility still require acceptance.
+[Hosted evidence](https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47725854400/artifacts/16018769356)
 
 To reverse a microphone denial, return to the same package and choose **Clear microphone denial**. This clears the device-owner policy. The app may need to request microphone permission again through Android. Changes to app roles after denial, third-party communications dependencies, and emergency calling compatibility still require validation. Per-app live microphone attribution and temporary microphone authorization remain unimplemented. The Managed permission review does not open the microphone.
 
