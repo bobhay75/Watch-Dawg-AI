@@ -106,7 +106,11 @@ final class FixtureTcpPath {
         int headerLength = ipv6 ? 40 : 20;
         int openingSequence = 0;
         while (tun.valid() && !Thread.currentThread().isInterrupted()) {
-            if (Os.poll(descriptors, 200) == 0) continue;
+            int events = Os.poll(descriptors, 200);
+            if (!TProxyService.TProxyIsRunning()) {
+                throw new IOException("Native TCP fixture stopped while its VPN was active");
+            }
+            if (events == 0) continue;
             if ((fromClient.revents & OsConstants.POLLIN) != 0) {
                 int size = Os.read(tun, packet, 0, packet.length);
                 if (size <= 0) return;
