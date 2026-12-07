@@ -97,15 +97,15 @@ class NetGuardPolicyTest {
     }
 
     @Test
-    fun udpPreviewRequiresAUsableUdpRule() {
+    fun udpPreviewRoutesIncludeOnlyUsableUdpRules() {
         val tcp = NetGuardRule(app, destination, requireTcpLease = true)
-        val dns = NetGuardRule(app, destination.copy(protocolNumber = 17, port = 53))
+        val dns = NetGuardRule(app, destination.copy(address = "192.0.2.9", protocolNumber = 17, port = 53))
         policy.replaceRules(listOf(tcp, dns))
-        assertFalse(policy.hasPreviewUdpRules())
+        assertTrue(policy.previewUdpRoutes().isEmpty())
         policy.replaceRules(listOf(tcp, dns.copy(dnsNames = setOf("fixture.invalid"))))
-        assertTrue(policy.hasPreviewUdpRules())
+        assertEquals(setOf(NetGuardTunnelRoute("192.0.2.9", 32)), policy.previewUdpRoutes())
         policy.replaceRules(listOf(tcp, dns.copy(destination = dns.destination.copy(port = 51883))))
-        assertTrue(policy.hasPreviewUdpRules())
+        assertEquals(setOf(NetGuardTunnelRoute("192.0.2.9", 32)), policy.previewUdpRoutes())
     }
 
     @Test

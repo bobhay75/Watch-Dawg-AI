@@ -425,7 +425,8 @@ public final class DeepSentinelActivityTest
         NetGuardPolicyTrust.VpnPlan staged = new NetGuardPolicyTrust.VpnPlan(
                 "a".repeat(64), 1L, 2L, "b".repeat(64),
                 new NetGuardTunnelScope(java.util.Collections.singleton("org.example.test"),
-                        java.util.Collections.singleton(new NetGuardTunnelRoute("192.0.2.1", 32))), true);
+                        java.util.Collections.singleton(new NetGuardTunnelRoute("192.0.2.1", 32))),
+                java.util.Collections.singleton(new NetGuardTunnelRoute("192.0.2.1", 32)));
         NetGuardVpnStartRequest handoff = NetGuardVpnStartRequest.INSTANCE;
         String expired = handoff.offer(staged, android.os.SystemClock.elapsedRealtime());
         assertNull(handoff.take(expired));
@@ -835,7 +836,10 @@ public final class DeepSentinelActivityTest
         NetGuardRule dnsRule = new NetGuardRule(owner,
                 new NetGuardDestination(4, "10.0.2.2", 17, 53), true,
                 java.util.Collections.singleton("fixture.invalid"), false);
-        byte[] payload = NetGuardPolicy.Companion.signedPayload(43L, Arrays.asList(rule, dnsRule));
+        NetGuardRule unrelatedTcpRule = new NetGuardRule(owner,
+                new NetGuardDestination(4, "192.0.2.5", 6, 51884), false,
+                java.util.Collections.emptySet(), false, false, true);
+        byte[] payload = NetGuardPolicy.Companion.signedPayload(43L, Arrays.asList(rule, dnsRule, unrelatedTcpRule));
         tapDashboardButton(activity, "Import signed NetGuard rules");
         setPolicyField(activity, "Signed policy JSON", new String(payload, StandardCharsets.UTF_8));
         setPolicyField(activity, "Base64 signature",
@@ -872,6 +876,9 @@ public final class DeepSentinelActivityTest
                             route.getDestination().getPrefixLength() == 32 && route.matches(fixtureHost)));
             assertFalse("Neither IP family may have a default route in the split preview",
                     vpnLinks.getRoutes().stream().anyMatch(RouteInfo::isDefaultRoute));
+            InetAddress tcpOnlyAddress = InetAddress.getByName("192.0.2.5");
+            assertFalse("A TCP-only policy destination must not be routed through the UDP preview",
+                    vpnLinks.getRoutes().stream().anyMatch(route -> route.matches(tcpOnlyAddress)));
             verifyOwnerVpnDns(vpn);
             verifyParallelOwnerExchanges(vpn);
             try (DatagramSocket client = new DatagramSocket()) {

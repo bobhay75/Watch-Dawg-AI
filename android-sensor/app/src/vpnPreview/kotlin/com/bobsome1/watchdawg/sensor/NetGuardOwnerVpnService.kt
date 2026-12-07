@@ -74,7 +74,7 @@ class NetGuardOwnerVpnService : VpnService() {
             check(AndroidUpstreamRoute.isUsableNetwork(connectivity.getNetworkCapabilities(upstream)))
             val identity = AndroidNetGuardIdentitySource(connectivity, packageManager)
             failure = Status.POLICY_REJECTED
-            check(requested.scope.packages == setOf(packageName) && requested.hasPreviewUdpRules)
+            check(requested.scope.packages == setOf(packageName) && requested.previewUdpRoutes.isNotEmpty())
             val generation = NetGuardPolicyTrust.policyChangeGeneration
             val policy = checkNotNull(
                 NetGuardPolicyTrust(this).loadReviewedVpnStore(requested, identity)?.verifiedPolicy()
@@ -83,7 +83,7 @@ class NetGuardOwnerVpnService : VpnService() {
             val builder = Builder().setSession("NetGuard VPN preview").setMtu(MTU)
                 .addAddress("198.18.0.1", 32).addAddress("fd00::1", 128)
                 .setUnderlyingNetworks(arrayOf(upstream)).addAllowedApplication(packageName)
-            requested.scope.routes.forEach { builder.addRoute(it.address, it.prefixLength) }
+            requested.previewUdpRoutes.forEach { builder.addRoute(it.address, it.prefixLength) }
             check(ownerAvailable() && generation == NetGuardPolicyTrust.policyChangeGeneration)
             val descriptor = checkNotNull(builder.establish())
             NetGuardVpnStartRequest.resetTraffic()

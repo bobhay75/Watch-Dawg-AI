@@ -507,7 +507,7 @@ class DeepSentinelActivity : Activity() {
         if (packageManager.resolveService(vpnPreviewIntent(), 0) != null && NetGuardVpnStartRequest.status.tunnelOpened) {
             content.heading("NetGuard VPN preview activity")
             vpnTrafficLabel = content.line(vpnTrafficText())
-            content.line("The preview filters only Watch-Dawg traffic to signed destinations.")
+            content.line("The preview filters only Watch-Dawg traffic to destinations with signed UDP rules.")
             content.line("Other destinations and apps use Android’s normal routing.")
             val target = NetGuardVpnStartRequest.probeTarget
             if (target != null && NetGuardVpnStartRequest.status == NetGuardVpnStartRequest.Status.OPEN) {
@@ -650,7 +650,7 @@ class DeepSentinelActivity : Activity() {
         }
         showProtectedDialog(AlertDialog.Builder(this)
             .setTitle("Start limited NetGuard VPN preview")
-            .setMessage("This test build routes only Watch-Dawg traffic to the signed destination addresses. " +
+            .setMessage("This test build routes only Watch-Dawg traffic to the signed UDP destination addresses. " +
                 "It forwards individual UDP exchanges. DNS is limited to signed names and direct A or AAAA answers. " +
                 "Other traffic to those addresses may be interrupted. All other destinations and apps use Android’s normal routing. " +
                 "Android always-on and lockdown are unavailable in this preview.")
@@ -726,7 +726,7 @@ class DeepSentinelActivity : Activity() {
                     content.line(status.label)
                     val plan = staged?.getOrNull()?.second
                     if (!status.tunnelOpened && plan?.scope?.packages == setOf(packageName)) {
-                        if (plan.hasPreviewUdpRules) {
+                        if (plan.previewUdpRoutes.isNotEmpty()) {
                             content.button("Review limited VPN preview") { reviewVpnPreview(plan) }
                         } else {
                             content.line("Unsupported · The preview requires a signed UDP rule that it can apply.")

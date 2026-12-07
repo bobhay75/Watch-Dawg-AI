@@ -106,10 +106,16 @@ internal class NetGuardPolicy(
     }
 
     @Synchronized
-    fun hasPreviewUdpRules(): Boolean = rules.any { rule ->
-        rule.destination.protocolNumber == UDP &&
-            (!rule.destination.requiresDnsPolicy() || rule.dnsNames.isNotEmpty())
-    }
+    fun previewUdpRoutes(): Set<NetGuardTunnelRoute> = rules.asSequence()
+        .filter { rule ->
+            rule.destination.protocolNumber == UDP &&
+                (!rule.destination.requiresDnsPolicy() || rule.dnsNames.isNotEmpty())
+        }
+        .map { rule ->
+            val destination = rule.destination
+            NetGuardTunnelRoute(destination.address, if (destination.ipVersion == 4) 32 else 128)
+        }
+        .toSet()
 
     /** A preview can offer a probe when one exact signed non-DNS UDP peer is unambiguous. */
     @Synchronized
