@@ -7,6 +7,7 @@ internal data class NetGuardPacketAssessment(
     val tuple: NetGuardTransportTuple? = null,
     val flow: NetGuardFlowKey? = null,
     val udpPayloadOffset: Int? = null,
+    val opensTcpConnection: Boolean = false,
 )
 
 /** An active VPN may pass its reusable read buffer here without retaining packet data. */
@@ -48,7 +49,10 @@ internal class NetGuardPacketGate(
         if (flow != null && flow.leaseGeneration > 0 && !policy.hasTemporaryFlowAuthorization(flow)) {
             return NetGuardPacketAssessment(NetGuardDecision(false, NetGuardDecisionReason.DEFAULT_DENY), tuple)
         }
-        return NetGuardPacketAssessment(decision, tuple, flow, if (flow != null) metadata?.udpPayloadOffset else null)
+        return NetGuardPacketAssessment(
+            decision, tuple, flow, if (flow != null) metadata?.udpPayloadOffset else null,
+            flow != null && metadata?.opensTcpConnection == true,
+        )
     }
 
     fun mayKeepFlows(): Boolean {

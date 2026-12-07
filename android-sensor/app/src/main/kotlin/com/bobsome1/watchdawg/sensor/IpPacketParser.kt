@@ -16,6 +16,7 @@ internal object IpPacketParser {
         val nonInitialFragment: Boolean,
         val packetLength: Int,
         val udpPayloadOffset: Int? = null,
+        val opensTcpConnection: Boolean = false,
     )
 
     fun parse(packet: ByteArray, frameLength: Int = packet.size, strict: Boolean = false): Metadata? {
@@ -52,6 +53,7 @@ internal object IpPacketParser {
             nonInitialFragment = fragmentOffset != 0,
             packetLength = totalLength,
             udpPayloadOffset = if (strict && protocol == UDP) headerLength + UDP_HEADER_LENGTH else null,
+            opensTcpConnection = strict && protocol == TCP && isOpeningSyn(packet, headerLength),
         )
     }
 
@@ -109,8 +111,12 @@ internal object IpPacketParser {
             nonInitialFragment = nonInitialFragment,
             packetLength = totalLength,
             udpPayloadOffset = if (strict && nextHeader == UDP) offset + UDP_HEADER_LENGTH else null,
+            opensTcpConnection = strict && nextHeader == TCP && isOpeningSyn(packet, offset),
         )
     }
+
+    private fun isOpeningSyn(packet: ByteArray, offset: Int): Boolean =
+        (packet[offset + 13].toInt() and 0x3f) == 0x02
 
     private fun validTransport(packet: ByteArray, offset: Int, end: Int, protocol: Int): Boolean {
         val length = end - offset

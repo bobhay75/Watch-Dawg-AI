@@ -113,7 +113,8 @@ final class FixtureTcpPath {
                     if (!closed && matches(packet, size, client, target)) {
                         int source = word(packet, headerLength);
                         if (word(packet, headerLength + 2) == PORT && source != 0
-                                && (localPort == 0 || localPort == source)
+                                && (localPort == source || (localPort == 0
+                                    && (packet[headerLength + 13] & 0x3f) == 0x02))
                                 && ownsTuple(manager, new InetSocketAddress(client, source),
                                     new InetSocketAddress(target, PORT))) {
                             localPort = source;

@@ -126,6 +126,21 @@ class IpPacketParserTest {
     }
 
     @Test
+    fun strictTcpIdentifiesOpeningSynInBothAddressFamilies() {
+        val tcp = ByteArray(20)
+        ports(4321, 443).copyInto(tcp)
+        tcp[12] = 0x50
+        for (flags in listOf(0x02, 0xc2, 0x12, 0x10, 0x06, 0x03)) {
+            tcp[13] = flags.toByte()
+            val expected = flags == 0x02 || flags == 0xc2
+            for (packet in listOf(ipv4(protocol = TCP, transport = tcp), ipv6(TCP, tcp))) {
+                assertEquals(expected, checkNotNull(IpPacketParser.parse(packet, strict = true)).opensTcpConnection)
+                assertFalse(checkNotNull(IpPacketParser.parse(packet)).opensTcpConnection)
+            }
+        }
+    }
+
+    @Test
     fun strictIpv6RejectsMappedEndpointsBeforeAttribution() {
         val udp = byteArrayOf(0x14, 0xe9.toByte(), 0, 53, 0, 8, 0, 0)
         for (offset in listOf(8, 24)) {
