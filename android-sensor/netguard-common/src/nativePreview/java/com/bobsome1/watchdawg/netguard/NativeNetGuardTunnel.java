@@ -13,17 +13,19 @@ import java.nio.file.Files;
 
 /** Owns the native worker, its borrowed descriptor, and its private configuration file. */
 public final class NativeNetGuardTunnel implements AutoCloseable {
+    // The JNI library owns one process-wide worker. Keep ownership until its descriptor is released.
+    private static NativeNetGuardTunnel active;
     private final File config;
     private final ParcelFileDescriptor descriptor;
-    private boolean closed;
 
     private NativeNetGuardTunnel(File config, ParcelFileDescriptor descriptor) {
         this.config = config;
         this.descriptor = descriptor;
     }
 
-    public static NativeNetGuardTunnel start(File cache, FileDescriptor packets, int proxyPort, byte[] password)
-            throws IOException {
+    public static synchronized NativeNetGuardTunnel start(
+            File cache, FileDescriptor packets, int proxyPort, byte[] password) throws IOException {
+        if (active != null) throw new IOException("The previous native TCP session still owns the worker");
         if (proxyPort < 1 || proxyPort > 65535 || password.length != 32) {
             throw new IllegalArgumentException("Invalid native TCP proxy configuration");
         }
@@ -41,7 +43,8 @@ public final class NativeNetGuardTunnel implements AutoCloseable {
                 if (!TProxyService.TProxyStartService(config.getAbsolutePath(), descriptor.getFd())) {
                     throw new IOException("Native TCP worker could not start");
                 }
-                return new NativeNetGuardTunnel(config, descriptor);
+                active = new NativeNetGuardTunnel(config, descriptor);
+                return active;
             } catch (IOException | RuntimeException | LinkageError failure) {
                 try {
                     descriptor.close();
@@ -73,19 +76,23 @@ public final class NativeNetGuardTunnel implements AutoCloseable {
     }
 
     public boolean isRunning() {
-        return !closed && TProxyService.TProxyIsRunning();
+        synchronized (NativeNetGuardTunnel.class) {
+            return active == this && TProxyService.TProxyIsRunning();
+        }
     }
 
     @Override
     public void close() throws IOException {
-        if (closed) return;
-        closed = true;
-        try (ParcelFileDescriptor workerDescriptor = descriptor) {
-            if (!TProxyService.TProxyStopService()) {
-                throw new IOException("Native TCP worker did not stop cleanly");
+        synchronized (NativeNetGuardTunnel.class) {
+            if (active != this) return;
+            try (ParcelFileDescriptor workerDescriptor = descriptor) {
+                if (!TProxyService.TProxyStopService()) {
+                    throw new IOException("Native TCP worker did not stop cleanly");
+                }
+            } finally {
+                active = null;
+                Files.deleteIfExists(config.toPath());
             }
-        } finally {
-            Files.deleteIfExists(config.toPath());
         }
     }
 }
