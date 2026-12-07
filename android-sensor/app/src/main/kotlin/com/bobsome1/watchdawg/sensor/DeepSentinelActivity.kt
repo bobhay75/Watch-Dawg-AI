@@ -642,20 +642,22 @@ class DeepSentinelActivity : Activity() {
 
     @Suppress("DEPRECATION")
     private fun reviewVpnPreview(plan: NetGuardPolicyTrust.VpnPlan) {
-        if (authorizedDashboardLease() == null) return
+        val session = authorizedDashboardLease() ?: return
         val connectivity = getSystemService(ConnectivityManager::class.java)
         if (AndroidVpnPosture.read(connectivity) != AndroidVpnPosture.NON_VPN) {
             showMessage("Disconnect the active VPN before starting the preview.")
             return
         }
+        val destinations = plan.previewUdpRoutes.map { "${it.address}/${it.prefixLength}" }.sorted()
         showProtectedDialog(AlertDialog.Builder(this)
             .setTitle("Start limited NetGuard VPN preview")
             .setMessage("This test build routes only Watch-Dawg traffic to the signed UDP destination addresses. " +
                 "It forwards individual UDP exchanges. DNS is limited to signed names and direct A or AAAA answers. " +
                 "Other traffic to those addresses may be interrupted. All other destinations and apps use Android’s normal routing. " +
-                "Android always-on and lockdown are unavailable in this preview.")
+                "Android always-on and lockdown are unavailable in this preview.\n\n" +
+                "Signed UDP destinations in revision ${plan.revision}\n" + destinations.joinToString("\n"))
             .setPositiveButton("Request VPN access") { _, _ ->
-                if (authorizedDashboardLease() == null) return@setPositiveButton
+                if (authorizedDashboardLease() !== session) return@setPositiveButton
                 val deadline = SystemClock.elapsedRealtime() + 60_000
                 val consent = VpnService.prepare(this)
                 if (consent == null) startVpnPreview(plan, deadline)

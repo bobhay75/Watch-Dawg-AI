@@ -851,6 +851,13 @@ public final class DeepSentinelActivityTest
         assertNotNull("The disposable emulator must require platform consent", VpnService.prepare(activity));
         try {
             tapDashboardButton(activity, "Review limited VPN preview");
+            await("The consent review must display only supported signed routes", () -> {
+                AccessibilityNodeInfo root = ui.getRootInActiveWindow();
+                return root != null
+                        && !root.findAccessibilityNodeInfosByText("Signed UDP destinations in revision 43").isEmpty()
+                        && !root.findAccessibilityNodeInfosByText("10.0.2.2/32").isEmpty()
+                        && root.findAccessibilityNodeInfosByText("192.0.2.5").isEmpty();
+            });
             clickDialogButton(ui, "Request VPN access");
             AndroidVpnConsent.click(ui, "android:id/button2");
             await("The dashboard must regain focus after refusing VPN consent", () -> dashboardHasFocus(activity));
