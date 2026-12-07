@@ -54,21 +54,17 @@ final class FixtureTcpPath {
     }
 
     void run(ParcelFileDescriptor tun) throws Exception {
-        FileDescriptor nativeEnd = new FileDescriptor();
-        FileDescriptor pumpEnd = new FileDescriptor();
         byte[] entropy = new byte[24];
         new SecureRandom().nextBytes(entropy);
         byte[] proxyPassword = Base64.getUrlEncoder().withoutPadding().encode(entropy);
         Arrays.fill(entropy, (byte) 0);
         try (ServerSocket proxy = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
-            Os.socketpair(OsConstants.AF_UNIX, OsConstants.SOCK_DGRAM | OsConstants.SOCK_NONBLOCK,
-                    0, nativeEnd, pumpEnd);
             Thread relay = new Thread(() -> relay(proxy, proxyPassword), "netguard-fixed-tcp-proxy");
             try (NativeNetGuardTunnel worker = NativeNetGuardTunnel.start(
-                    service.getCacheDir(), nativeEnd, proxy.getLocalPort(), proxyPassword)) {
+                    service.getCacheDir(), proxy.getLocalPort(), proxyPassword)) {
                 relay.start();
                 try {
-                    pump(tun.getFileDescriptor(), pumpEnd, worker);
+                    pump(tun.getFileDescriptor(), worker.packetEndpoint(), worker);
                 } finally {
                     closeRelay();
                     try {
@@ -80,8 +76,6 @@ final class FixtureTcpPath {
             }
         } finally {
             Arrays.fill(proxyPassword, (byte) 0);
-            if (pumpEnd.valid()) Os.close(pumpEnd);
-            if (nativeEnd.valid()) Os.close(nativeEnd);
         }
     }
 
