@@ -92,7 +92,7 @@
         </article>
         <article>
           <h3>Managed · Test preview</h3>
-          <p>A separate test build can apply and clear camera, screen capture, and location sharing restrictions on an enrolled Android device. Hosted Android 15 tests covered the credential-gated controls. Physical-device validation is pending.</p>
+          <p>A separate test build can apply and clear camera, screen capture, and location sharing restrictions on an enrolled Android device. GhostWatch lets the owner review an eligible app’s signing identity, suspend it, and restore access. Hosted Android 15 tests covered these credential-gated controls. Physical-device validation is pending.</p>
         </article>
         <article>
           <h3>Hardened · Unsupported</h3>
@@ -111,10 +111,11 @@
         <li>On a disposable Android 15 emulator, the Managed fixture revoked a previously granted microphone permission for a test app and confirmed the permission was denied. The test did not open the microphone. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47667058958">Managed microphone permission run</a></li>
         <li>The Managed test dashboard preserved a microphone grant when the owner cancelled, revoked it when the owner confirmed, and cleared the policy without regranting permission. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47668525372">Managed dashboard run</a></li>
         <li>The Managed dashboard withheld microphone denial for a test app that declared a disabled Android Telecom service. The app kept its microphone grant. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47669312995">Telecom exclusion run</a></li>
+        <li>Managed GhostWatch cancelled a suspension, suspended an eligible test app after confirmation, and restored access. BlackBox recorded the restored suspension state on request without saving the app’s package identity. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47729110200/artifacts/16021099071">Managed GhostWatch and evidence run</a></li>
         <li>An independent host observed the approved test probe and sent an echo after the lease expired. Android reported expiry and the tunnel returned no late datagram. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47694129874">NetGuard lease expiry run</a></li>
         <li>In the isolated VPN test build, an unleased attempt increased the live denial count while the number of upstream sends stayed the same. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47699386820">Live denial counter run</a></li>
         <li>In the NetGuard debug fixture, the independent host received a synthetic IPv4 DNS query during its lease. The host received neither probe sent outside that lease. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47663081258">NetGuard DNS run</a></li>
-        <li>In separate test fixtures, the emulator host received authorized IPv4 UDP traffic after policy replacement and observed the IPv4 TCP stream close after revocation. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47671248408">NetGuard transport run</a></li>
+        <li>The isolated TCP fixture removed its VPN and closed an IPv6 test connection after the native worker stopped. The emulator host also observed a separate IPv4 test stream close after revocation. Owner VPN TCP forwarding remains unavailable. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47728812602/artifacts/16021456084">NetGuard fixture lifecycle run</a></li>
       </ul>
     </section>
     <section id="availability" aria-labelledby="availability-title">
@@ -126,6 +127,7 @@
     <section id="privacy" aria-labelledby="privacy-title">
       <h2 id="privacy-title">Preview privacy</h2>
       <p>Deep Sentinel's dashboard reads settings locally. Evidence recording requires a deliberate action and captures a timestamp, policy version, credential presence, and counts of enabled accessibility services and active device administrators. Owner-selected retention limits how many records are stored.</p>
+      <p>In the Managed preview, the owner can also record Android’s suspension state for a selected app. The saved observation omits the app name, package ID, signer, and contents.</p>
       <p>A signed export identifies the installation and writes to the Android file provider you select. The dashboard requests no credential text, messages, recordings, or screen contents.</p>
       <nav aria-label="Preview documentation">
         <a href="https://github.com/bobhay75/Watch-Dawg-AI/tree/deep-sentinel-v1/deep-sentinel#android-dashboard-preview">Read the preview guide</a>
