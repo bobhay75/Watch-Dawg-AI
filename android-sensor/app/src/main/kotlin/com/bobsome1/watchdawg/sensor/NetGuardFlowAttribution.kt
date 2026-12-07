@@ -75,7 +75,7 @@ internal object NetGuardFlowAttribution {
         return runCatching { source.ownerUid(tuple) == flow.app.uid }.getOrDefault(false)
     }
 
-    private fun socketTuple(local: NetGuardLocalEndpoint, remote: NetGuardDestination): NetGuardSocketTuple? {
+    fun socketTuple(local: NetGuardLocalEndpoint, remote: NetGuardDestination): NetGuardSocketTuple? {
         if (local.port !in 1..65535 || remote.port !in 1..65535 || remote.protocolNumber !in setOf(TCP, UDP)) return null
         val localAddress = NetGuardIpLiteral.parse(local.address, remote.ipVersion) ?: return null
         val remoteAddress = NetGuardIpLiteral.parse(remote.address, remote.ipVersion) ?: return null

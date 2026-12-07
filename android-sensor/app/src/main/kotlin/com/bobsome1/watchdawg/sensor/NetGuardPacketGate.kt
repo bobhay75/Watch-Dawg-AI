@@ -1,5 +1,6 @@
 package com.bobsome1.watchdawg.sensor
 
+import com.bobsome1.watchdawg.netguard.TcpOpeningClaim
 import java.net.InetSocketAddress
 
 internal data class NetGuardPacketAssessment(
@@ -20,6 +21,9 @@ internal class NetGuardPacketGate(
     private val isDeviceUnlocked: () -> Boolean,
     private val isForeground: (NetGuardAppIdentity) -> Boolean,
 ) {
+    private val tcpClaim = TcpOpeningClaim()
+    private var tcpOpeningFlow: NetGuardFlowKey? = null
+
     fun inspect(packet: ByteArray, frameLength: Int): NetGuardPacketAssessment {
         if (!isReady()) return NetGuardPacketAssessment(policy.decide(null, null, false, false, false))
         if (!isUnlocked()) return NetGuardPacketAssessment(policy.decide(null, null, false, false, true))
@@ -51,6 +55,10 @@ internal class NetGuardPacketGate(
         if (flow != null && flow.leaseGeneration > 0 && !policy.hasTemporaryFlowAuthorization(flow)) {
             return NetGuardPacketAssessment(NetGuardDecision(false, NetGuardDecisionReason.DEFAULT_DENY), tuple)
         }
+        val openingSequence = metadata?.tcpOpeningSequence
+        if (flow != null && openingSequence != null && flow.leaseGeneration > 0) {
+            rememberTcpOpening(flow, openingSequence)
+        }
         return NetGuardPacketAssessment(
             decision, tuple, flow, if (flow != null) metadata?.udpPayloadOffset else null,
             if (flow != null) metadata?.tcpOpeningSequence else null,
@@ -80,6 +88,23 @@ internal class NetGuardPacketGate(
             return false
         }
         return mayKeepFlows() && policy.hasTemporaryFlowAuthorization(flow)
+    }
+
+    @Synchronized
+    private fun rememberTcpOpening(flow: NetGuardFlowKey, sequence: Int) {
+        if (tcpOpeningFlow != null) return
+        val socket = NetGuardFlowAttribution.socketTuple(flow.tuple.local, flow.tuple.remote) ?: return
+        if (policy.permitsTcpConnect(flow, socket.remote) &&
+            tcpClaim.acceptsPacket(socket.local, socket.remote, true, sequence)
+        ) tcpOpeningFlow = flow
+    }
+
+    /** Gives an authenticated CONNECT one opportunity to take the original signed flow. */
+    @Synchronized
+    fun claimTcpRelay(peer: InetSocketAddress): NetGuardFlowKey? {
+        val flow = tcpOpeningFlow ?: return null
+        if (!mayRelayTcp(flow, peer) || tcpClaim.claim(peer) == null) return null
+        return flow
     }
 
     /** Rechecks a lease and Android socket ownership before relaying to the authenticated numeric peer. */

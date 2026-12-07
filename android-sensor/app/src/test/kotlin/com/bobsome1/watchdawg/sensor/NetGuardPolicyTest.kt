@@ -109,6 +109,15 @@ class NetGuardPolicyTest {
         }
         val gate = NetGuardPacketGate(identity, signedPolicy, { true }, { unlocked }, { true })
         assertTrue(gate.mayRelayTcp(flow, peer))
+        val syn = "450000280000000040060000c0000204c6336402c35001bb00000001000000005002200000000000"
+            .chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val staleGate = NetGuardPacketGate(identity, signedPolicy, { true }, { unlocked }, { true })
+        assertNull(gate.claimTcpRelay(peer))
+        assertEquals(flow, gate.inspect(syn, syn.size).flow)
+        assertEquals(flow, staleGate.inspect(syn, syn.size).flow)
+        assertNull(gate.claimTcpRelay(InetSocketAddress(peer.address, peer.port + 1)))
+        assertEquals(flow, gate.claimTcpRelay(peer))
+        assertNull(gate.claimTcpRelay(peer))
         assertFalse(signedPolicy.permitsTcpConnect(flow, InetSocketAddress(peer.address, peer.port + 1)))
         assertFalse(signedPolicy.permitsTcpConnect(flow, InetSocketAddress.createUnresolved(destination.address, peer.port)))
         val otherSocket = flow.copy(tuple = flow.tuple.copy(local = local.copy(port = local.port + 1)))
@@ -123,6 +132,8 @@ class NetGuardPolicyTest {
         assertTrue(signedPolicy.authorizeTemporarily(app, destination, 1000, true, true, true, true, local))
         val replacement = flow.copy(leaseGeneration = signedPolicy.decide(packet, app, true, true, true).leaseGeneration)
         assertTrue(gate.mayRelayTcp(replacement, peer))
+        assertEquals(replacement, staleGate.inspect(syn, syn.size).flow)
+        assertNull(staleGate.claimTcpRelay(peer))
         unlocked = false
         assertFalse(gate.mayRelayTcp(replacement, peer))
         unlocked = true
