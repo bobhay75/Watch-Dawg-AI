@@ -19,6 +19,47 @@ import javax.crypto.Cipher;
 
 @SuppressWarnings("deprecation")
 public final class DeepSentinelEvidenceDeviceTest extends InstrumentationTestCase {
+    @DeviceCredentialFixture
+    public void testSeedEvidenceForRebootSmoke() throws Exception {
+        if (Build.VERSION.SDK_INT != 26) return;
+        Context storage = rebootStorage();
+        DeepSentinelEvidence evidence = DeepSentinelEvidence.INSTANCE;
+        assertTrue(evidence.history(storage).isEmpty());
+        evidence.retain(storage, 2);
+        evidence.append(storage, new DeepSentinelEvidence.Posture(false, 3, 2));
+    }
+
+    @DeviceCredentialFixture
+    public void testRecoverEvidenceAfterRebootSmoke() throws Exception {
+        if (Build.VERSION.SDK_INT != 26) return;
+        Context storage = rebootStorage();
+        DeepSentinelEvidence evidence = DeepSentinelEvidence.INSTANCE;
+        try {
+            assertEquals(2, evidence.status(storage).getRetention());
+            assertEquals(1, evidence.history(storage).size());
+            assertEquals(new DeepSentinelEvidence.Posture(false, 3, 2),
+                    evidence.history(storage).get(0).getPosture());
+            assertNotNull(evidence.signedExport(storage));
+        } finally {
+            Files.deleteIfExists(new File(storage.getNoBackupFilesDir(), "deep-sentinel-evidence-v1").toPath());
+            Files.deleteIfExists(storage.getNoBackupFilesDir().toPath());
+        }
+    }
+
+    private Context rebootStorage() throws IOException {
+        assertTrue("Use only a disposable emulator",
+                "ranchu".equals(Build.HARDWARE) || "goldfish".equals(Build.HARDWARE));
+        Context app = getInstrumentation().getTargetContext();
+        File directory = new File(app.getNoBackupFilesDir(), "reboot-smoke");
+        Files.createDirectories(directory.toPath());
+        return new ContextWrapper(app) {
+            @Override
+            public File getNoBackupFilesDir() {
+                return directory;
+            }
+        };
+    }
+
     public void testEncryptedRecordRetentionAndSignedExport() throws Exception {
         Context app = getInstrumentation().getTargetContext();
         File directory = Files.createTempDirectory(app.getCacheDir().toPath(), "evidence-").toFile();
