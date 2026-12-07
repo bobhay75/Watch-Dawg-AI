@@ -1,13 +1,17 @@
 package com.bobsome1.watchdawg.netguard;
 
 import java.io.DataInputStream;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Arrays;
+import java.util.concurrent.TimeUnit;
 
 /** Reads an authenticated numeric CONNECT target. The caller must authorize the exact flow. */
 public final class AuthenticatedSocksPeer {
@@ -15,6 +19,34 @@ public final class AuthenticatedSocksPeer {
     private static final byte[] USERNAME_BYTES = USERNAME.getBytes(StandardCharsets.US_ASCII);
 
     private AuthenticatedSocksPeer() {}
+
+    public static InetSocketAddress readConnect(Socket control, byte[] password, int timeoutMillis)
+            throws IOException {
+        if (timeoutMillis <= 0) throw new IllegalArgumentException("Positive SOCKS timeout required");
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
+        DataInputStream request = new DataInputStream(new FilterInputStream(control.getInputStream()) {
+            @Override
+            public int read() throws IOException {
+                setRemainingTimeout();
+                return in.read();
+            }
+
+            @Override
+            public int read(byte[] bytes, int offset, int length) throws IOException {
+                setRemainingTimeout();
+                return in.read(bytes, offset, length);
+            }
+
+            private void setRemainingTimeout() throws IOException {
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0) throw new SocketTimeoutException("SOCKS handshake deadline reached");
+                control.setSoTimeout((int) Math.max(1, TimeUnit.NANOSECONDS.toMillis(remaining)));
+            }
+        });
+        InetSocketAddress destination = readConnect(request, control.getOutputStream(), password);
+        if (deadline - System.nanoTime() <= 0) throw new SocketTimeoutException("SOCKS handshake deadline reached");
+        return destination;
+    }
 
     public static InetSocketAddress readConnect(DataInputStream request, OutputStream response, byte[] password)
             throws IOException {

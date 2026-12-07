@@ -158,13 +158,12 @@ final class FixtureTcpPath {
                 incoming = control;
                 protectedSocket = upstream;
             }
-            control.setSoTimeout(5000);
-            DataInputStream request = new DataInputStream(control.getInputStream());
             if (localPort == 0) return;
             InetSocketAddress admittedPeer = AuthenticatedSocksPeer.readConnect(
-                    request, control.getOutputStream(), proxyPassword);
+                    control, proxyPassword, FIXTURE_READ_LIMIT_MILLIS);
             if (admittedPeer == null || admittedPeer.getPort() != PORT
                     || !InetAddress.getByName(targetHost()).equals(admittedPeer.getAddress())) return;
+            DataInputStream request = new DataInputStream(control.getInputStream());
             ConnectivityManager connectivity = service.getSystemService(ConnectivityManager.class);
             InetAddress client = InetAddress.getByName(ipv6 ? "fd00::1" : "198.18.0.1");
             InetSocketAddress admittedClient = new InetSocketAddress(client, localPort);
