@@ -9,7 +9,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal object NetGuardVpnStartRequest {
     const val NONCE = "netguard-start-nonce"
     const val STOP = "com.bobsome1.watchdawg.sensor.STOP_OWNER_VPN_PREVIEW"
-    private data class Pending(val nonce: String, val plan: NetGuardPolicyTrust.VpnPlan, val deadline: Long)
+    data class Start(val plan: NetGuardPolicyTrust.VpnPlan, val tcpTest: Boolean)
+    private data class Pending(val nonce: String, val start: Start, val deadline: Long)
     private var pending: Pending? = null
     enum class Status(val label: String, val tunnelOpened: Boolean = false) {
         CLOSED("Disabled · VPN preview tunnel is closed"),
@@ -100,12 +101,15 @@ internal object NetGuardVpnStartRequest {
         traffic = traffic.copy(busyDrops = traffic.busyDrops + 1)
     }
 
+    @JvmOverloads
     @Synchronized
-    fun offer(plan: NetGuardPolicyTrust.VpnPlan, deadline: Long): String =
-        UUID.randomUUID().toString().also { pending = Pending(it, plan, deadline) }
+    fun offer(plan: NetGuardPolicyTrust.VpnPlan, deadline: Long, tcpTest: Boolean = false): String =
+        UUID.randomUUID().toString().also { pending = Pending(it, Start(plan, tcpTest), deadline) }
+
+    fun take(nonce: String?): NetGuardPolicyTrust.VpnPlan? = takeStart(nonce)?.plan
 
     @Synchronized
-    fun take(nonce: String?): NetGuardPolicyTrust.VpnPlan? {
+    fun takeStart(nonce: String?): Start? {
         val request = pending ?: return null
         val now = SystemClock.elapsedRealtime()
         if (now < 0L || now >= request.deadline) {
@@ -114,6 +118,6 @@ internal object NetGuardVpnStartRequest {
         }
         if (request.nonce != nonce) return null
         pending = null
-        return request.plan
+        return request.start
     }
 }

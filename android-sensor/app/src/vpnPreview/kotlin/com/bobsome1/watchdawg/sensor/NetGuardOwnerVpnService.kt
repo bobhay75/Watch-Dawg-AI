@@ -64,13 +64,14 @@ internal open class NetGuardOwnerVpnService : VpnService() {
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        val requested = NetGuardVpnStartRequest.take(intent?.getStringExtra(NetGuardVpnStartRequest.NONCE))
+        val start = NetGuardVpnStartRequest.takeStart(intent?.getStringExtra(NetGuardVpnStartRequest.NONCE))
         if (tunnel != null) return START_NOT_STICKY
-        if (requested == null || !ownerAvailable()) {
-            if (requested != null) report(Status.START_FAILED)
+        if (start == null || start.tcpTest || !ownerAvailable()) {
+            if (start != null) report(Status.START_FAILED)
             stopSelf(startId)
             return START_NOT_STICKY
         }
+        val requested = start.plan
         report(Status.STARTING)
         var failure = Status.START_FAILED
         try {
