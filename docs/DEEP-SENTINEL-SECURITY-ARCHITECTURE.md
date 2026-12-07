@@ -82,6 +82,16 @@ The verifier checks APK ZIP alignment, the App Bundle’s 16 KiB alignment setti
 
 ## Pixel 7 Pro build preflight
 
+The Consumer release manifest requires physical acceptance for the exact
+signed Consumer APK that will be distributed. Obtain the owner's authorization
+and sign the candidate APK and App Bundle in the approved signing environment.
+Verify both signatures against their pinned public certificate fingerprints
+before installing the candidate on the test device. For the release case,
+use `--edition consumer` in both the preflight and report verification and keep
+the candidate APK unchanged through staging. A rebuilt or re-signed APK has
+a different checksum and requires new acceptance evidence. The separate VPN
+and Managed preview reports apply to their own packages.
+
 Before running physical acceptance cases, use Python 3.11 or newer and ADB to identify the authorized Pixel 7 Pro and check the exact single APK installed in the primary Android user. The example uses the isolated Consumer VPN Preview. Set `VERIFIED_APK_SHA256` to the APK checksum recorded for the verified test artifact. Keep the resulting JSON with the executed test evidence.
 
 ```sh
