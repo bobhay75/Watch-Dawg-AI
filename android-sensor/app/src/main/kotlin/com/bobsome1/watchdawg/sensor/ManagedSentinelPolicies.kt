@@ -4,13 +4,15 @@ import android.Manifest
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.UserManager
 import android.telecom.TelecomManager
+import android.provider.Telephony
 import android.view.accessibility.AccessibilityManager
 
-internal class ManagedSentinelPolicies(context: Context) {
+internal class ManagedSentinelPolicies(private val context: Context) {
     data class PermissionTarget(val packageName: String, val uid: Int, val signerFingerprints: List<String>)
     data class AppPermissionPolicy(
         val permission: AppPermission,
@@ -19,6 +21,8 @@ internal class ManagedSentinelPolicies(context: Context) {
         val effectiveGrant: Boolean,
         val denialAvailable: Boolean,
     )
+
+    data class Containment(val target: PermissionTarget, val suspended: Boolean, val available: Boolean)
 
     enum class AppPermission(val permission: String, val label: String, val module: String) {
         CAMERA(Manifest.permission.CAMERA, "camera", "EyeLock"),
@@ -91,16 +95,43 @@ internal class ManagedSentinelPolicies(context: Context) {
         }
     }
 
+    fun readContainment(packageName: String): Containment {
+        check(isEnrolled()) { "Android device-owner enrollment is required" }
+        val target = resolvePermissionTarget(packageName, null)
+        val available = runCatching {
+            canDenyAppPermission(packageName) && !packages.queryIntentActivities(
+                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY,
+            ).any { it.activityInfo.packageName == packageName } &&
+                packageName != checkNotNull(Telephony.Sms.getDefaultSmsPackage(context))
+        }.getOrDefault(false)
+        return Containment(target, manager.isPackageSuspended(admin, packageName), available)
+    }
+
+    fun setContainment(expected: Containment, suspended: Boolean, isAuthorized: () -> Boolean): Containment {
+        val current = readContainment(expected.target.packageName)
+        check(current == expected) { "The selected app or its Android suspension changed" }
+        check(!suspended || current.available) { "This app is excluded from containment or its roles are unavailable" }
+        check(isAuthorized()) { "The owner's authorization expired" }
+        val rejected = manager.setPackagesSuspended(admin, arrayOf(current.target.packageName), suspended)
+        check(rejected.isEmpty()) { "Android rejected the suspension change" }
+        return readContainment(current.target.packageName).also {
+            check(it.target == current.target && it.suspended == suspended) {
+                "Android did not confirm the requested suspension change"
+            }
+        }
+    }
+
     @Suppress("DEPRECATION")
-    private fun resolvePermissionTarget(packageName: String, permission: AppPermission): PermissionTarget {
+    private fun resolvePermissionTarget(packageName: String, permission: AppPermission?): PermissionTarget {
         val info = packages.getPackageInfo(packageName,
             SensorPackageIdentity.flags() or PackageManager.GET_PERMISSIONS)
         val application = checkNotNull(info.applicationInfo)
         check(info.packageName == packageName && packageName != app && info.sharedUserId == null &&
             application.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0 &&
             packages.getPackagesForUid(application.uid)?.toSet() == setOf(packageName) &&
-            info.requestedPermissions.orEmpty().contains(permission.permission)) {
-            "Select an eligible non-system app with a dedicated UID and the declared ${permission.label} permission"
+            (permission == null || info.requestedPermissions.orEmpty().contains(permission.permission))) {
+            "Select an eligible non-system app with a dedicated UID" +
+                (permission?.let { " and the declared ${it.label} permission" } ?: "")
         }
         val signers = SensorPackageIdentity.currentFingerprints(info)
         check(signers.isNotEmpty()) { "Android did not provide a signing identity" }

@@ -1339,6 +1339,9 @@ public final class DeepSentinelActivityTest
             tapDashboardButton(activity, "Review another app");
             tapDashboardButton(activity, "Return to Managed policies");
             verifyManagedCameraPermissionPolicy(ui, activity, policies, verifyDialer);
+            tapDashboardButton(activity, "Review another app");
+            tapDashboardButton(activity, "Return to Managed policies");
+            verifyManagedContainment(ui, activity, policies, verifyDialer);
             tapDashboardButton(activity, "Lock dashboard");
             assertFalse(dashboardHasText(activity, "Managed policy preview"));
         } finally {
@@ -1356,7 +1359,7 @@ public final class DeepSentinelActivityTest
         PackageManager packages = activity.getPackageManager();
         assertEquals(PackageManager.PERMISSION_GRANTED, packages.checkPermission(permission, peer));
         tapDashboardButton(activity, "Review an app’s microphone permission");
-        lookUpManagedPermissionPeer(activity, peer, "Review microphone permission");
+        lookUpManagedApp(activity, peer, "Review microphone permission");
         awaitDashboardText(activity, "Android reports permission granted");
         tapDashboardButton(activity, "Deny microphone permission");
         clickDialogButton(ui, "Cancel");
@@ -1377,7 +1380,7 @@ public final class DeepSentinelActivityTest
         String telecomPeer = "com.bobsome1.watchdawg.netguardfixture.telecompeer";
         assertEquals(PackageManager.PERMISSION_GRANTED, packages.checkPermission(permission, telecomPeer));
         tapDashboardButton(activity, "Review another app");
-        lookUpManagedPermissionPeer(activity, telecomPeer, "Review microphone permission");
+        lookUpManagedApp(activity, telecomPeer, "Review microphone permission");
         awaitDashboardText(activity,
                 "Microphone denial is unavailable for this app. Android may report an excluded role or lack role information.");
         assertFalse(dashboardHasText(activity, "Deny microphone permission"));
@@ -1411,7 +1414,7 @@ public final class DeepSentinelActivityTest
                     policies.getPermissionGrantState(admin, peer, background));
             assertEquals(PackageManager.PERMISSION_GRANTED, packages.checkPermission(background, peer));
             tapDashboardButton(activity, "Review an app’s background location permission");
-            lookUpManagedPermissionPeer(activity, peer, "Review background location permission");
+            lookUpManagedApp(activity, peer, "Review background location permission");
             awaitDashboardText(activity, "Android reports permission granted");
             tapDashboardButton(activity, "Deny background location permission");
             clickDialogButton(ui, "Confirm");
@@ -1442,7 +1445,7 @@ public final class DeepSentinelActivityTest
             runShell(ui, "pm grant --user 0 " + peer + " " + permission);
             assertEquals(PackageManager.PERMISSION_GRANTED, packages.checkPermission(permission, peer));
             tapDashboardButton(activity, "Review an app’s camera permission");
-            lookUpManagedPermissionPeer(activity, peer, "Review camera permission");
+            lookUpManagedApp(activity, peer, "Review camera permission");
             awaitDashboardText(activity, "Android reports permission granted");
             tapDashboardButton(activity, "Deny camera permission");
             clickDialogButton(ui, "Confirm");
@@ -1461,7 +1464,37 @@ public final class DeepSentinelActivityTest
         }
     }
 
-    private void lookUpManagedPermissionPeer(DeepSentinelActivity activity, String peer, String action) {
+    private void verifyManagedContainment(UiAutomation ui, DeepSentinelActivity activity,
+            DevicePolicyManager policies, Runnable verifyDialer) throws Exception {
+        String peer = "com.bobsome1.watchdawg.netguardfixture.competitor";
+        android.content.ComponentName admin = new android.content.ComponentName(activity,
+                "com.bobsome1.watchdawg.sensor.DeepSentinelAdminReceiver");
+        assertFalse(policies.isPackageSuspended(admin, peer));
+        try {
+            tapDashboardButton(activity, "Review an app for containment");
+            lookUpManagedApp(activity, peer, "Review app suspension");
+            awaitDashboardText(activity, "Android reports app available");
+            tapDashboardButton(activity, "Suspend selected app");
+            clickDialogButton(ui, "Cancel");
+            assertFalse(policies.isPackageSuspended(admin, peer));
+            tapDashboardButton(activity, "Suspend selected app");
+            clickDialogButton(ui, "Confirm");
+            awaitDashboardText(activity, "Android reports app suspended");
+            assertTrue(policies.isPackageSuspended(admin, peer));
+            verifyDialer.run();
+            tapDashboardButton(activity, "Resume selected app");
+            clickDialogButton(ui, "Confirm");
+            awaitDashboardText(activity, "Android reports app available");
+            assertFalse(policies.isPackageSuspended(admin, peer));
+            verifyDialer.run();
+        } finally {
+            if (policies.isPackageSuspended(admin, peer)) {
+                assertEquals(0, policies.setPackagesSuspended(admin, new String[]{peer}, false).length);
+            }
+        }
+    }
+
+    private void lookUpManagedApp(DeepSentinelActivity activity, String peer, String action) {
         getInstrumentation().runOnMainSync(() -> {
             android.widget.EditText field = activity.findViewById(android.R.id.edit);
             assertNotNull(field);

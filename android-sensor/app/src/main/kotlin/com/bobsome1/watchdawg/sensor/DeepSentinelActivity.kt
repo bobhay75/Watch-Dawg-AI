@@ -1012,7 +1012,60 @@ class DeepSentinelActivity : Activity() {
                     showManagedPermissionLookup(ManagedSentinelPolicies.AppPermission.BACKGROUND_LOCATION)
                 }
             }
+            content.button("Review an app for containment") { showManagedContainmentLookup() }
             content.button("Return to dashboard") { showDashboard() }
+        }
+    }
+
+    private fun showManagedContainmentLookup() {
+        if (!isManagedPreview || !isUnlocked()) return
+        val content = dashboardScreen("Managed GhostWatch preview")
+        content.line("Choose an app you do not rely on for calls, messaging, navigation, or accessibility.")
+        val input = EditText(this).apply {
+            id = android.R.id.edit
+            hint = "Android package name"
+            setSingleLine()
+        }
+        content.addView(input)
+        content.button("Review app suspension") {
+            val name = input.text.toString().trim()
+            if (OwnerAppBaseline.isPackageName(name)) showManagedContainment(name)
+            else showMessage("Enter a valid Android package name.")
+        }
+        content.button("Return to Managed policies") { showManagedPolicies() }
+    }
+
+    private fun showManagedContainment(name: String) {
+        runDashboardTask({ managedPolicies.readContainment(name) }) { policy ->
+            val content = dashboardScreen("Managed GhostWatch preview")
+            content.heading(policy.target.packageName)
+            content.line("Android UID ${policy.target.uid}")
+            content.line("Signer SHA-256\n${policy.target.signerFingerprints.joinToString("\n")}")
+            content.line(if (policy.suspended) "Android reports app suspended" else "Android reports app available")
+            if (policy.suspended || policy.available) {
+                val suspend = !policy.suspended
+                val action = if (suspend) "Suspend selected app" else "Resume selected app"
+                content.button(action) {
+                    showProtectedDialog(AlertDialog.Builder(this)
+                        .setTitle(action)
+                        .setMessage(if (suspend) {
+                            "Android will suspend ${policy.target.packageName}. Return here to resume it."
+                        } else {
+                            "Android will clear the suspension applied by this administrator."
+                        })
+                        .setPositiveButton("Confirm") { _, _ ->
+                            val session = authorizedDashboardLease() ?: return@setPositiveButton
+                            runDashboardTask({
+                                managedPolicies.setContainment(policy, suspend) { authorizedDashboardLease() === session }
+                            }) { showManagedContainment(name) }
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .create())
+                }
+            } else {
+                content.line("Suspension unavailable · Android reports an excluded role or role information is unavailable.")
+            }
+            content.button("Review another app") { showManagedContainmentLookup() }
         }
     }
 
