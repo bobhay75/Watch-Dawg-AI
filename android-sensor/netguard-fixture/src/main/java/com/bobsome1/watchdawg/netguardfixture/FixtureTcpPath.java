@@ -17,6 +17,7 @@ import com.bobsome1.watchdawg.netguard.AuthenticatedSocksPeer;
 import com.bobsome1.watchdawg.netguard.NativeNetGuardTunnel;
 import com.bobsome1.watchdawg.netguard.NetGuardUpstreamRoute;
 import com.bobsome1.watchdawg.netguard.ProtectedTcpConnector;
+import com.bobsome1.watchdawg.netguard.TcpOpeningClaim;
 
 import java.io.FileDescriptor;
 import java.io.IOException;
@@ -41,7 +42,7 @@ final class FixtureTcpPath {
     private final VpnService service;
     private final int observerPort;
     private final boolean ipv6;
-    private volatile int localPort;
+    private final TcpOpeningClaim flowClaim = new TcpOpeningClaim();
     private volatile boolean closed;
     private Socket incoming;
     private Socket protectedSocket;
@@ -93,7 +94,6 @@ final class FixtureTcpPath {
         InetAddress client = InetAddress.getByName(ipv6 ? "fd00::1" : "198.18.0.1");
         InetAddress target = InetAddress.getByName(targetHost());
         int headerLength = ipv6 ? 40 : 20;
-        int openingSequence = 0;
         while (tun.valid() && !Thread.currentThread().isInterrupted()) {
             int events = Os.poll(descriptors, 200);
             if (!worker.isRunning()) {
@@ -108,15 +108,11 @@ final class FixtureTcpPath {
                         int source = word(packet, headerLength);
                         boolean opening = (packet[headerLength + 13] & 0x3f) == 0x02;
                         int sequence = (word(packet, headerLength + 4) << 16) | word(packet, headerLength + 6);
-                        boolean sameConnection = localPort == 0 ? opening
-                                : localPort == source && (!opening || sequence == openingSequence);
-                        if (word(packet, headerLength + 2) == PORT && source != 0 && sameConnection
-                                && ownsTuple(manager, new InetSocketAddress(client, source),
-                                    new InetSocketAddress(target, PORT))) {
-                            if (localPort == 0) {
-                                openingSequence = sequence;
-                                localPort = source;
-                            }
+                        InetSocketAddress sourceEndpoint = new InetSocketAddress(client, source);
+                        InetSocketAddress targetEndpoint = new InetSocketAddress(target, PORT);
+                        if (word(packet, headerLength + 2) == PORT && source != 0
+                                && ownsTuple(manager, sourceEndpoint, targetEndpoint)
+                                && flowClaim.acceptsPacket(sourceEndpoint, targetEndpoint, opening, sequence)) {
                             writeFrame(nativeSocket, packet, size);
                         }
                     }
@@ -128,10 +124,11 @@ final class FixtureTcpPath {
                 int size = Os.read(nativeSocket, packet, 0, packet.length);
                 if (size <= 0) return;
                 try {
-                    if (localPort != 0 && matches(packet, size, target, client)
-                            && word(packet, headerLength) == PORT && word(packet, headerLength + 2) == localPort
-                            && isStillAuthorized(manager, new InetSocketAddress(client, localPort),
-                                new InetSocketAddress(target, PORT))) {
+                    TcpOpeningClaim.Opening opening = flowClaim.current();
+                    if (opening != null && matches(packet, size, target, client)
+                            && word(packet, headerLength) == opening.peer.getPort()
+                            && word(packet, headerLength + 2) == opening.client.getPort()
+                            && isStillAuthorized(manager, opening)) {
                         writeFrame(tun, packet, size);
                     }
                 } finally {
@@ -159,15 +156,12 @@ final class FixtureTcpPath {
                 incoming = control;
                 protectedSocket = upstream;
             }
-            if (localPort == 0) return;
-            InetSocketAddress admittedPeer = AuthenticatedSocksPeer.readConnect(
-                    control, proxyPassword, FIXTURE_READ_LIMIT_MILLIS);
-            if (admittedPeer == null || admittedPeer.getPort() != PORT
-                    || !InetAddress.getByName(targetHost()).equals(admittedPeer.getAddress())) return;
+            if (flowClaim.current() == null) return;
+            InetSocketAddress peer = AuthenticatedSocksPeer.readConnect(control, proxyPassword, FIXTURE_READ_LIMIT_MILLIS);
+            TcpOpeningClaim.Opening opening = flowClaim.claim(peer);
+            if (opening == null) return;
             ConnectivityManager connectivity = service.getSystemService(ConnectivityManager.class);
-            InetAddress client = InetAddress.getByName(ipv6 ? "fd00::1" : "198.18.0.1");
-            InetSocketAddress admittedClient = new InetSocketAddress(client, localPort);
-            BooleanSupplier ownerAuthorized = () -> isStillAuthorized(connectivity, admittedClient, admittedPeer);
+            BooleanSupplier ownerAuthorized = () -> isStillAuthorized(connectivity, opening);
             BooleanSupplier authorized;
             InetAddress loopback = InetAddress.getByName(ipv6 ? "::1" : "127.0.0.1");
             InetSocketAddress observer;
@@ -236,9 +230,8 @@ final class FixtureTcpPath {
         return AndroidUpstreamRoute.isUsableNetwork(connectivity.getNetworkCapabilities(network));
     }
 
-    private boolean isStillAuthorized(ConnectivityManager connectivity, InetSocketAddress client,
-            InetSocketAddress peer) {
-        return !closed && client.getPort() == localPort && ownsTuple(connectivity, client, peer);
+    private boolean isStillAuthorized(ConnectivityManager connectivity, TcpOpeningClaim.Opening opening) {
+        return !closed && ownsTuple(connectivity, opening.client, opening.peer);
     }
 
     private static boolean ownsTuple(ConnectivityManager connectivity, InetSocketAddress client,
