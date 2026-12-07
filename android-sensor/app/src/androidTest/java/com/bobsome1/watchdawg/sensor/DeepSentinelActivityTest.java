@@ -911,6 +911,7 @@ public final class DeepSentinelActivityTest
                 }
             }
             tapDashboardButton(activity, "Review TCP test exchange");
+            long leaseReviewStarted = SystemClock.elapsedRealtime();
             clickDialogButton(ui, "Send fixed test request");
             if (revoke) {
                 awaitDashboardText(activity, "Revoke VPN test authorization");
@@ -924,6 +925,8 @@ public final class DeepSentinelActivityTest
                     View revokeButton = findText(activity.getWindow().getDecorView(), "Revoke VPN test authorization");
                     assertNotNull(revokeButton);
                     assertTrue("The authorization must still be active", revokeButton.isShown());
+                    assertTrue("Revoke must leave more than one second before natural expiry",
+                            SystemClock.elapsedRealtime() - leaseReviewStarted < 2000);
                     assertTrue(revokeButton.performClick());
                 });
                 await("The dashboard must report that the revoked test ended without a reply", () ->
