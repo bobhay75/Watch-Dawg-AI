@@ -223,6 +223,8 @@ jobs:
           grep -Fxq "sdkVersion:'29'" "$RUNNER_TEMP/owner-tcp-package.txt"
           "$aapt" dump xmltree "$apk" AndroidManifest.xml > "$RUNNER_TEMP/owner-tcp-manifest.txt"
           grep -Eq 'android:testOnly.*0xffffffff' "$RUNNER_TEMP/owner-tcp-manifest.txt"
+          python3 scripts/ci/check-native-page-alignment.py "$apk"
+          "${aapt%/*}/zipalign" -c -P 16 4 "$apk"
           zipinfo -1 "$apk" > "$RUNNER_TEMP/owner-tcp-archive.txt"
           for abi in arm64-v8a armeabi-v7a x86 x86_64; do
             grep -Fxq "lib/$abi/libhev-socks5-tunnel.so" "$RUNNER_TEMP/owner-tcp-archive.txt"
