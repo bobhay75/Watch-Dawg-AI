@@ -583,6 +583,7 @@ class NetGuardProbeService : VpnService() {
         }
         private val FIXTURE_REPLIES = listOf(
             ALLOWED_PROBE to RETURN_PROBE,
+            "NETGUARD-RESTART-FORWARDED".encodeToByteArray() to "NETGUARD-RESTART-RETURN".encodeToByteArray(),
             LEASE_PROBE to LEASE_RETURN_PROBE,
             PEER_PROBE to PEER_RETURN_PROBE,
             SURVIVOR_PROBE to SURVIVOR_RETURN_PROBE,

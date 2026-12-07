@@ -25,6 +25,7 @@ probes = {
     b"NETGUARD-WIFI-RESTORED": "wifi-restored",
     b"NETGUARD-AFTER": "after",
     b"NETGUARD-FORWARDED": "forwarded",
+    b"NETGUARD-RESTART-FORWARDED": "restart-forwarded",
     b"NETGUARD-REVOKED": "revoked",
     b"NETGUARD-LEASE": "leased",
     b"NETGUARD-LEASE-PEER": "leased-peer",
@@ -175,6 +176,8 @@ with (
                 listener.sendto(packet, peer)
             elif phase == "forwarded":
                 listener.sendto(b"NETGUARD-RETURN", peer)
+            elif phase == "restart-forwarded":
+                listener.sendto(b"NETGUARD-RESTART-RETURN", peer)
             elif phase == "dns-ipv4":
                 listener.sendto(dns_reply, peer)
             elif phase == "leased":

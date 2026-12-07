@@ -5,6 +5,7 @@ import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.UiAutomation;
 import android.content.Intent;
 import android.net.ConnectivityManager;
+import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.VpnService;
@@ -85,11 +86,18 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
             assertEquals("The restarted VPN must load its committed policy", 1L,
                     NetGuardProbeService.restoredPolicyRevision);
             assertFalse("Restart must establish an independent Android VPN", originalVpn.equals(restarted));
+            InetAddress relayHost = InetAddress.getByName(NetGuardProbeService.RELAY_HOST);
+            awaitRelayState("The restarted relay and its exact Android route must be ready", () -> {
+                LinkProperties links = connectivity.getLinkProperties(restarted);
+                return "ready".equals(NetGuardProbeService.relayStage) && links != null
+                        && links.getRoutes().stream().anyMatch(route ->
+                                route.getDestination().getPrefixLength() == 32 && route.matches(relayHost));
+            });
             try (DatagramSocket sender = new DatagramSocket()) {
                 restarted.bindSocket(sender);
-                sender.connect(InetAddress.getByName(NetGuardProbeService.RELAY_HOST), NetGuardProbeService.RELAY_PORT);
+                sender.connect(relayHost, NetGuardProbeService.RELAY_PORT);
                 sender.setSoTimeout(450);
-                assertReply(sender, "NETGUARD-FORWARDED", "NETGUARD-RETURN");
+                assertReply(sender, "NETGUARD-RESTART-FORWARDED", "NETGUARD-RESTART-RETURN");
             }
         } finally {
             stopProbe(activity, service, connectivity, baselinePolicyDirectories);
