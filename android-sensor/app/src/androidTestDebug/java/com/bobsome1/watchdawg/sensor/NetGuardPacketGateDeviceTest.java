@@ -87,15 +87,19 @@ public final class NetGuardPacketGateDeviceTest extends ActivityInstrumentationT
                     NetGuardProbeService.restoredPolicyRevision);
             assertFalse("Restart must establish an independent Android VPN", originalVpn.equals(restarted));
             InetAddress relayHost = InetAddress.getByName(NetGuardProbeService.RELAY_HOST);
-            awaitRelayState("The restarted relay and its exact Android route must be ready", () -> {
+            InetAddress tunnelSource = InetAddress.getByName("198.18.0.1");
+            awaitRelayState("The restarted relay, address and exact Android route must be ready", () -> {
                 LinkProperties links = connectivity.getLinkProperties(restarted);
                 return "ready".equals(NetGuardProbeService.relayStage) && links != null
+                        && links.getLinkAddresses().stream().anyMatch(address -> tunnelSource.equals(address.getAddress()))
                         && links.getRoutes().stream().anyMatch(route ->
                                 route.getDestination().getPrefixLength() == 32 && route.matches(relayHost));
             });
-            try (DatagramSocket sender = new DatagramSocket()) {
+            try (DatagramSocket sender = new DatagramSocket(null)) {
                 restarted.bindSocket(sender);
+                sender.bind(new InetSocketAddress(tunnelSource, 0));
                 sender.connect(relayHost, NetGuardProbeService.RELAY_PORT);
+                assertEquals("The restart probe must use the VPN source address", tunnelSource, sender.getLocalAddress());
                 sender.setSoTimeout(450);
                 assertReply(sender, "NETGUARD-RESTART-FORWARDED", "NETGUARD-RESTART-RETURN");
             }
