@@ -104,6 +104,7 @@ final class FixtureTcpPath {
         InetAddress client = InetAddress.getByName(ipv6 ? "fd00::1" : "198.18.0.1");
         InetAddress target = InetAddress.getByName(targetHost());
         int headerLength = ipv6 ? 40 : 20;
+        int openingSequence = 0;
         while (tun.valid() && !Thread.currentThread().isInterrupted()) {
             if (Os.poll(descriptors, 200) == 0) continue;
             if ((fromClient.revents & OsConstants.POLLIN) != 0) {
@@ -112,12 +113,17 @@ final class FixtureTcpPath {
                 try {
                     if (!closed && matches(packet, size, client, target)) {
                         int source = word(packet, headerLength);
-                        if (word(packet, headerLength + 2) == PORT && source != 0
-                                && (localPort == source || (localPort == 0
-                                    && (packet[headerLength + 13] & 0x3f) == 0x02))
+                        boolean opening = (packet[headerLength + 13] & 0x3f) == 0x02;
+                        int sequence = (word(packet, headerLength + 4) << 16) | word(packet, headerLength + 6);
+                        boolean sameConnection = localPort == 0 ? opening
+                                : localPort == source && (!opening || sequence == openingSequence);
+                        if (word(packet, headerLength + 2) == PORT && source != 0 && sameConnection
                                 && ownsTuple(manager, new InetSocketAddress(client, source),
                                     new InetSocketAddress(target, PORT))) {
-                            localPort = source;
+                            if (localPort == 0) {
+                                openingSequence = sequence;
+                                localPort = source;
+                            }
                             writeFrame(nativeSocket, packet, size);
                         }
                     }
