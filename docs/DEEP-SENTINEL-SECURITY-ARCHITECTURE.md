@@ -241,7 +241,9 @@ relay connects. Hosted Android 15 instrumentation and an independent server
 verified the isolated IPv4 exchange, rejection of an unleased connection, and
 server-observed stream closure in run 47734783891. Run 47736978480 also verified
 manual Revoke while the independent server held the reply open. Its measured
-7 ms is the interval from host receipt to EOF in that emulator test. The native
+7 ms is the interval from host receipt to EOF in that emulator test. Run
+47737572199 verified automatic expiry with a reply pending and no Revoke click.
+The server observed EOF 2,693 ms after receiving the request. The native
 worker is confined to the test-only APK. Physical loading, owner IPv6 TCP, and production TCP
 forwarding remain pending.
 
