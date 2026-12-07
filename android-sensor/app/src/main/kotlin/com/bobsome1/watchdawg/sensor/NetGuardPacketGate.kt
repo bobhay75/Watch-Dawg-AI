@@ -1,5 +1,7 @@
 package com.bobsome1.watchdawg.sensor
 
+import java.net.InetSocketAddress
+
 internal data class NetGuardPacketAssessment(
     val decision: NetGuardDecision,
     val tuple: NetGuardTransportTuple? = null,
@@ -73,6 +75,11 @@ internal class NetGuardPacketGate(
         }
         return mayKeepFlows() && policy.hasTemporaryFlowAuthorization(flow)
     }
+
+    /** Rechecks a lease and Android socket ownership before relaying to the authenticated numeric peer. */
+    fun mayRelayTcp(flow: NetGuardFlowKey, peer: InetSocketAddress): Boolean =
+        policy.permitsTcpConnect(flow, peer) && mayKeepTemporaryFlow(flow) &&
+            policy.permitsTcpConnect(flow, peer)
 
     /** Rechecks an admitted standing flow while its upstream socket is waiting for traffic. */
     fun mayKeepStandingFlow(flow: NetGuardFlowKey): Boolean {

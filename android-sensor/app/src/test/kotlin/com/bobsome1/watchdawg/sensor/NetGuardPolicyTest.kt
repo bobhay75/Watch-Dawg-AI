@@ -99,6 +99,16 @@ class NetGuardPolicyTest {
         val peer = InetSocketAddress(checkNotNull(NetGuardIpLiteral.parse(destination.address, destination.ipVersion)),
             destination.port)
         assertTrue(signedPolicy.permitsTcpConnect(flow, peer))
+        var unlocked = true
+        var owner = app.uid
+        val identity = object : NetGuardIdentitySource {
+            override val sdkInt = 35
+            override fun ownerUid(tuple: NetGuardSocketTuple) = owner
+            override fun identityForUid(uid: Int) = app
+            override fun hasAmbiguousUid(uid: Int) = false
+        }
+        val gate = NetGuardPacketGate(identity, signedPolicy, { true }, { unlocked }, { true })
+        assertTrue(gate.mayRelayTcp(flow, peer))
         assertFalse(signedPolicy.permitsTcpConnect(flow, InetSocketAddress(peer.address, peer.port + 1)))
         assertFalse(signedPolicy.permitsTcpConnect(flow, InetSocketAddress.createUnresolved(destination.address, peer.port)))
         val otherSocket = flow.copy(tuple = flow.tuple.copy(local = local.copy(port = local.port + 1)))
@@ -106,8 +116,22 @@ class NetGuardPolicyTest {
         assertFalse(signedPolicy.permitsTcpConnect(flow.copy(ruleGeneration = flow.ruleGeneration + 1), peer))
         assertFalse(signedPolicy.permitsTcpConnect(flow.copy(leaseGeneration = flow.leaseGeneration + 1), peer))
         assertFalse(signedPolicy.decide(packet.copy(sourcePort = local.port + 1), app, true, true, true).allowed)
+        owner = app.uid + 1
+        assertFalse(gate.mayRelayTcp(flow, peer))
+        owner = app.uid
+        assertFalse(gate.mayRelayTcp(flow, peer))
+        assertTrue(signedPolicy.authorizeTemporarily(app, destination, 1000, true, true, true, true, local))
+        val replacement = flow.copy(leaseGeneration = signedPolicy.decide(packet, app, true, true, true).leaseGeneration)
+        assertTrue(gate.mayRelayTcp(replacement, peer))
+        unlocked = false
+        assertFalse(gate.mayRelayTcp(replacement, peer))
+        unlocked = true
+        assertFalse(gate.mayRelayTcp(replacement, peer))
+        assertTrue(signedPolicy.authorizeTemporarily(app, destination, 1000, true, true, true, true, local))
+        val expiring = flow.copy(leaseGeneration = signedPolicy.decide(packet, app, true, true, true).leaseGeneration)
+        assertTrue(gate.mayRelayTcp(expiring, peer))
         now += 1000
-        assertFalse(signedPolicy.permitsTcpConnect(flow, peer))
+        assertFalse(gate.mayRelayTcp(expiring, peer))
         assertFalse(signedPolicy.decide(packet, app, true, true, true).allowed)
     }
 
