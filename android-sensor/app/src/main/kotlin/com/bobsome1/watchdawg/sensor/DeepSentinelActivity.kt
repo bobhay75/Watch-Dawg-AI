@@ -1011,7 +1011,10 @@ class DeepSentinelActivity : Activity() {
                     .setTitle(action)
                     .setMessage(message)
                     .setPositiveButton("Confirm") { _, _ ->
-                        runDashboardTask({ managedPolicies.setAppPermission(policy, denied) }) {
+                        val session = authorizedDashboardLease() ?: return@setPositiveButton
+                        runDashboardTask({
+                            managedPolicies.setAppPermission(policy, denied) { authorizedDashboardLease() === session }
+                        }) {
                             showManagedPermissionPolicy(name, permission)
                         }
                     }
@@ -1038,7 +1041,10 @@ class DeepSentinelActivity : Activity() {
                 "This clears the policy applied by Watch-Dawg."
             })
             .setPositiveButton(action) { _, _ ->
-                runDashboardTask({ managedPolicies.set(control, blocked) }) { showManagedPolicies() }
+                val session = authorizedDashboardLease() ?: return@setPositiveButton
+                runDashboardTask({
+                    managedPolicies.set(control, blocked) { authorizedDashboardLease() === session }
+                }) { showManagedPolicies() }
             }
             .setNegativeButton("Cancel", null)
             .create()

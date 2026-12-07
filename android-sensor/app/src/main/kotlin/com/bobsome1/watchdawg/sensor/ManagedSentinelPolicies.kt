@@ -46,8 +46,9 @@ internal class ManagedSentinelPolicies(context: Context) {
         return Control.entries.associateWith(::isBlocked)
     }
 
-    fun set(control: Control, blocked: Boolean) {
+    fun set(control: Control, blocked: Boolean, isAuthorized: () -> Boolean) {
         check(isEnrolled()) { "Android device-owner enrollment is required" }
+        check(isAuthorized()) { "The owner's authorization expired" }
         when (control) {
             Control.CAMERA -> manager.setCameraDisabled(admin, blocked)
             Control.SCREEN_CAPTURE -> manager.setScreenCaptureDisabled(admin, blocked)
@@ -72,12 +73,14 @@ internal class ManagedSentinelPolicies(context: Context) {
             runCatching { canDenyAppPermission(packageName) }.getOrDefault(false))
     }
 
-    fun setAppPermission(expected: AppPermissionPolicy, denied: Boolean): AppPermissionPolicy {
+    fun setAppPermission(expected: AppPermissionPolicy, denied: Boolean,
+        isAuthorized: () -> Boolean): AppPermissionPolicy {
         val current = readAppPermission(expected.target.packageName, expected.permission)
         check(current == expected) { "The selected app or its permission changed" }
         check(!denied || current.denialAvailable) { "This app is excluded from permission denial or Android could not verify its roles" }
         val desired = if (denied) DevicePolicyManager.PERMISSION_GRANT_STATE_DENIED
             else DevicePolicyManager.PERMISSION_GRANT_STATE_DEFAULT
+        check(isAuthorized()) { "The owner's authorization expired" }
         check(manager.setPermissionGrantState(admin, current.target.packageName, current.permission.permission, desired)) {
             "Android rejected the requested app permission policy"
         }

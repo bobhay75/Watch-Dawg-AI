@@ -1360,6 +1360,18 @@ public final class DeepSentinelActivityTest
             runShell(ui, "pm grant --user 0 " + peer + " " + coarse);
             runShell(ui, "pm grant --user 0 " + peer + " " + background);
             assertEquals(PackageManager.PERMISSION_GRANTED, packages.checkPermission(background, peer));
+            ManagedSentinelPolicies managed = new ManagedSentinelPolicies(activity);
+            ManagedSentinelPolicies.AppPermissionPolicy reviewed = managed.readAppPermission(peer,
+                    ManagedSentinelPolicies.AppPermission.BACKGROUND_LOCATION);
+            try {
+                managed.setAppPermission(reviewed, true, () -> false);
+                fail("An expired authorization must prevent the device-owner permission call");
+            } catch (IllegalStateException expected) {
+                assertEquals("The owner's authorization expired", expected.getMessage());
+            }
+            assertEquals(DevicePolicyManager.PERMISSION_GRANT_STATE_DEFAULT,
+                    policies.getPermissionGrantState(admin, peer, background));
+            assertEquals(PackageManager.PERMISSION_GRANTED, packages.checkPermission(background, peer));
             tapDashboardButton(activity, "Review an app’s background location permission");
             lookUpManagedPermissionPeer(activity, peer, "Review background location permission");
             awaitDashboardText(activity, "Android reports permission granted");
