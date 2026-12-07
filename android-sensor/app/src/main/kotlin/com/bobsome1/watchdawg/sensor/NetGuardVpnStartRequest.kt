@@ -16,6 +16,7 @@ internal object NetGuardVpnStartRequest {
         CLOSED("Disabled · VPN preview tunnel is closed"),
         STARTING("Unverified · Android is starting the VPN preview"),
         OPEN("Tunnel opened · limited UDP preview", true),
+        TCP_OPEN("Tunnel opened · limited TCP test", true),
         PAUSED("Disabled · VPN preview is paused while the device is locked or Deadbolt is active", true),
         UPSTREAM_UNAVAILABLE("Unverified · The preview’s pinned upstream is unavailable", true),
         POLICY_CHANGED("Disabled · The policy changed. Stop and review the preview again.", true),

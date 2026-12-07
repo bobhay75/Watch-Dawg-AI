@@ -45,6 +45,8 @@ internal open class NetGuardOwnerVpnService : VpnService() {
     private val pendingFlows = mutableSetOf<NetGuardFlowKey>()
     private var tcpTransport: NetGuardTcpPreviewTransport? = null
 
+    protected open val supportsTcpTest = false
+
     protected open fun openTcpTransport(upstream: Network, gate: NetGuardPacketGate,
         destination: NetGuardDestination, deadline: Long): NetGuardTcpPreviewTransport? = null
 
@@ -66,7 +68,7 @@ internal open class NetGuardOwnerVpnService : VpnService() {
         }
         val start = NetGuardVpnStartRequest.takeStart(intent?.getStringExtra(NetGuardVpnStartRequest.NONCE))
         if (tunnel != null) return START_NOT_STICKY
-        if (start == null || start.tcpTest || !ownerAvailable()) {
+        if (start == null || (start.tcpTest && !supportsTcpTest) || !ownerAvailable()) {
             if (start != null) report(Status.START_FAILED)
             stopSelf(startId)
             return START_NOT_STICKY
@@ -85,16 +87,28 @@ internal open class NetGuardOwnerVpnService : VpnService() {
             check(AndroidUpstreamRoute.isUsableNetwork(connectivity.getNetworkCapabilities(upstream)))
             val identity = AndroidNetGuardIdentitySource(connectivity, packageManager)
             failure = Status.POLICY_REJECTED
-            check(requested.scope.packages == setOf(packageName) && requested.previewUdpRoutes.isNotEmpty())
+            check(requested.scope.packages == setOf(packageName))
             val generation = NetGuardPolicyTrust.policyChangeGeneration
             val policy = checkNotNull(
                 NetGuardPolicyTrust(this).loadReviewedVpnStore(requested, identity)?.verifiedPolicy()
             )
+            val tcpDestination = if (start.tcpTest) {
+                val rule = checkNotNull(policy.previewTcpProbeRule())
+                check(rule.app.packageName == packageName && rule.destination == requested.tcpProbeDestination)
+                rule.destination
+            } else {
+                check(requested.previewUdpRoutes.isNotEmpty())
+                null
+            }
             failure = Status.START_FAILED
             val builder = Builder().setSession("NetGuard VPN preview").setMtu(MTU)
                 .addAddress("198.18.0.1", 32).addAddress("fd00::1", 128)
                 .setUnderlyingNetworks(arrayOf(upstream)).addAllowedApplication(packageName)
-            requested.previewUdpRoutes.forEach { builder.addRoute(it.address, it.prefixLength) }
+            if (tcpDestination == null) {
+                requested.previewUdpRoutes.forEach { builder.addRoute(it.address, it.prefixLength) }
+            } else {
+                builder.addRoute(tcpDestination.address, if (tcpDestination.ipVersion == 6) 128 else 32)
+            }
             check(ownerAvailable() && generation == NetGuardPolicyTrust.policyChangeGeneration)
             val descriptor = checkNotNull(builder.establish())
             NetGuardVpnStartRequest.resetTraffic()
@@ -104,17 +118,17 @@ internal open class NetGuardOwnerVpnService : VpnService() {
                 tunnel === descriptor && generation == NetGuardPolicyTrust.policyChangeGeneration &&
                     AndroidVpnPosture.read(connectivity) == AndroidVpnPosture.VPN
             }
-            NetGuardVpnStartRequest.probeTarget = policy.previewProbeRule(packageName)?.let { rule ->
+            NetGuardVpnStartRequest.probeTarget = policy.previewProbeRule(packageName)?.takeIf { tcpDestination == null }?.let { rule ->
                 val authorizer: ((DatagramSocket, Long, () -> Boolean) -> NetGuardVpnStartRequest.ProbeLease?)? =
                     if (rule.requireUdpLease) { socket, ownerDeadline, ownerStillAuthorized ->
                         authorizeProbeSocket(socket, rule, policy, identity, vpnReady, ownerDeadline, ownerStillAuthorized)
                     } else null
                 NetGuardVpnStartRequest.ProbeTarget(rule.destination, authorizer)
             }
-            report(Status.OPEN)
+            report(if (tcpDestination == null) Status.OPEN else Status.TCP_OPEN)
             val gate = NetGuardPacketGate(identity, policy,
                 isVpnReady = vpnReady, isDeviceUnlocked = ::ownerAvailable, isForeground = { appIsForeground() })
-            Thread({ runTunnel(descriptor, upstream, gate, policy, generation) }, "NetGuard-preview").start()
+            Thread({ runTunnel(descriptor, upstream, gate, policy, generation, tcpDestination) }, "NetGuard-preview").start()
         } catch (error: Exception) {
             closeTunnel()
             report(failure)
@@ -194,7 +208,7 @@ internal open class NetGuardOwnerVpnService : VpnService() {
     }
 
     private fun runTunnel(descriptor: ParcelFileDescriptor, upstream: Network, gate: NetGuardPacketGate,
-        policy: NetGuardPolicy, generation: Long) {
+        policy: NetGuardPolicy, generation: Long, tcpDestination: NetGuardDestination?) {
         var lastFlowCheck = SystemClock.elapsedRealtime()
         try {
             AndroidNetGuardTun.readFrames(descriptor.fileDescriptor, MTU, { tunnel === descriptor }, {
@@ -223,7 +237,7 @@ internal open class NetGuardOwnerVpnService : VpnService() {
                             !ownerAvailable() -> Status.PAUSED
                             !mayKeepFlows || !upstreamAvailable(upstream) ->
                                 Status.UPSTREAM_UNAVAILABLE
-                            else -> Status.OPEN
+                            else -> if (tcpDestination == null) Status.OPEN else Status.TCP_OPEN
                         })
                     }
                 }
@@ -231,9 +245,9 @@ internal open class NetGuardOwnerVpnService : VpnService() {
                 val assessment = gate.inspect(frame, length)
                 val flow = assessment.flow
                 val payloadOffset = assessment.udpPayloadOffset
-                if (flow != null && payloadOffset != null) {
+                if (tcpDestination == null && flow != null && payloadOffset != null) {
                     queueExchange(descriptor, upstream, gate, frame, length, flow, payloadOffset)
-                } else if (flow != null && flow.tuple.remote.protocolNumber == android.system.OsConstants.IPPROTO_TCP) {
+                } else if (flow != null && flow.tuple.remote == tcpDestination) {
                     synchronized(lock) {
                         if (tunnel !== descriptor) return@synchronized
                         if (tcpTransport == null && assessment.opensTcpConnection) {

@@ -163,6 +163,8 @@ internal class NetGuardOwnerTcpTransport(
 
 /** Only the opt-in test package links the native transport. */
 internal class NetGuardOwnerTcpVpnService : NetGuardOwnerVpnService() {
+    override val supportsTcpTest = true
+
     override fun openTcpTransport(upstream: Network, gate: NetGuardPacketGate,
         destination: NetGuardDestination, deadline: Long): NetGuardTcpPreviewTransport =
         NetGuardOwnerTcpTransport(this, getSystemService(ConnectivityManager::class.java),
