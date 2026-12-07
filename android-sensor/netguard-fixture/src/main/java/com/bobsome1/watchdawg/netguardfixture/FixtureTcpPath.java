@@ -16,7 +16,6 @@ import com.bobsome1.watchdawg.netguard.AndroidUpstreamRoute;
 import com.bobsome1.watchdawg.netguard.AuthenticatedSocksPeer;
 import com.bobsome1.watchdawg.netguard.NativeNetGuardTunnel;
 import com.bobsome1.watchdawg.netguard.NetGuardTcpTestExchange;
-import com.bobsome1.watchdawg.netguard.NetGuardUpstreamRoute;
 import com.bobsome1.watchdawg.netguard.ProtectedTcpConnector;
 import com.bobsome1.watchdawg.netguard.TcpOpeningClaim;
 
@@ -166,28 +165,20 @@ final class FixtureTcpPath {
             }
             ConnectivityManager connectivity = service.getSystemService(ConnectivityManager.class);
             BooleanSupplier ownerAuthorized = () -> isStillAuthorized(connectivity, opening);
-            BooleanSupplier authorized;
-            InetAddress loopback = InetAddress.getByName(ipv6 ? "::1" : "127.0.0.1");
-            InetSocketAddress observer;
+            long deadline = SystemClock.elapsedRealtime() + FIXTURE_READ_LIMIT_MILLIS;
             if (ipv6) {
-                authorized = ownerAuthorized;
-                observer = new InetSocketAddress(loopback, observerPort);
+                InetAddress loopback = InetAddress.getByName("::1");
+                InetSocketAddress observer = new InetSocketAddress(loopback, observerPort);
                 ProtectedTcpConnector.connect(upstream, new InetSocketAddress(loopback, 0),
-                        observer, 3000, authorized, service::protect);
+                        observer, 3000, ownerAuthorized, service::protect);
+                NetGuardTcpTestExchange.relay(control, upstream, observer, deadline, ownerAuthorized);
             } else {
                 InetAddress host = InetAddress.getByAddress(new byte[] {10, 0, 2, 2});
                 Network network = findHostUpstream(connectivity, host);
                 if (network == null || observerPort != HOST_OBSERVER_PORT) return;
-                NetGuardUpstreamRoute route = NetGuardUpstreamRoute.capture(
-                        connectivity.getLinkProperties(network), host);
-                if (route == null) return;
-                authorized = () -> ownerAuthorized.getAsBoolean() && route.isCurrent(connectivity, network);
-                observer = new InetSocketAddress(host, HOST_OBSERVER_PORT);
-                ProtectedTcpConnector.connectOnNetwork(upstream, new InetSocketAddress(0), observer, 3000,
-                        ownerAuthorized, service::protect, connectivity, network, route);
+                NetGuardTcpTestExchange.relayOnNetwork(control, upstream, new InetSocketAddress(host, HOST_OBSERVER_PORT),
+                        deadline, ownerAuthorized, service::protect, connectivity, network);
             }
-            NetGuardTcpTestExchange.relay(control, upstream, observer,
-                    SystemClock.elapsedRealtime() + FIXTURE_READ_LIMIT_MILLIS, authorized);
         }
     }
 

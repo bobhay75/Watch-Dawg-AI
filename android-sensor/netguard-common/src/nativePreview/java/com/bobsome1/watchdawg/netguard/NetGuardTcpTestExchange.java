@@ -1,5 +1,7 @@
 package com.bobsome1.watchdawg.netguard;
 
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.os.SystemClock;
 
 import java.io.IOException;
@@ -9,6 +11,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
 
 /** A single synthetic request and reply for validating the protected TCP path. */
 public final class NetGuardTcpTestExchange {
@@ -23,6 +26,25 @@ public final class NetGuardTcpTestExchange {
 
     public static byte[] reply() {
         return REPLY.clone();
+    }
+
+    /**
+     * Relays to one numeric peer over the Android network and route verified for this session.
+     * The caller supplies the original authorization deadline and owns both sockets.
+     */
+    public static void relayOnNetwork(Socket control, Socket upstream, InetSocketAddress peer, long deadline,
+            BooleanSupplier authorized, Predicate<Socket> protect, ConnectivityManager connectivity, Network network)
+            throws IOException {
+        if (peer.isUnresolved() || !authorized.getAsBoolean()) return;
+        NetGuardUpstreamRoute route = NetGuardUpstreamRoute.capture(
+                connectivity.getLinkProperties(network), peer.getAddress());
+        long remaining = deadline - SystemClock.elapsedRealtime();
+        if (route == null || remaining <= 0) return;
+        BooleanSupplier live = () -> SystemClock.elapsedRealtime() < deadline && authorized.getAsBoolean();
+
+        ProtectedTcpConnector.connectOnNetwork(upstream, new InetSocketAddress(0), peer,
+                (int) Math.min(remaining, 3000), live, protect, connectivity, network, route);
+        relay(control, upstream, peer, deadline, () -> live.getAsBoolean() && route.isCurrent(connectivity, network));
     }
 
     /** Both sockets belong to the caller and must close on return. */
