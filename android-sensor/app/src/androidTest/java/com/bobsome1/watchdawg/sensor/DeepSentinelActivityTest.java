@@ -58,6 +58,8 @@ import java.io.RandomAccessFile;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
@@ -885,6 +887,19 @@ public final class DeepSentinelActivityTest
                     () -> dashboardHasFocus(activity));
             authenticateDashboard(activity, ui);
             tapDashboardButton(activity, "Review network activity");
+            awaitDashboardText(activity, "Review TCP test exchange");
+            Network activeVpn = connectivity.getActiveNetwork();
+            assertNotNull(activeVpn);
+            try (Socket unleased = new Socket()) {
+                activeVpn.bindSocket(unleased);
+                unleased.bind(new InetSocketAddress(InetAddress.getByName("198.18.0.1"), 0));
+                try {
+                    unleased.connect(new InetSocketAddress(peer, 51885), 750);
+                    fail("The signed TCP peer accepted a connection without a lease");
+                } catch (SocketTimeoutException expected) {
+                    // The exact route drops the unleased opening.
+                }
+            }
             tapDashboardButton(activity, "Review TCP test exchange");
             clickDialogButton(ui, "Send fixed test request");
             awaitDashboardText(activity, "TCP test reply matched.");

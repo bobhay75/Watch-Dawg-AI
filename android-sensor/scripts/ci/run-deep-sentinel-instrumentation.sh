@@ -71,8 +71,10 @@ if [ "$#" -eq 1 ]; then
       :app:connectedOwnerTcpPreviewAndroidTest; then
     result=1
   fi
-  if [ ! -f "$fixture_dir/owner-tcp-host-forwarded" ] || [ ! -f "$fixture_dir/owner-tcp-host-closed" ]; then
-    echo "The owner TCP host observer did not verify the fixed request and stream closure." >&2
+  owner_tcp_accepts=$(cat "$fixture_dir/owner-tcp-host-accepts" 2>/dev/null)
+  if [ "$owner_tcp_accepts" != 1 ] || [ ! -f "$fixture_dir/owner-tcp-host-forwarded" ] ||
+      [ ! -f "$fixture_dir/owner-tcp-host-closed" ]; then
+    echo "The owner TCP host observer did not verify exactly one accepted stream with a fixed request and EOF." >&2
     result=1
   else
     printf 'Observed owner TCP request and end-of-stream after %s ms.\n' \

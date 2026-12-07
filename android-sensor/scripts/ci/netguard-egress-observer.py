@@ -82,9 +82,12 @@ def reply_after_owner_lease(listener, payload, peer):
 
 
 def observe_tcp(listener, prefix):
+    accepts = 0
     while True:
         connection, _ = listener.accept()
         with connection:
+            accepts += 1
+            (result_dir / f"{prefix}-accepts").write_text(str(accepts), encoding="ascii")
             connection.settimeout(10)
             try:
                 with connection.makefile("rb") as stream:
