@@ -265,6 +265,17 @@ jobs:
       - name: Checksum the Consumer preview APK
         working-directory: android-sensor/app/build/outputs/apk/debug
         run: sha256sum app-debug.apk > SHA256SUMS
+      - name: Retain unsigned Consumer inputs for owner signing
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: deep-sentinel-unsigned-signing-inputs-${{ github.sha }}
+          path: |
+            android-sensor/app/build/outputs/apk/release/app-release-unsigned.apk
+            android-sensor/app/build/outputs/bundle/release/app-release.aab
+            android-sensor/app/build/reports/deep-sentinel/BUILD-ORIGIN
+            android-sensor/app/build/reports/deep-sentinel/RELEASE-BUILD-SHA256SUMS
+          if-no-files-found: error
       - name: Upload debug-signed Consumer preview APK
         if: success()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
