@@ -137,7 +137,7 @@ internal open class NetGuardOwnerVpnService : VpnService() {
             .setContentIntent(openDashboard)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val stop = PendingIntent.getService(this, 1,
-                Intent(this, NetGuardOwnerVpnService::class.java).setAction(NetGuardVpnStartRequest.STOP),
+                Intent(this, javaClass).setAction(NetGuardVpnStartRequest.STOP),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             notification.addAction(Notification.Action.Builder(
                 null, "Stop VPN preview", stop

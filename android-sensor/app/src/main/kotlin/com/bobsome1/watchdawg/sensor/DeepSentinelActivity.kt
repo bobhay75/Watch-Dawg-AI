@@ -109,7 +109,11 @@ class DeepSentinelActivity : Activity() {
 
     private var credentialResultInvalidated = false
 
-    private data class PendingVpnReview(val plan: NetGuardPolicyTrust.VpnPlan, val deadline: Long)
+    private data class PendingVpnReview(
+        val plan: NetGuardPolicyTrust.VpnPlan,
+        val deadline: Long,
+        val tcpTest: Boolean,
+    )
     private data class PendingExport(val bytes: ByteArray, val lease: GateKeeper.Lease)
     private var outboundTotalLabel: TextView? = null
     private var vpnTrafficLabel: TextView? = null
@@ -178,7 +182,7 @@ class DeepSentinelActivity : Activity() {
             pendingVpnReview = null
             if (resultCode == RESULT_OK && review != null && SystemClock.elapsedRealtime() < review.deadline &&
                 !isDeadboltActive() && !getSystemService(KeyguardManager::class.java).isDeviceLocked
-            ) startVpnPreview(review.plan, review.deadline)
+            ) startVpnPreview(review)
         }
         if (requestCode == EXPORT_EVIDENCE) {
             val export = pendingExport
@@ -716,9 +720,10 @@ class DeepSentinelActivity : Activity() {
             .setPositiveButton("Request VPN access") { _, _ ->
                 if (authorizedDashboardLease() !== session) return@setPositiveButton
                 val consent = VpnService.prepare(this)
-                if (consent == null) startVpnPreview(plan, session.expiresAt)
+                val review = PendingVpnReview(plan, session.expiresAt, tcpTest = false)
+                if (consent == null) startVpnPreview(review)
                 else {
-                    pendingVpnReview = PendingVpnReview(plan, session.expiresAt)
+                    pendingVpnReview = review
                     if (runCatching { startActivityForResult(consent, NETGUARD_CONSENT) }.isFailure) {
                         pendingVpnReview = null
                         showMessage("Android VPN consent is unavailable.")
@@ -729,8 +734,8 @@ class DeepSentinelActivity : Activity() {
             .create())
     }
 
-    private fun startVpnPreview(plan: NetGuardPolicyTrust.VpnPlan, deadline: Long) {
-        val request = NetGuardVpnStartRequest.offer(plan, deadline)
+    private fun startVpnPreview(review: PendingVpnReview) {
+        val request = NetGuardVpnStartRequest.offer(review.plan, review.deadline, review.tcpTest)
         val intent = vpnPreviewIntent().putExtra(NetGuardVpnStartRequest.NONCE, request)
         if (runCatching { startForegroundService(intent) }.getOrNull() == null) {
             NetGuardVpnStartRequest.take(request)
