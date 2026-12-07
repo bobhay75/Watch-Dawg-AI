@@ -17,7 +17,7 @@ This candidate adds a first-run explanation and an authenticated control to dele
 | EyeLock and MicLock | Monitoring only | Android camera availability and recording configuration counts. Other apps' identities and comprehensive sensor activity are unsupported. |
 | MirrorLock | Working for the app window | Secure window and Android 15 self-recording visibility. System-wide screen mirroring and casting detection are unsupported. |
 | GhostWatch, SignalGuard and GeoLock | Monitoring only | Android-reported administration, accessibility and debugging, communication roles, visible subscription changes and location settings. Carrier forwarding and interception detection are unsupported. |
-| BlackBox | History, retention and export verified on emulator. Deletion device test pending | Encrypted local entries and signed export. Exported copies follow the chosen storage provider. |
+| BlackBox | History, retention, export and deletion verified on an Android 15 emulator | Encrypted local entries and signed export. Exported copies follow the chosen storage provider. |
 | NetGuard | Scoped preview tests passed on emulator. Production firewall unsupported | Watch-Dawg UID counters in Consumer. Isolated UDP and fixed IPv4 TCP exchange in test editions. |
 | Managed and Hardened | Managed incomplete. Hardened unsupported | Managed test controls require device-owner enrollment. Physical acceptance is pending. |
 | Product page | Local staging template verified | Signed artifacts and production download checks are pending. |
