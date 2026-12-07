@@ -60,9 +60,8 @@ final class FixtureTcpPath {
         byte[] proxyPassword = Base64.getUrlEncoder().withoutPadding().encode(entropy);
         Arrays.fill(entropy, (byte) 0);
         try (ServerSocket proxy = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
-            Os.socketpair(OsConstants.AF_UNIX, OsConstants.SOCK_DGRAM, 0, nativeEnd, pumpEnd);
-            int flags = Os.fcntlInt(pumpEnd, OsConstants.F_GETFL, 0);
-            Os.fcntlInt(pumpEnd, OsConstants.F_SETFL, flags | OsConstants.O_NONBLOCK);
+            Os.socketpair(OsConstants.AF_UNIX, OsConstants.SOCK_DGRAM | OsConstants.SOCK_NONBLOCK,
+                    0, nativeEnd, pumpEnd);
             Thread relay = new Thread(() -> relay(proxy, proxyPassword), "netguard-fixed-tcp-proxy");
             try (NativeNetGuardTunnel worker = NativeNetGuardTunnel.start(
                     service.getCacheDir(), nativeEnd, proxy.getLocalPort(), proxyPassword)) {
