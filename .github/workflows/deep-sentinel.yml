@@ -1,0 +1,332 @@
+name: Deep Sentinel Validation
+
+on:
+  pull_request:
+    paths:
+      - "deep-sentinel/**"
+      - "android-sensor/**"
+      - ".github/workflows/deep-sentinel.yml"
+  push:
+    branches: [main]
+    paths:
+      - "deep-sentinel/**"
+      - "android-sensor/**"
+      - ".github/workflows/deep-sentinel.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  reference-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+      - name: Run Deep Sentinel reference and release support tests
+        run: |
+          node --test deep-sentinel/*.test.mjs
+          python3 deep-sentinel/tools/test-release-support.py
+
+  android-regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: "17.0.21+2"
+      - name: Verify the resolved Android build JDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          runtime=$(java -XshowSettings:properties -version 2>&1)
+          grep -Eq '^[[:space:]]+java\.runtime\.version = 17\.0\.21\.1\+2$' <<< "$runtime"
+          grep -Eq '^[[:space:]]+java\.vendor = Eclipse Adoptium$' <<< "$runtime"
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with:
+          gradle-version: "8.9"
+      - name: Validate Android builds and generate release SBOM
+        working-directory: android-sensor
+        shell: bash
+        run: |
+          set -uo pipefail
+          for attempt in 1 2 3; do
+            gradle --no-daemon --stacktrace :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleVpnPreview :app:lintVpnPreview :app:assembleManagedPreview :app:assembleDebugAndroidTest :app:assembleRelease :app:bundleRelease :app:cyclonedxDirectBom \
+              2>&1 | tee "$RUNNER_TEMP/deep-sentinel-gradle-$attempt.log"
+            result=${PIPESTATUS[0]}
+            if [[ "$result" -eq 0 ]]; then
+              exit 0
+            fi
+            if ! grep -Fq 'Received status code 429' "$RUNNER_TEMP/deep-sentinel-gradle-$attempt.log"; then
+              exit "$result"
+            fi
+            if [[ "$attempt" -lt 3 ]]; then
+              echo "Maven Central returned HTTP 429; retrying Gradle validation (attempt $((attempt + 1))/3)."
+              sleep "$((attempt * 20))"
+            fi
+          done
+          exit 1
+      - name: Verify release archives exclude the debug VPN fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          aapt=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name aapt | sort -V | tail -n 1)
+          release_apk=android-sensor/app/build/outputs/apk/release/app-release-unsigned.apk
+          manifest=$("$aapt" dump xmltree "$release_apk" AndroidManifest.xml)
+          if grep -Eq 'NetGuardProbeService|NetGuardOwnerVpnService|DeepSentinelAdminReceiver|FixtureNotificationListener|android:(debuggable|testOnly).*0xffffffff' <<< "$manifest"; then
+            echo '::error::A VPN or Managed preview component is present in the release variant.'
+            exit 1
+          fi
+          python3 android-sensor/scripts/ci/check-release-vpn-exclusion.py "$release_apk" \
+            android-sensor/app/build/outputs/bundle/release/app-release.aab
+      - name: Verify release native-library page alignment
+        run: |
+          python3 android-sensor/scripts/ci/check-native-page-alignment.py \
+            android-sensor/app/build/outputs/apk/release/app-release-unsigned.apk \
+            android-sensor/app/build/outputs/bundle/release/app-release.aab
+      - name: Scan release dependencies and tracked source
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          scan_dir=$(mktemp -d "$RUNNER_TEMP/deep-sentinel-scan.XXXXXXXX")
+          trap 'rm -rf -- "$scan_dir"' EXIT
+          curl --fail --location --retry 2 --max-time 180 \
+            https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_Linux-64bit.tar.gz \
+            -o "$scan_dir/trivy.tar.gz"
+          printf '%s  %s\n' \
+            bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf \
+            "$scan_dir/trivy.tar.gz" | sha256sum -c -
+          tar -xzf "$scan_dir/trivy.tar.gz" -C "$scan_dir" trivy
+          mkdir "$scan_dir/source"
+          git archive HEAD | tar -xf - -C "$scan_dir/source"
+          if ! "$scan_dir/trivy" fs --scanners secret --exit-code 1 --disable-telemetry \
+            --skip-version-check --cache-dir "$scan_dir/cache" --ignorefile "" \
+            --format json --output "$scan_dir/secrets.json" "$scan_dir/source"; then
+            echo "::error::Tracked-source secret scan failed. Review findings in a secure workspace."
+            exit 1
+          fi
+          "$scan_dir/trivy" sbom --scanners vuln --exit-code 1 --severity HIGH,CRITICAL \
+            --db-repository ghcr.io/aquasecurity/trivy-db:2 --ignorefile "" \
+            --disable-telemetry --skip-version-check --cache-dir "$scan_dir/cache" \
+            --no-progress android-sensor/app/build/reports/deep-sentinel/release-sbom.json
+      - name: Record unsigned release build integrity evidence
+        working-directory: android-sensor/app/build
+        shell: bash
+        env:
+          BRANCH_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          evidence_dir=reports/deep-sentinel
+          {
+            printf 'source_commit=%s\n' "$(git rev-parse HEAD)"
+            printf 'source_tree=%s\n' "$(git rev-parse 'HEAD^{tree}')"
+            printf 'branch_commit=%s\n' "$BRANCH_COMMIT"
+            printf 'artifact_status=unsigned-build-validation\n'
+          } > "$evidence_dir/BUILD-ORIGIN"
+          {
+            java -version 2>&1
+            gradle --version
+          } > "$evidence_dir/BUILD-TOOLCHAIN"
+          git -C "$(git rev-parse --show-toplevel)" -c tar.umask=0022 \
+            archive --format=tar --prefix=watch-dawg-deep-sentinel/ HEAD \
+            | gzip -n -9 > "$evidence_dir/watch-dawg-deep-sentinel-source.tar.gz"
+          tar -tzf "$evidence_dir/watch-dawg-deep-sentinel-source.tar.gz" \
+            | grep -Fx 'watch-dawg-deep-sentinel/android-sensor/app/build.gradle.kts' >/dev/null
+          sha256sum \
+            outputs/apk/release/app-release-unsigned.apk \
+            outputs/bundle/release/app-release.aab \
+            "$evidence_dir/release-sbom.json" \
+            "$evidence_dir/watch-dawg-deep-sentinel-source.tar.gz" > "$evidence_dir/RELEASE-BUILD-SHA256SUMS"
+          sha256sum -c "$evidence_dir/RELEASE-BUILD-SHA256SUMS"
+          python3 - outputs/bundle/release/app-release.aab > "$evidence_dir/AAB-ENTRIES.tsv" <<'PYTHON'
+          import hashlib
+          import sys
+          import zipfile
+
+          with zipfile.ZipFile(sys.argv[1]) as artifact:
+              for entry in artifact.infolist():
+                  with artifact.open(entry) as stream:
+                      checksum = hashlib.file_digest(stream, "sha256").hexdigest()
+                  print(entry.filename, checksum, entry.file_size, entry.compress_size,
+                        entry.compress_type, entry.date_time, entry.create_system,
+                        entry.external_attr, entry.flag_bits, entry.extra.hex(), sep="\t")
+          PYTHON
+          (
+            cd "$evidence_dir"
+            sha256sum watch-dawg-deep-sentinel-source.tar.gz > SOURCE-SHA256SUMS
+            sha256sum -c SOURCE-SHA256SUMS
+          )
+      - name: Upload Android release dependency inventory
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: deep-sentinel-release-sbom
+          path: |
+            android-sensor/app/build/reports/deep-sentinel/release-sbom.json
+            android-sensor/app/build/reports/deep-sentinel/BUILD-ORIGIN
+            android-sensor/app/build/reports/deep-sentinel/BUILD-TOOLCHAIN
+            android-sensor/app/build/reports/deep-sentinel/RELEASE-BUILD-SHA256SUMS
+            android-sensor/app/build/reports/deep-sentinel/AAB-ENTRIES.tsv
+          if-no-files-found: error
+      - name: Upload reproducible source validation archive
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: deep-sentinel-source-validation
+          path: |
+            android-sensor/app/build/reports/deep-sentinel/watch-dawg-deep-sentinel-source.tar.gz
+            android-sensor/app/build/reports/deep-sentinel/SOURCE-SHA256SUMS
+            android-sensor/app/build/reports/deep-sentinel/BUILD-ORIGIN
+          if-no-files-found: error
+          compression-level: 0
+      - name: Enable hardware acceleration for the Android emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-watchdawg-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Build isolated TCP fixture from pinned source
+        run: |
+          fixture_build=$(mktemp -d "$RUNNER_TEMP/netguard-native.XXXXXX")
+          git init -q "$fixture_build/source"
+          git -C "$fixture_build/source" remote add origin https://github.com/heiher/hev-socks5-tunnel.git
+          git -C "$fixture_build/source" fetch --depth=1 origin 75dbc1e9ace6c70d3d1b94df7c283efe1de7effc
+          git -C "$fixture_build/source" checkout --detach FETCH_HEAD
+          git -C "$fixture_build/source" submodule update --init --depth=1
+          curl -fsSL --retry 2 --max-time 180 https://dl.google.com/android/repository/android-ndk-r27d-linux.zip \
+            -o "$fixture_build/ndk.zip"
+          printf '%s  %s\n' 601246087a682d1944e1e16dd85bc6e49560fe8b6d61255be2829178c8ed15d9 "$fixture_build/ndk.zip" \
+            | sha256sum -c -
+          unzip -q "$fixture_build/ndk.zip" -d "$fixture_build"
+          bash android-sensor/scripts/ci/build-netguard-fixture-aar.sh "$fixture_build/source" \
+            "$fixture_build/android-ndk-r27d" "$RUNNER_TEMP/watch-dawg-fixture.aar"
+      - name: Verify isolated owner TCP preview packaging
+        working-directory: android-sensor
+        run: |
+          set -euo pipefail
+          gradle --no-daemon "-PnetGuardOwnerTcpAar=$RUNNER_TEMP/watch-dawg-fixture.aar" \
+            :app:assembleOwnerTcpPreview
+          apk=app/build/outputs/apk/ownerTcpPreview/app-ownerTcpPreview.apk
+          aapt=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name aapt | sort -V | tail -n 1)
+          "$aapt" dump badging "$apk" > "$RUNNER_TEMP/owner-tcp-package.txt"
+          grep -Fq "package: name='com.bobsome1.watchdawg.sensor.tcppreview'" "$RUNNER_TEMP/owner-tcp-package.txt"
+          grep -Fxq "sdkVersion:'29'" "$RUNNER_TEMP/owner-tcp-package.txt"
+          "$aapt" dump xmltree "$apk" AndroidManifest.xml > "$RUNNER_TEMP/owner-tcp-manifest.txt"
+          grep -Eq 'android:testOnly.*0xffffffff' "$RUNNER_TEMP/owner-tcp-manifest.txt"
+          python3 scripts/ci/check-native-page-alignment.py "$apk"
+          "${aapt%/*}/zipalign" -c -P 16 4 "$apk"
+          zipinfo -1 "$apk" > "$RUNNER_TEMP/owner-tcp-archive.txt"
+          for abi in arm64-v8a armeabi-v7a x86 x86_64; do
+            grep -Fxq "lib/$abi/libhev-socks5-tunnel.so" "$RUNNER_TEMP/owner-tcp-archive.txt"
+          done
+          zipinfo -1 app/build/outputs/apk/vpnPreview/app-vpnPreview.apk > "$RUNNER_TEMP/udp-preview-archive.txt"
+          if grep -Fq 'libhev-socks5-tunnel.so' "$RUNNER_TEMP/udp-preview-archive.txt"; then
+            echo '::error::Native TCP library leaked into the standard VPN preview.'
+            exit 1
+          fi
+      - name: Run API 35 dashboard instrumentation
+        uses: ReactiveCircus/android-emulator-runner@b530d96654c385303d652368551fb075bc2f0b6b # v2.35.0
+        with:
+          api-level: "35"
+          target: default
+          arch: x86_64
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated -camera-front none
+          working-directory: android-sensor
+          script: bash scripts/ci/run-deep-sentinel-instrumentation.sh "$RUNNER_TEMP/watch-dawg-fixture.aar"
+      - name: Run API 26 dashboard startup smoke tests
+        uses: ReactiveCircus/android-emulator-runner@b530d96654c385303d652368551fb075bc2f0b6b # v2.35.0
+        with:
+          api-level: "26"
+          target: default
+          arch: x86_64
+          avd-name: deep-sentinel-api26
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          working-directory: android-sensor
+          script: bash scripts/ci/run-minimum-android-smoke.sh
+      - name: Upload Android instrumentation results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: deep-sentinel-instrumentation-results
+          path: |
+            android-sensor/app/build/outputs/androidTest-results/connected/
+            android-sensor/netguard-fixture/build/outputs/androidTest-results/connected/
+          if-no-files-found: ignore
+      - name: Checksum the Consumer preview APK
+        working-directory: android-sensor/app/build/outputs/apk/debug
+        run: sha256sum app-debug.apk > SHA256SUMS
+      - name: Retain unsigned Consumer inputs for owner signing
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: deep-sentinel-unsigned-signing-inputs-${{ github.sha }}
+          path: |
+            android-sensor/app/build/outputs/apk/release/app-release-unsigned.apk
+            android-sensor/app/build/outputs/bundle/release/app-release.aab
+            android-sensor/app/build/reports/deep-sentinel/BUILD-ORIGIN
+            android-sensor/app/build/reports/deep-sentinel/RELEASE-BUILD-SHA256SUMS
+          if-no-files-found: error
+      - name: Upload debug-signed Consumer preview APK
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: deep-sentinel-consumer-preview-${{ github.sha }}
+          path: |
+            android-sensor/app/build/outputs/apk/debug/app-debug.apk
+            android-sensor/app/build/outputs/apk/debug/SHA256SUMS
+          if-no-files-found: error
+      - name: Verify and record the isolated VPN preview APK
+        working-directory: android-sensor/app/build/outputs/apk/vpnPreview
+        shell: bash
+        env:
+          BRANCH_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          aapt=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name aapt | sort -V | tail -n 1)
+          "$aapt" dump badging app-vpnPreview.apk | grep -E "^package: name='com.bobsome1.watchdawg.sensor.vpnpreview' " >/dev/null
+          manifest=$("$aapt" dump xmltree app-vpnPreview.apk AndroidManifest.xml)
+          grep -Fq 'NetGuardOwnerVpnService' <<< "$manifest"
+          grep -Eq 'android:testOnly.*0xffffffff' <<< "$manifest"
+          if grep -Eq 'NetGuardProbeService|DeepSentinelAdminReceiver' <<< "$manifest"; then
+            echo '::error::Unexpected fixture in the isolated VPN preview.'
+            exit 1
+          fi
+          sha256sum app-vpnPreview.apk > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          apksigner="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          if [[ ! -x "$apksigner" ]]; then
+            sdkmanager "build-tools;35.0.0"
+          fi
+          identity=$("$apksigner" verify --print-certs app-vpnPreview.apk)
+          signer=$(awk -F ': ' '/^Signer #[0-9]+ certificate SHA-256 digest: / { print tolower($2) }' <<< "$identity")
+          if [[ ! "$signer" =~ ^[0-9a-f]{64}$ ]]; then
+            echo '::error::Expected one signing certificate from Android Build Tools 35.0.0.'
+            printf '%s\n' "$identity"
+            exit 1
+          fi
+          {
+            printf 'source_commit=%s\n' "$(git rev-parse HEAD)"
+            printf 'source_tree=%s\n' "$(git rev-parse 'HEAD^{tree}')"
+            printf 'branch_commit=%s\n' "$BRANCH_COMMIT"
+            printf 'signer_certificate_sha256=%s\n' "$signer"
+            printf 'artifact_status=debug-signed-physical-test-only\n'
+          } > VPN-PREVIEW-ORIGIN
+      - name: Upload isolated APK for authorized physical VPN testing
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: deep-sentinel-vpn-device-preview-${{ github.sha }}
+          path: |
+            android-sensor/app/build/outputs/apk/vpnPreview/app-vpnPreview.apk
+            android-sensor/app/build/outputs/apk/vpnPreview/SHA256SUMS
+            android-sensor/app/build/outputs/apk/vpnPreview/VPN-PREVIEW-ORIGIN
+          if-no-files-found: error

@@ -1,0 +1,14 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {decide} from './policy.mjs';
+const q={app:'example.camera',channel:'camera',purpose:'photo',locked:false,foreground:true};
+const g={app:q.app,channel:q.channel,purpose:q.purpose,ownerApproved:true,issuedAt:100,expiresAt:200};
+test('matching grant',()=>assert.equal(decide(q,g,150).decision,'allow'));
+test('default deny',()=>assert.equal(decide(q,null,150).decision,'deny'));
+test('expiry',()=>assert.equal(decide(q,g,200).decision,'deny'));
+test('background',()=>assert.equal(decide({...q,foreground:false},g,150).decision,'deny'));
+test('locked',()=>assert.equal(decide({...q,locked:true},g,150).decision,'deny'));
+test('wrong app',()=>assert.equal(decide({...q,app:'other'},g,150).decision,'deny'));
+test('wrong purpose',()=>assert.equal(decide({...q,purpose:'video'},g,150).decision,'deny'));
+test('no enforcement claim',()=>assert.equal(decide(q,g,150).enforcement,'unsupported'));
+test('network destination binding',()=>assert.equal(decide({...q,channel:'internet',destination:'other'}, {...g,channel:'internet',destination:'approved'},150).decision,'deny'));

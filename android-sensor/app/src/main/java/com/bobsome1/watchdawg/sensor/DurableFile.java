@@ -25,6 +25,10 @@ final class DurableFile {
     }
 
     static void replace(File target, byte[] data) throws Exception {
+        replace(target, data, () -> {});
+    }
+
+    static void replace(File target, byte[] data, Runnable beforeCommit) throws Exception {
         File parent = requireParentDirectory(target);
         File temporary = new File(parent, target.getName() + ".tmp");
         boolean renamed = false;
@@ -34,6 +38,7 @@ final class DurableFile {
                 output.flush();
                 output.getFD().sync();
             }
+            beforeCommit.run();
             Os.rename(temporary.getAbsolutePath(), target.getAbsolutePath());
             renamed = true;
             syncDirectory(parent);

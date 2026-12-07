@@ -1,0 +1,41 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <application android:testOnly="true">
+        <activity android:name=".FixtureCaptureActivity" android:exported="false" />
+        <!-- Lint also checks this overlay before manifest merge. -->
+        <service android:name=".FixtureVpnService" android:foregroundServiceType="specialUse"
+            tools:replace="android:foregroundServiceType" />
+        <service android:name=".FixtureVpnWorkerService" android:foregroundServiceType="specialUse"
+            tools:replace="android:foregroundServiceType" />
+        <service
+            android:name=".FixtureNotificationListener"
+            android:exported="true"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+        <receiver
+            android:name=".FixtureDeviceAdminReceiver"
+            android:exported="true"
+            android:label="Deep Sentinel device-owner fixture"
+            android:permission="android.permission.BIND_DEVICE_ADMIN">
+            <meta-data android:name="android.app.device_admin" android:resource="@xml/fixture_device_admin" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+        </receiver>
+        <service android:name=".FixtureAccessibilityService"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data android:name="android.accessibilityservice"
+                android:resource="@xml/fixture_accessibility_service" />
+        </service>
+    </application>
+</manifest>

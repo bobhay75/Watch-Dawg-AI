@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <meta name="description" content="Watch-Dawg Deep Sentinel development preview. Review Android security posture and record local evidence.">
+  <title>Deep Sentinel · Watch-Dawg AI</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --background: #11171c;
+      --surface: #19232b;
+      --text: #f1f5f6;
+      --muted: #bac8ce;
+      --accent: #a5d8f3;
+      --line: #41515d;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        color-scheme: light;
+        --background: #f6f8fa;
+        --surface: #eaf0f4;
+        --text: #18252d;
+        --muted: #3b505e;
+        --accent: #07547a;
+        --line: #b9c8d2;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--background);
+      color: var(--text);
+      font: 1rem/1.6 system-ui, sans-serif;
+    }
+    a { color: var(--accent); text-underline-offset: .2em; }
+    code { overflow-wrap: anywhere; }
+    a:focus-visible { outline: .18rem solid var(--accent); outline-offset: .25rem; }
+    header, main, footer { margin-inline: auto; width: min(68rem, calc(100% - 2rem)); }
+    header, footer { padding-block: 1.5rem; }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      flex-wrap: wrap;
+      gap: .5rem 1.5rem;
+      border-bottom: 1px solid var(--line);
+    }
+    nav { display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
+    section { padding-block: clamp(2rem, 5vw, 4rem); border-bottom: 1px solid var(--line); }
+    p { max-width: 66ch; color: var(--muted); }
+    h1, h2, h3, p { margin-block: 0 .8rem; }
+    h1 { font-size: clamp(2.65rem, 8vw, 5.75rem); line-height: 1; letter-spacing: -.055em; }
+    h2 { font-size: clamp(1.55rem, 4vw, 2.25rem); line-height: 1.25; }
+    h3 { font-size: 1.1rem; line-height: 1.4; }
+    .intro { font-size: clamp(1.1rem, 3vw, 1.35rem); }
+    .edition-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: 1rem; }
+    article { background: var(--surface); padding: 1.25rem; border: 1px solid var(--line); border-radius: .65rem; }
+    article p:last-child { margin-bottom: 0; }
+    .skip { position: absolute; top: 1rem; left: 1rem; transform: translateY(-200%); background: var(--surface); padding: .5rem; }
+    .skip:focus { transform: none; }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header>
+    <strong>Watch-Dawg AI</strong>
+    <nav aria-label="Product">
+      <a href="#coverage">Coverage</a>
+      <a href="#test-evidence">Test evidence</a>
+      <a href="#availability">Availability</a>
+      <a href="#privacy">Privacy</a>
+      <a href="#support">Support</a>
+    </nav>
+  </header>
+  <main id="main">
+    <section aria-labelledby="title">
+      <h1 id="title">Deep Sentinel</h1>
+      <p class="intro">Review Android security settings, lock the Deep Sentinel dashboard on demand, and verify signed evidence offline.</p>
+      <p>Development preview. Physical-device acceptance and production release are pending.</p>
+    </section>
+    <section id="coverage" aria-labelledby="coverage-title">
+      <h2 id="coverage-title">Edition coverage</h2>
+      <div class="edition-list">
+        <article>
+          <h3>Consumer · In development</h3>
+          <p>Unlock the dashboard with your Android screen lock to review permission grants, accessibility services, device administrators, and default phone and messaging apps. Record encrypted posture evidence locally and export a signed copy when needed. Local review requires no cloud account.</p>
+          <p>Deadbolt ends the dashboard session and revokes evidence export authorization. Recovery requires your Android screen lock. The dashboard also lets you save and compare the signing identity of an app you select.</p>
+          <p>While the unlocked sensor review is open, Android can report camera availability and the number of audio recording configurations visible to Watch-Dawg. The review shows counts without identifying client apps or opening either sensor.</p>
+          <p>Network activity shows Android’s default network and outbound bytes for the Watch-Dawg Android UID.</p>
+        </article>
+        <article>
+          <h3>Managed · Test preview</h3>
+          <p>A separate test build can apply and clear camera, screen capture, and location sharing restrictions on an enrolled Android device. GhostWatch lets the owner review an eligible app’s signing identity, suspend it, and restore access. Hosted Android 15 tests covered these credential-gated controls. Physical-device validation is pending.</p>
+        </article>
+        <article>
+          <h3>Hardened · Unsupported</h3>
+          <p>Requires a separately validated AOSP-compatible implementation.</p>
+        </article>
+      </div>
+      <p>System-wide sensor controls are unavailable in Consumer. A production VPN firewall and device-wide emergency lockdown are unavailable in all editions.</p>
+    </section>
+    <section id="test-evidence" aria-labelledby="test-evidence-title">
+      <h2 id="test-evidence-title">Hosted emulator test evidence</h2>
+      <p>In the isolated NetGuard preview, the owner approved one UDP test flow for up to three seconds. The dashboard showed the countdown, and the emulator rejected the late reply while the VPN stayed connected.</p>
+      <ul>
+        <li>Deadbolt kept the dashboard locked after the app was stopped and reopened. Recovery required Android credential confirmation. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47660617523">Deadbolt recovery run</a></li>
+        <li>BlackBox preserved the verified local journal through lockdown and recovery. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47660426516">Evidence preservation run</a></li>
+        <li>An independent verifier checked the Android signing key fingerprint, confirmed that a retained BlackBox export continued from a saved checkpoint, and rejected a replay. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47666481236">Signed export verification run</a></li>
+        <li>On a disposable Android 15 emulator, the Managed fixture revoked a previously granted microphone permission for a test app and confirmed the permission was denied. The test did not open the microphone. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47667058958">Managed microphone permission run</a></li>
+        <li>The Managed test dashboard preserved a microphone grant when the owner cancelled, revoked it when the owner confirmed, and cleared the policy without regranting permission. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47668525372">Managed dashboard run</a></li>
+        <li>The Managed dashboard withheld microphone denial for a test app that declared a disabled Android Telecom service. The app kept its microphone grant. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47669312995">Telecom exclusion run</a></li>
+        <li>Managed GhostWatch cancelled a suspension, suspended an eligible test app after confirmation, and restored access. BlackBox recorded the restored suspension state on request without saving the app’s package identity. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47729110200/artifacts/16021099071">Managed GhostWatch and evidence run</a></li>
+        <li>An independent host observed the approved test probe and sent an echo after the lease expired. Android reported expiry and the tunnel returned no late datagram. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47694129874">NetGuard lease expiry run</a></li>
+        <li>In the isolated VPN test build, an unleased attempt increased the live denial count while the number of upstream sends stayed the same. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47699386820">Live denial counter run</a></li>
+        <li>In the NetGuard debug fixture, the independent host received a synthetic IPv4 DNS query during its lease. The host received neither probe sent outside that lease. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47663081258">NetGuard DNS run</a></li>
+        <li>The isolated TCP fixture removed its VPN and closed an IPv6 test connection after the native worker stopped. The emulator host also observed a separate IPv4 test stream close after revocation. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47728812602/artifacts/16021456084">NetGuard fixture lifecycle run</a></li>
+        <li>A separate owner TCP test build passed an IPv4 exchange with one signed destination on an Android 15 emulator. The unleased attempt timed out, and the independent server accepted only the leased connection. The server also observed closure after manual revocation and automatic expiry. This fixed exchange is available in the test build only. <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/47737572199/artifacts/16025271008">Owner TCP test evidence</a></li>
+      </ul>
+    </section>
+    <section id="availability" aria-labelledby="availability-title">
+      <h2 id="availability-title">Release availability</h2>
+      <p>Production downloads and SHA-256 checksums will appear after device validation and signing. The development build targets Android 15, declares Android 8.0 as its minimum, and requires a configured device credential to open the dashboard. The final supported Android versions depend on acceptance testing.</p>
+      <!-- verified-staging-downloads -->
+      <a href="https://github.com/bobhay75/Watch-Dawg-AI/pull/38">Follow development on GitHub</a>
+    </section>
+    <section id="privacy" aria-labelledby="privacy-title">
+      <h2 id="privacy-title">Preview privacy</h2>
+      <p>Deep Sentinel's dashboard reads settings locally. Evidence recording requires a deliberate action and captures a timestamp, policy version, credential presence, and counts of enabled accessibility services and active device administrators. Owner-selected retention limits how many records are stored.</p>
+      <p>In the Managed preview, the owner can also record Android’s suspension state for a selected app. The saved observation omits the app name, package ID, signer, and contents.</p>
+      <p>A signed export identifies the installation and writes to the Android file provider you select. The dashboard requests no credential text, messages, recordings, or screen contents.</p>
+      <nav aria-label="Preview documentation">
+        <a href="https://github.com/bobhay75/Watch-Dawg-AI/tree/deep-sentinel-v1/deep-sentinel#android-dashboard-preview">Read the preview guide</a>
+        <a href="https://github.com/bobhay75/Watch-Dawg-AI/blob/deep-sentinel-v1/docs/DEEP-SENTINEL-PRIVACY.md">Read the privacy policy</a>
+        <a href="https://github.com/bobhay75/Watch-Dawg-AI/blob/deep-sentinel-v1/docs/DEEP-SENTINEL-SECURITY-ARCHITECTURE.md">Read the security architecture</a>
+      </nav>
+    </section>
+    <section id="support" aria-labelledby="support-title">
+      <h2 id="support-title">Support and security reports</h2>
+      <p>For preview questions, use the repository issue tracker. Report vulnerabilities privately through the reporting route in the repository security policy.</p>
+      <nav aria-label="Support">
+        <a href="https://github.com/bobhay75/Watch-Dawg-AI/issues">Issue tracker</a>
+        <a href="https://github.com/bobhay75/Watch-Dawg-AI/security/policy">Security policy</a>
+      </nav>
+    </section>
+  </main>
+  <footer>Watch-Dawg AI</footer>
+</body>
+</html>
