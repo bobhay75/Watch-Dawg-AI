@@ -955,33 +955,40 @@ class DeepSentinelActivity : Activity() {
                     confirmManagedPolicy(control, blocked = !blocked, action = action)
                 }
             }
-            content.button("Review an app’s microphone permission") { showManagedMicrophoneLookup() }
+            content.button("Review an app’s microphone permission") {
+                showManagedPermissionLookup(ManagedSentinelPolicies.AppPermission.MICROPHONE)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                content.button("Review an app’s background location permission") {
+                    showManagedPermissionLookup(ManagedSentinelPolicies.AppPermission.BACKGROUND_LOCATION)
+                }
+            }
             content.button("Return to dashboard") { showDashboard() }
         }
     }
 
-    private fun showManagedMicrophoneLookup() {
+    private fun showManagedPermissionLookup(permission: ManagedSentinelPolicies.AppPermission) {
         if (!isManagedPreview || !isUnlocked()) return
-        val content = dashboardScreen("Managed MicLock preview")
-        content.line("Enter the package name of a test app that declares microphone access. " +
-            "Only select apps you do not rely on for calls, communications, or accessibility.")
+        val content = dashboardScreen("Managed ${permission.module} preview")
+        content.line("Enter the package name of a test app that declares ${permission.label} access. " +
+            "Only select apps you do not rely on for calls, communications, navigation, or accessibility.")
         val input = EditText(this).apply {
             id = android.R.id.edit
             hint = "Android package name"
             setSingleLine()
         }
         content.addView(input)
-        content.button("Review microphone permission") {
+        content.button("Review ${permission.label} permission") {
             val name = input.text.toString().trim()
-            if (OwnerAppBaseline.isPackageName(name)) showManagedMicrophonePolicy(name)
+            if (OwnerAppBaseline.isPackageName(name)) showManagedPermissionPolicy(name, permission)
             else showMessage("Enter a valid Android package name.")
         }
         content.button("Return to Managed policies") { showManagedPolicies() }
     }
 
-    private fun showManagedMicrophonePolicy(name: String) {
-        runDashboardTask({ managedPolicies.readMicrophone(name) }) { policy ->
-            val content = dashboardScreen("Managed MicLock preview")
+    private fun showManagedPermissionPolicy(name: String, permission: ManagedSentinelPolicies.AppPermission) {
+        runDashboardTask({ managedPolicies.readAppPermission(name, permission) }) { policy ->
+            val content = dashboardScreen("Managed ${permission.module} preview")
             content.heading(policy.target.packageName)
             content.line("Android UID ${policy.target.uid}")
             content.line("Signer SHA-256\n${policy.target.signerFingerprints.joinToString("\n")}")
@@ -989,26 +996,26 @@ class DeepSentinelActivity : Activity() {
             content.line(if (policy.effectiveGrant) "Android reports permission granted" else "Android reports permission denied")
             val denied = !policy.deniedByOwner
             if (denied && !policy.denialAvailable) {
-                content.line("Microphone denial is unavailable for this app. Android may report an excluded role or lack role information.")
-                content.button("Review another app") { showManagedMicrophoneLookup() }
+                content.line("${permission.label.replaceFirstChar { it.uppercase() }} denial is unavailable for this app. Android may report an excluded role or lack role information.")
+                content.button("Review another app") { showManagedPermissionLookup(permission) }
                 return@runDashboardTask
             }
-            val action = if (denied) "Deny microphone permission" else "Clear microphone denial"
+            val action = if (denied) "Deny ${permission.label} permission" else "Clear ${permission.label} denial"
             content.button(action) {
-                val message = if (denied) "This Android policy revokes microphone permission for ${policy.target.packageName}."
+                val message = if (denied) "This Android policy revokes ${permission.label} permission for ${policy.target.packageName}."
                     else "This clears the device-owner policy for ${policy.target.packageName}. Android may still require the app to request permission again."
                 showProtectedDialog(AlertDialog.Builder(this)
                     .setTitle(action)
                     .setMessage(message)
                     .setPositiveButton("Confirm") { _, _ ->
-                        runDashboardTask({ managedPolicies.setMicrophone(policy, denied) }) {
-                            showManagedMicrophonePolicy(name)
+                        runDashboardTask({ managedPolicies.setAppPermission(policy, denied) }) {
+                            showManagedPermissionPolicy(name, permission)
                         }
                     }
                     .setNegativeButton("Cancel", null)
                     .create())
             }
-            content.button("Review another app") { showManagedMicrophoneLookup() }
+            content.button("Review another app") { showManagedPermissionLookup(permission) }
         }
     }
 

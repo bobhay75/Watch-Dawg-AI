@@ -11,13 +11,19 @@ import android.telecom.TelecomManager
 import android.view.accessibility.AccessibilityManager
 
 internal class ManagedSentinelPolicies(context: Context) {
-    data class MicrophoneTarget(val packageName: String, val uid: Int, val signerFingerprints: List<String>)
-    data class MicrophonePolicy(
-        val target: MicrophoneTarget,
+    data class PermissionTarget(val packageName: String, val uid: Int, val signerFingerprints: List<String>)
+    data class AppPermissionPolicy(
+        val permission: AppPermission,
+        val target: PermissionTarget,
         val deniedByOwner: Boolean,
         val effectiveGrant: Boolean,
         val denialAvailable: Boolean,
     )
+
+    enum class AppPermission(val permission: String, val label: String, val module: String) {
+        MICROPHONE(Manifest.permission.RECORD_AUDIO, "microphone", "MicLock"),
+        BACKGROUND_LOCATION(Manifest.permission.ACCESS_BACKGROUND_LOCATION, "background location", "GeoLock"),
+    }
 
     enum class Control(val label: String) {
         CAMERA("Camera access"),
@@ -52,52 +58,52 @@ internal class ManagedSentinelPolicies(context: Context) {
         check(isBlocked(control) == blocked) { "Android did not confirm the requested policy" }
     }
 
-    fun readMicrophone(packageName: String): MicrophonePolicy {
+    fun readAppPermission(packageName: String, permission: AppPermission): AppPermissionPolicy {
         check(isEnrolled()) { "Android device-owner enrollment is required" }
-        val target = resolveMicrophoneTarget(packageName)
-        val state = manager.getPermissionGrantState(admin, packageName, Manifest.permission.RECORD_AUDIO)
+        val target = resolvePermissionTarget(packageName, permission)
+        val state = manager.getPermissionGrantState(admin, packageName, permission.permission)
         check(state == DevicePolicyManager.PERMISSION_GRANT_STATE_DEFAULT ||
             state == DevicePolicyManager.PERMISSION_GRANT_STATE_DENIED) {
             "An existing grant policy requires administrator review"
         }
-        return MicrophonePolicy(target, state == DevicePolicyManager.PERMISSION_GRANT_STATE_DENIED,
-            packages.checkPermission(Manifest.permission.RECORD_AUDIO, packageName) == PackageManager.PERMISSION_GRANTED,
-            runCatching { canDenyMicrophone(packageName) }.getOrDefault(false))
+        return AppPermissionPolicy(permission, target, state == DevicePolicyManager.PERMISSION_GRANT_STATE_DENIED,
+            packages.checkPermission(permission.permission, packageName) == PackageManager.PERMISSION_GRANTED,
+            runCatching { canDenyAppPermission(packageName) }.getOrDefault(false))
     }
 
-    fun setMicrophone(expected: MicrophonePolicy, denied: Boolean): MicrophonePolicy {
-        val current = readMicrophone(expected.target.packageName)
-        check(current == expected) { "The selected app or its microphone permission changed" }
-        check(!denied || current.denialAvailable) { "This app is excluded from microphone denial or Android could not verify its roles" }
+    fun setAppPermission(expected: AppPermissionPolicy, denied: Boolean): AppPermissionPolicy {
+        val current = readAppPermission(expected.target.packageName, expected.permission)
+        check(current == expected) { "The selected app or its permission changed" }
+        check(!denied || current.denialAvailable) { "This app is excluded from permission denial or Android could not verify its roles" }
         val desired = if (denied) DevicePolicyManager.PERMISSION_GRANT_STATE_DENIED
             else DevicePolicyManager.PERMISSION_GRANT_STATE_DEFAULT
-        check(manager.setPermissionGrantState(admin, current.target.packageName, Manifest.permission.RECORD_AUDIO, desired)) {
-            "Android rejected the microphone permission policy"
+        check(manager.setPermissionGrantState(admin, current.target.packageName, current.permission.permission, desired)) {
+            "Android rejected the requested app permission policy"
         }
-        return readMicrophone(current.target.packageName).also {
+        return readAppPermission(current.target.packageName, current.permission).also {
             check(it.target == current.target && it.deniedByOwner == denied && (!denied || !it.effectiveGrant)) {
-                "Android did not confirm the requested microphone permission policy"
+                "Android did not confirm the requested app permission policy"
             }
         }
     }
 
     @Suppress("DEPRECATION")
-    private fun resolveMicrophoneTarget(packageName: String): MicrophoneTarget {
+    private fun resolvePermissionTarget(packageName: String, permission: AppPermission): PermissionTarget {
         val info = packages.getPackageInfo(packageName,
             SensorPackageIdentity.flags() or PackageManager.GET_PERMISSIONS)
         val application = checkNotNull(info.applicationInfo)
         check(info.packageName == packageName && packageName != app && info.sharedUserId == null &&
             application.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0 &&
             packages.getPackagesForUid(application.uid)?.toSet() == setOf(packageName) &&
-            info.requestedPermissions.orEmpty().contains(Manifest.permission.RECORD_AUDIO)) {
-            "Select an eligible non-system app with a dedicated UID and a declared microphone permission"
+            info.requestedPermissions.orEmpty().contains(permission.permission)) {
+            "Select an eligible non-system app with a dedicated UID and the declared ${permission.label} permission"
         }
         val signers = SensorPackageIdentity.currentFingerprints(info)
         check(signers.isNotEmpty()) { "Android did not provide a signing identity" }
-        return MicrophoneTarget(packageName, application.uid, signers)
+        return PermissionTarget(packageName, application.uid, signers)
     }
 
-    private fun canDenyMicrophone(packageName: String): Boolean {
+    private fun canDenyAppPermission(packageName: String): Boolean {
         val phones = checkNotNull(telecom) { "Android phone app verification is unavailable" }
         val systemPhone = checkNotNull(phones.systemDialerPackage) { "Android did not identify the system phone app" }
         val defaultPhone = checkNotNull(phones.defaultDialerPackage) { "Android did not identify the default phone app" }

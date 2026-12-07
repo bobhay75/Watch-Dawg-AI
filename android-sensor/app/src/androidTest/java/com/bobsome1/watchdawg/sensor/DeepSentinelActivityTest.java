@@ -1295,6 +1295,9 @@ public final class DeepSentinelActivityTest
             verifyManagedPolicy(ui, activity, "location sharing",
                     () -> users.hasUserRestriction(android.os.UserManager.DISALLOW_SHARE_LOCATION), verifyDialer);
             verifyManagedMicrophonePolicy(ui, activity, policies, verifyDialer);
+            tapDashboardButton(activity, "Review another app");
+            tapDashboardButton(activity, "Return to Managed policies");
+            verifyManagedBackgroundLocationPolicy(ui, activity, policies, verifyDialer);
             tapDashboardButton(activity, "Lock dashboard");
             assertFalse(dashboardHasText(activity, "Managed policy preview"));
         } finally {
@@ -1312,7 +1315,7 @@ public final class DeepSentinelActivityTest
         PackageManager packages = activity.getPackageManager();
         assertEquals(PackageManager.PERMISSION_GRANTED, packages.checkPermission(permission, peer));
         tapDashboardButton(activity, "Review an app’s microphone permission");
-        lookUpManagedMicrophonePeer(activity, peer);
+        lookUpManagedPermissionPeer(activity, peer, "Review microphone permission");
         awaitDashboardText(activity, "Android reports permission granted");
         tapDashboardButton(activity, "Deny microphone permission");
         clickDialogButton(ui, "Cancel");
@@ -1333,7 +1336,7 @@ public final class DeepSentinelActivityTest
         String telecomPeer = "com.bobsome1.watchdawg.netguardfixture.telecompeer";
         assertEquals(PackageManager.PERMISSION_GRANTED, packages.checkPermission(permission, telecomPeer));
         tapDashboardButton(activity, "Review another app");
-        lookUpManagedMicrophonePeer(activity, telecomPeer);
+        lookUpManagedPermissionPeer(activity, telecomPeer, "Review microphone permission");
         awaitDashboardText(activity,
                 "Microphone denial is unavailable for this app. Android may report an excluded role or lack role information.");
         assertFalse(dashboardHasText(activity, "Deny microphone permission"));
@@ -1342,13 +1345,46 @@ public final class DeepSentinelActivityTest
         assertEquals(PackageManager.PERMISSION_GRANTED, packages.checkPermission(permission, telecomPeer));
     }
 
-    private void lookUpManagedMicrophonePeer(DeepSentinelActivity activity, String peer) {
+    private void verifyManagedBackgroundLocationPolicy(UiAutomation ui, DeepSentinelActivity activity,
+            DevicePolicyManager policies, Runnable verifyDialer) throws Exception {
+        String peer = "com.bobsome1.watchdawg.netguardfixture.competitor";
+        String coarse = Manifest.permission.ACCESS_COARSE_LOCATION;
+        String background = Manifest.permission.ACCESS_BACKGROUND_LOCATION;
+        android.content.ComponentName admin = new android.content.ComponentName(activity,
+                "com.bobsome1.watchdawg.sensor.DeepSentinelAdminReceiver");
+        PackageManager packages = activity.getPackageManager();
+        try {
+            runShell(ui, "pm grant --user 0 " + peer + " " + coarse);
+            runShell(ui, "pm grant --user 0 " + peer + " " + background);
+            assertEquals(PackageManager.PERMISSION_GRANTED, packages.checkPermission(background, peer));
+            tapDashboardButton(activity, "Review an app’s background location permission");
+            lookUpManagedPermissionPeer(activity, peer, "Review background location permission");
+            awaitDashboardText(activity, "Android reports permission granted");
+            tapDashboardButton(activity, "Deny background location permission");
+            clickDialogButton(ui, "Confirm");
+            awaitDashboardText(activity, "Device-owner denial set");
+            assertEquals(PackageManager.PERMISSION_DENIED, packages.checkPermission(background, peer));
+            assertEquals(PackageManager.PERMISSION_GRANTED, packages.checkPermission(coarse, peer));
+            verifyDialer.run();
+            tapDashboardButton(activity, "Clear background location denial");
+            clickDialogButton(ui, "Confirm");
+            awaitDashboardText(activity, "Device-owner denial clear");
+            assertEquals(DevicePolicyManager.PERMISSION_GRANT_STATE_DEFAULT,
+                    policies.getPermissionGrantState(admin, peer, background));
+            assertEquals(PackageManager.PERMISSION_GRANTED, packages.checkPermission(coarse, peer));
+            verifyDialer.run();
+        } finally {
+            runShell(ui, "pm revoke --user 0 " + peer + " " + coarse);
+        }
+    }
+
+    private void lookUpManagedPermissionPeer(DeepSentinelActivity activity, String peer, String action) {
         getInstrumentation().runOnMainSync(() -> {
             android.widget.EditText field = activity.findViewById(android.R.id.edit);
             assertNotNull(field);
             field.setText(peer);
         });
-        tapDashboardButton(activity, "Review microphone permission");
+        tapDashboardButton(activity, action);
     }
 
     private DeepSentinelActivity recreateDashboard(DeepSentinelActivity activity) {
