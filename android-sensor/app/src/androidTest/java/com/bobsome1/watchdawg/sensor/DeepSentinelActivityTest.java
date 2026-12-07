@@ -919,11 +919,34 @@ public final class DeepSentinelActivityTest
                 NetGuardVpnStartRequest.Traffic beforeDashboardProbe = NetGuardVpnStartRequest.INSTANCE.getTraffic();
                 assertTrue("The policy must count the rejected DNS question",
                         beforeDashboardProbe.getPolicyDeniedFrames() >= 1);
+                long dashboardProbeBytes = "WATCHDAWG-UDP-1:".getBytes(StandardCharsets.US_ASCII).length + 16L;
+                long threshold = beforeDashboardProbe.getForwardedPayloadBytes() + dashboardProbeBytes;
+                tapDashboardButton(activity, "Set session upload review threshold");
+                Bundle thresholdText = new Bundle();
+                thresholdText.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                        Long.toString(threshold));
+                await("The owner must be able to enter an upload review threshold", () -> {
+                    AccessibilityNodeInfo root = ui.getRootInActiveWindow();
+                    if (root == null) return false;
+                    return root.findAccessibilityNodeInfosByViewId("android:id/edit").stream().anyMatch(
+                            input -> input.isEditable() &&
+                                    input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, thresholdText));
+                });
+                clickDialogButton(ui, "Set threshold");
+                await("The configured threshold must appear before the next outbound probe",
+                        () -> dashboardHasTextContaining(activity, "Session upload review threshold ·"));
                 tapDashboardButton(activity, "Send VPN test datagram");
                 clickDialogButton(ui, "Send test datagram");
                 awaitDashboardText(activity, "VPN test reply matched.");
+                await("The forwarded payload must trigger the owner's review",
+                        () -> dashboardHasTextContaining(activity, "The preview reached your"));
                 NetGuardVpnStartRequest.Traffic beforeDeniedProbe = NetGuardVpnStartRequest.INSTANCE.getTraffic();
-                long dashboardProbeBytes = "WATCHDAWG-UDP-1:".getBytes(StandardCharsets.US_ASCII).length + 16L;
+                assertTrue(beforeDeniedProbe.getUploadReviewTriggered());
+                tapDashboardButton(activity, "Set session upload review threshold");
+                clickDialogButton(ui, "Clear threshold");
+                await("Clearing the threshold must remove its notice",
+                        () -> !dashboardHasTextContaining(activity, "The preview reached your"));
+                assertNull(NetGuardVpnStartRequest.INSTANCE.getTraffic().getUploadReviewThreshold());
                 assertEquals("The matched dashboard probe must count one forwarded datagram",
                         1L, beforeDeniedProbe.getForwardedDatagrams() - beforeDashboardProbe.getForwardedDatagrams());
                 assertEquals("The dashboard counter must count payload bytes without packet headers",

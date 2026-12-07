@@ -498,6 +498,7 @@ class DeepSentinelActivity : Activity() {
     private fun reviewVpnUploadThreshold() {
         val session = authorizedDashboardLease() ?: return
         val input = EditText(this).apply {
+            id = android.R.id.edit
             hint = "Preview payload bytes"
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
             setSingleLine()
