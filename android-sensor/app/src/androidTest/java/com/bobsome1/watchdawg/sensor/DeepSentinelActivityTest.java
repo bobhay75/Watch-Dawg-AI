@@ -329,7 +329,7 @@ public final class DeepSentinelActivityTest
             NetGuardPolicy loaded = restored.loadReviewedVpnStore(plan, installed).verifiedPolicy();
             assertNotNull(loaded);
             IpPacketParser.Metadata packet = new IpPacketParser.Metadata(4, "192.0.2.4", "192.0.2.1",
-                    17, 50001, 5300, false, false, 28, 28);
+                    17, 50001, 5300, false, false, 28, 28, false);
             assertTrue(loaded.decide(packet, app, true, true, true).getAllowed());
             NetGuardAppIdentity otherApp = new NetGuardAppIdentity(10124, "org.example.other", "b".repeat(64));
             assertFalse(loaded.decide(packet, otherApp, true, true, true).getAllowed());
@@ -1471,6 +1471,7 @@ public final class DeepSentinelActivityTest
                 "com.bobsome1.watchdawg.sensor.DeepSentinelAdminReceiver");
         assertFalse(policies.isPackageSuspended(admin, peer));
         try {
+            awaitDashboardText(activity, "Review an app for containment");
             tapDashboardButton(activity, "Review an app for containment");
             lookUpManagedApp(activity, peer, "Review app suspension");
             awaitDashboardText(activity, "Android reports app available");
