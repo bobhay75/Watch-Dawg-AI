@@ -232,8 +232,16 @@ runner. CI builds all four ABIs from the pinned source with Android NDK r27d
 and canonical source and toolchain paths. The complete locally built AAR
 matched the hosted AAR at SHA-256
 `2568dc70a4ed3bb0efea297cc19e1191fd75ba8f686eefb795d29c833aa249d2`.
-The Android emulator exercised the source-built fixture. Physical loading and
-general TCP forwarding in the owner VPN remain pending.
+The Android emulator exercised the source-built fixture. A separate,
+test-only owner APK uses the same pinned source-built AAR and requires API 29
+or later. It uses Android VPN consent and a signed exact host rule scoped to
+Watch-Dawg. The test requests a short lease for the bound socket and matches one
+fixed request and reply. Android attributes the opening to Watch-Dawg before the
+relay connects. Hosted Android 15 instrumentation and an independent server
+verified the isolated IPv4 exchange, rejection of an unleased connection, and
+server-observed stream closure in run 47734783891. The native worker is confined
+to the test-only APK. Physical loading, owner IPv6 TCP, and production TCP
+forwarding remain pending.
 
 The pinned source contains MIT terms for the tunnel, its core, the task
 system, and the YAML library, plus BSD three-clause terms for lwIP.
