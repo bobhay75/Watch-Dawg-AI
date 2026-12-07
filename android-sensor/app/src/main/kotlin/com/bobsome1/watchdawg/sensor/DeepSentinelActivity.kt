@@ -94,8 +94,7 @@ class DeepSentinelActivity : Activity() {
     private var probeCountdownLabel: TextView? = null
     private var cancelProbeButton: Button? = null
     private var vpnProbeResult: Pair<NetGuardVpnStartRequest.ProbeTarget, String>? = null
-    private var pendingVpnReview: NetGuardPolicyTrust.VpnPlan? = null
-    private var pendingVpnDeadline = 0L
+    private var pendingVpnReview: PendingVpnReview? = null
     private var pendingExport: PendingExport? = null
     private var previousSubscriptions: SignalGuardSubscriptions? = null
     private var previousCommunicationRoles: SignalGuardRoles? = null
@@ -105,6 +104,7 @@ class DeepSentinelActivity : Activity() {
 
     private enum class CredentialRequest { UNLOCK, RECOVER_DEADBOLT, INVALIDATED }
 
+    private data class PendingVpnReview(val plan: NetGuardPolicyTrust.VpnPlan, val deadline: Long)
     private data class PendingExport(val bytes: ByteArray, val lease: GateKeeper.Lease)
     private var outboundTotalLabel: TextView? = null
     private var vpnTrafficLabel: TextView? = null
@@ -168,12 +168,11 @@ class DeepSentinelActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == NETGUARD_CONSENT) {
-            val plan = pendingVpnReview
-            val deadline = pendingVpnDeadline
+            val review = pendingVpnReview
             pendingVpnReview = null
-            if (resultCode == RESULT_OK && plan != null && SystemClock.elapsedRealtime() < deadline &&
+            if (resultCode == RESULT_OK && review != null && SystemClock.elapsedRealtime() < review.deadline &&
                 !isDeadboltActive() && !getSystemService(KeyguardManager::class.java).isDeviceLocked
-            ) startVpnPreview(plan, deadline)
+            ) startVpnPreview(review.plan, review.deadline)
         }
         if (requestCode == EXPORT_EVIDENCE) {
             val export = pendingExport
@@ -658,12 +657,10 @@ class DeepSentinelActivity : Activity() {
                 "Signed UDP destinations in revision ${plan.revision}\n" + destinations.joinToString("\n"))
             .setPositiveButton("Request VPN access") { _, _ ->
                 if (authorizedDashboardLease() !== session) return@setPositiveButton
-                val deadline = SystemClock.elapsedRealtime() + 60_000
                 val consent = VpnService.prepare(this)
-                if (consent == null) startVpnPreview(plan, deadline)
+                if (consent == null) startVpnPreview(plan, session.expiresAt)
                 else {
-                    pendingVpnReview = plan
-                    pendingVpnDeadline = deadline
+                    pendingVpnReview = PendingVpnReview(plan, session.expiresAt)
                     if (runCatching { startActivityForResult(consent, NETGUARD_CONSENT) }.isFailure) {
                         pendingVpnReview = null
                         showMessage("Android VPN consent is unavailable.")
