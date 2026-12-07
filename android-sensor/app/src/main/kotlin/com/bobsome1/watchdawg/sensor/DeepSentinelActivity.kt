@@ -50,7 +50,11 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import com.bobsome1.watchdawg.netguard.NetGuardTcpTestExchange
+import com.bobsome1.watchdawg.netguard.ProtectedTcpConnector
 import java.net.DatagramPacket
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.net.DatagramSocket
 import java.net.SocketException
 import java.net.SocketTimeoutException
@@ -93,6 +97,7 @@ class DeepSentinelActivity : Activity() {
     private val activeVpnProbe = AtomicReference<NetGuardVpnStartRequest.ProbeLease?>()
     private var probeCountdownLabel: TextView? = null
     private var cancelProbeButton: Button? = null
+    private var tcpProbeResult: Pair<NetGuardVpnStartRequest.TcpProbeTarget, String>? = null
     private var vpnProbeResult: Pair<NetGuardVpnStartRequest.ProbeTarget, String>? = null
     private var pendingVpnReview: PendingVpnReview? = null
     private var pendingExport: PendingExport? = null
@@ -563,31 +568,121 @@ class DeepSentinelActivity : Activity() {
                 val recording = content.line("Watch-Dawg recording visibility · Unverified · Waiting for Android")
                 observeScreenRecording(recording)
             }
-            content.line("The preview filters only Watch-Dawg traffic to destinations with signed UDP rules.")
+            val tcpTarget = NetGuardVpnStartRequest.tcpProbeTarget
+            if (tcpTarget != null) {
+                content.line("One TCP test peer · ${endpointLabel(tcpTarget.destination)}")
+                if (NetGuardVpnStartRequest.status == NetGuardVpnStartRequest.Status.TCP_OPEN) {
+                    if (tcpProbeResult?.first !== tcpTarget) {
+                        content.button("Review TCP test exchange") { confirmTcpProbe(tcpTarget) }
+                    }
+                    showProbeLeaseControls(content)
+                    tcpProbeResult?.takeIf { it.first === tcpTarget }?.let { content.line(it.second) }
+                }
+            } else {
+                content.line("The preview filters only Watch-Dawg traffic to destinations with signed UDP rules.")
+                content.button("Set session upload review threshold") { reviewVpnUploadThreshold() }
+            }
             content.line("Other destinations and apps use Android’s normal routing.")
-            content.button("Set session upload review threshold") { reviewVpnUploadThreshold() }
             val target = NetGuardVpnStartRequest.probeTarget
             if (target != null && NetGuardVpnStartRequest.status == NetGuardVpnStartRequest.Status.OPEN) {
                 val probeLabel = if (target.requestLease == null) "Send VPN test datagram" else "Authorize one VPN test datagram"
                 content.button(probeLabel) { confirmVpnProbe(target, deniedPortTest = false) }
                 if (target.requestLease != null) {
-                    probeCountdownLabel = content.line("").apply { visibility = View.GONE }
-                    cancelProbeButton = content.button("Revoke VPN test authorization") {
-                        activeVpnProbe.getAndSet(null)?.close()
-                        renderProbeCountdown()
-                    }.apply { visibility = View.GONE }
+                    showProbeLeaseControls(content)
                 }
                 content.button("Test a denied VPN port") { confirmVpnProbe(target, deniedPortTest = true) }
                 vpnProbeResult?.takeIf { it.first === target }?.let { content.line(it.second) }
             }
         }
         content.heading("Network coverage")
-        content.line("TCP forwarding · Unsupported in this build")
+        content.line(if (packageName.endsWith(".tcppreview"))
+            "TCP forwarding · Unverified · Fixed test exchange only"
+        else "TCP forwarding · Unsupported in this build")
         content.line("Production outbound filtering and other apps' traffic · Unsupported")
         content.line("Bluetooth, USB, NFC, and tethered traffic · Unsupported")
         content.line("Cellular signaling and modem traffic · Unsupported")
         content.button("Review NetGuard policy signer") { showNetGuardPolicyTrust() }
         content.button("Return to dashboard") { showDashboard() }
+    }
+
+    private fun showProbeLeaseControls(content: LinearLayout) {
+        probeCountdownLabel = content.line("").apply { visibility = View.GONE }
+        cancelProbeButton = content.button("Revoke VPN test authorization") {
+            activeVpnProbe.getAndSet(null)?.close()
+            renderProbeCountdown()
+        }.apply { visibility = View.GONE }
+    }
+
+    private fun endpointLabel(peer: NetGuardDestination): String =
+        if (peer.ipVersion == 6) "[${peer.address}]:${peer.port}" else "${peer.address}:${peer.port}"
+
+    private fun confirmTcpProbe(target: NetGuardVpnStartRequest.TcpProbeTarget) {
+        val dashboard = authorizedDashboardLease() ?: return
+        showProtectedDialog(AlertDialog.Builder(this)
+            .setTitle("Authorize one TCP test exchange")
+            .setMessage("Send a fixed test request to ${endpointLabel(target.destination)}. " +
+                "The lease closes automatically. Start a new preview session to run another test.")
+            .setPositiveButton("Send fixed test request") { _, _ ->
+                if (authorizedDashboardLease() !== dashboard) return@setPositiveButton
+                runDashboardTask({ sendTcpProbe(target, dashboard) }) { result ->
+                    tcpProbeResult = target to result
+                    showNetworkActivity()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .create())
+    }
+
+    private fun sendTcpProbe(target: NetGuardVpnStartRequest.TcpProbeTarget, dashboard: GateKeeper.Lease): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return "Android VPN identity is unavailable."
+        val connectivity = getSystemService(ConnectivityManager::class.java)
+        val network = connectivity.activeNetwork ?: return "The preview network is unavailable."
+        fun ready(): Boolean = NetGuardVpnStartRequest.tcpProbeTarget === target &&
+            NetGuardVpnStartRequest.status == NetGuardVpnStartRequest.Status.TCP_OPEN &&
+            authorizedDashboardLease() === dashboard && connectivity.activeNetwork == network &&
+            connectivity.getNetworkCapabilities(network)?.let {
+                it.hasTransport(NetworkCapabilities.TRANSPORT_VPN) && it.ownerUid == Process.myUid()
+            } == true
+        if (!ready()) return "The preview changed. Reopen network activity."
+        val peer = target.destination
+        val remote = NetGuardIpLiteral.parse(peer.address, peer.ipVersion) ?: return "The test peer is invalid."
+        val local = NetGuardIpLiteral.parse(target.localAddress, peer.ipVersion) ?: return "The VPN address is invalid."
+        return Socket().use { socket ->
+            network.bindSocket(socket)
+            socket.bind(InetSocketAddress(local, 0))
+            val grant = target.requestLease(socket, dashboard.expiresAt, ::ready)
+                ?: return "Android could not authorize the TCP test socket."
+            activeVpnProbe.set(grant)
+            runOnUiThread(::renderProbeCountdown)
+            val request = NetGuardTcpTestExchange.request()
+            val expectedReply = NetGuardTcpTestExchange.reply()
+            val reply = ByteArray(expectedReply.size)
+            try {
+                fun authorized() = ready() && !grant.isClosed &&
+                    SystemClock.elapsedRealtime() < grant.expiresAtMillis
+                val remaining = grant.expiresAtMillis - SystemClock.elapsedRealtime()
+                if (!authorized() || remaining <= 0) return "TCP test authorization ended."
+                socket.connect(InetSocketAddress(remote, peer.port), remaining.toInt())
+                if (!authorized()) return "TCP test authorization ended."
+                socket.getOutputStream().write(request)
+                if (ProtectedTcpConnector.readExact(socket, reply, grant.expiresAtMillis, ::authorized) &&
+                    reply.contentEquals(expectedReply)
+                ) {
+                    "TCP test reply matched."
+                } else {
+                    "TCP test reply was incomplete, different, or outside the lease."
+                }
+            } catch (_: java.io.IOException) {
+                "The TCP test did not complete within its authorization."
+            } finally {
+                request.fill(0)
+                expectedReply.fill(0)
+                reply.fill(0)
+                grant.close()
+                activeVpnProbe.compareAndSet(grant, null)
+                runOnUiThread(::renderProbeCountdown)
+            }
+        }
     }
 
     private fun confirmVpnProbe(target: NetGuardVpnStartRequest.ProbeTarget, deniedPortTest: Boolean) {
@@ -702,17 +797,24 @@ class DeepSentinelActivity : Activity() {
     }
 
     @Suppress("DEPRECATION")
-    private fun reviewVpnPreview(plan: NetGuardPolicyTrust.VpnPlan) {
+    private fun reviewVpnPreview(plan: NetGuardPolicyTrust.VpnPlan, tcpTest: Boolean = false) {
         val session = authorizedDashboardLease() ?: return
         val connectivity = getSystemService(ConnectivityManager::class.java)
         if (AndroidVpnPosture.read(connectivity) != AndroidVpnPosture.NON_VPN) {
             showMessage("Disconnect the active VPN before starting the preview.")
             return
         }
+        val peer = plan.tcpProbeDestination
+        if (tcpTest && (!packageName.endsWith(".tcppreview") ||
+                plan.scope.packages != setOf(packageName) || peer == null)) return
         val destinations = plan.previewUdpRoutes.map { "${it.address}/${it.prefixLength}" }.sorted()
         showProtectedDialog(AlertDialog.Builder(this)
-            .setTitle("Start limited NetGuard VPN preview")
-            .setMessage("This test build routes only Watch-Dawg traffic to the signed UDP destination addresses. " +
+            .setTitle(if (tcpTest) "Start limited NetGuard TCP test" else "Start limited NetGuard VPN preview")
+            .setMessage(if (tcpTest && peer != null) {
+                "Route only Watch-Dawg traffic to the signed test address in revision ${plan.revision}. " +
+                    "The test sends a fixed request to ${endpointLabel(peer)}. Other traffic from this app to that " +
+                    "address may be interrupted. Android always-on and lockdown are unavailable."
+            } else "This test build routes only Watch-Dawg traffic to the signed UDP destination addresses. " +
                 "It forwards individual UDP exchanges. DNS is limited to signed names and direct A or AAAA answers. " +
                 "Other traffic to those addresses may be interrupted. All other destinations and apps use Android’s normal routing. " +
                 "Android always-on and lockdown are unavailable in this preview.\n\n" +
@@ -720,7 +822,7 @@ class DeepSentinelActivity : Activity() {
             .setPositiveButton("Request VPN access") { _, _ ->
                 if (authorizedDashboardLease() !== session) return@setPositiveButton
                 val consent = VpnService.prepare(this)
-                val review = PendingVpnReview(plan, session.expiresAt, tcpTest = false)
+                val review = PendingVpnReview(plan, session.expiresAt, tcpTest)
                 if (consent == null) startVpnPreview(review)
                 else {
                     pendingVpnReview = review
@@ -790,15 +892,17 @@ class DeepSentinelActivity : Activity() {
                     if (packageName.endsWith(".tcppreview") && plan?.scope?.packages == setOf(packageName)) {
                         val destination = plan.tcpProbeDestination
                         if (destination != null) {
-                            val address = if (destination.ipVersion == 6) "[${destination.address}]" else destination.address
-                            content.line("Staged TCP test peer · $address:${destination.port} · Forwarding unavailable")
+                            content.line("Staged TCP test peer · ${endpointLabel(destination)}")
+                            if (!status.tunnelOpened) {
+                                content.button("Review limited TCP test") { reviewVpnPreview(plan, tcpTest = true) }
+                            }
                         }
                     }
                     if (!status.tunnelOpened && plan?.scope?.packages == setOf(packageName)) {
                         if (plan.previewUdpRoutes.isNotEmpty()) {
                             content.line("Available preview routes · ${plan.previewUdpRoutes.size} destination addresses with UDP rules.")
                             content.button("Review limited VPN preview") { reviewVpnPreview(plan) }
-                        } else {
+                        } else if (!packageName.endsWith(".tcppreview") || plan.tcpProbeDestination == null) {
                             content.line("Unsupported · The preview requires a signed UDP rule that it can apply.")
                         }
                     }
