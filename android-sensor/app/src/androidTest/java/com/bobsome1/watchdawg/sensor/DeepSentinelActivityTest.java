@@ -839,7 +839,11 @@ public final class DeepSentinelActivityTest
         NetGuardRule unrelatedTcpRule = new NetGuardRule(owner,
                 new NetGuardDestination(4, "192.0.2.5", 6, 51884), false,
                 java.util.Collections.emptySet(), false, false, true);
-        byte[] payload = NetGuardPolicy.Companion.signedPayload(43L, Arrays.asList(rule, dnsRule, unrelatedTcpRule));
+        NetGuardRule ipv6DnsRule = new NetGuardRule(owner,
+                new NetGuardDestination(6, "2001:db8::5", 17, 53), true,
+                java.util.Collections.singleton("fixture.invalid"), false);
+        byte[] payload = NetGuardPolicy.Companion.signedPayload(
+                43L, Arrays.asList(rule, dnsRule, ipv6DnsRule, unrelatedTcpRule));
         tapDashboardButton(activity, "Import signed NetGuard rules");
         setPolicyField(activity, "Signed policy JSON", new String(payload, StandardCharsets.UTF_8));
         setPolicyField(activity, "Base64 signature",
@@ -881,6 +885,10 @@ public final class DeepSentinelActivityTest
             assertTrue("The VPN must install an exact route to the signed fixture destination",
                     vpnLinks.getRoutes().stream().anyMatch(route ->
                             route.getDestination().getPrefixLength() == 32 && route.matches(fixtureHost)));
+            InetAddress ipv6Resolver = InetAddress.getByName("2001:db8::5");
+            assertTrue("The VPN must install an exact IPv6 route to the signed resolver",
+                    vpnLinks.getRoutes().stream().anyMatch(route ->
+                            route.getDestination().getPrefixLength() == 128 && route.matches(ipv6Resolver)));
             assertFalse("Neither IP family may have a default route in the split preview",
                     vpnLinks.getRoutes().stream().anyMatch(RouteInfo::isDefaultRoute));
             InetAddress tcpOnlyAddress = InetAddress.getByName("192.0.2.5");
