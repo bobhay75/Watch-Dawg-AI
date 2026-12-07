@@ -18,16 +18,13 @@ import com.bobsome1.watchdawg.netguard.AuthenticatedSocksPeer;
 import com.bobsome1.watchdawg.netguard.NetGuardUpstreamRoute;
 import com.bobsome1.watchdawg.netguard.ProtectedTcpConnector;
 
-import java.io.DataInputStream;
 import java.io.File;
 import java.io.FileDescriptor;
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
-import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.security.SecureRandom;
@@ -42,7 +39,6 @@ final class FixtureTcpPath {
     static final byte[] REQUEST = "NETGUARD-TCP".getBytes(StandardCharsets.US_ASCII);
     static final byte[] REPLY = "NETGUARD-TCP-RETURN".getBytes(StandardCharsets.US_ASCII);
     private static final int FIXTURE_READ_LIMIT_MILLIS = 5000;
-    private static final int AUTHORIZATION_CHECK_MILLIS = 250;
     private static final String TAG = "FixtureTcpPath";
     private final VpnService service;
     private final int observerPort;
@@ -163,7 +159,6 @@ final class FixtureTcpPath {
                     control, proxyPassword, FIXTURE_READ_LIMIT_MILLIS);
             if (admittedPeer == null || admittedPeer.getPort() != PORT
                     || !InetAddress.getByName(targetHost()).equals(admittedPeer.getAddress())) return;
-            DataInputStream request = new DataInputStream(control.getInputStream());
             ConnectivityManager connectivity = service.getSystemService(ConnectivityManager.class);
             InetAddress client = InetAddress.getByName(ipv6 ? "fd00::1" : "198.18.0.1");
             InetSocketAddress admittedClient = new InetSocketAddress(client, localPort);
@@ -188,18 +183,20 @@ final class FixtureTcpPath {
                 ProtectedTcpConnector.connectOnNetwork(upstream, new InetSocketAddress(0), observer, 3000,
                         ownerAuthorized, service::protect, connectivity, network, route);
             }
+            if (!authorized.getAsBoolean()) return;
             control.getOutputStream().write(new byte[] {5, 0, 0, (byte) (ipv6 ? 4 : 1)});
             control.getOutputStream().write(loopback.getAddress());
             control.getOutputStream().write(new byte[] {0, 0});
             byte[] payload = new byte[REQUEST.length];
-            if (!readWhileAuthorized(control, request, payload, authorized)
+            if (!readWhileAuthorized(control, payload, authorized)
                     || !Arrays.equals(REQUEST, payload)
                     || !ProtectedTcpConnector.write(upstream, observer, payload, 0, payload.length, authorized)) return;
             byte[] reply = new byte[REPLY.length];
-            if (!readWhileAuthorized(upstream, upstream.getInputStream(), reply, authorized)
+            if (!readWhileAuthorized(upstream, reply, authorized)
                     || !Arrays.equals(REPLY, reply) || !authorized.getAsBoolean()) return;
             control.getOutputStream().write(REPLY);
-            waitForClientOrRevocation(control, request, authorized);
+            ProtectedTcpConnector.read(control, new byte[1], 0, 1,
+                    SystemClock.elapsedRealtime() + FIXTURE_READ_LIMIT_MILLIS, authorized);
         } catch (IOException error) {
             synchronized (this) {
                 if (!closed) Log.w(TAG, "Fixture TCP exchange ended", error);
@@ -207,39 +204,16 @@ final class FixtureTcpPath {
         }
     }
 
-    static boolean readWhileAuthorized(Socket socket, InputStream input, byte[] message,
+    static boolean readWhileAuthorized(Socket socket, byte[] message,
             BooleanSupplier authorized) throws IOException {
         long deadline = SystemClock.elapsedRealtime() + FIXTURE_READ_LIMIT_MILLIS;
         int offset = 0;
-        while (offset < message.length && authorized.getAsBoolean()) {
-            long remaining = deadline - SystemClock.elapsedRealtime();
-            if (remaining <= 0) return false;
-            socket.setSoTimeout((int) Math.min(remaining, AUTHORIZATION_CHECK_MILLIS));
-            try {
-                int count = input.read(message, offset, message.length - offset);
-                if (count < 0) return false;
-                offset += count;
-            } catch (SocketTimeoutException idle) {
-                // Poll authorization without discarding previously read bytes.
-            }
+        while (offset < message.length) {
+            int count = ProtectedTcpConnector.read(socket, message, offset, message.length - offset, deadline, authorized);
+            if (count <= 0) return false;
+            offset += count;
         }
-        return offset == message.length && authorized.getAsBoolean();
-    }
-
-    private static void waitForClientOrRevocation(Socket control, DataInputStream request,
-            BooleanSupplier authorized) throws IOException {
-        long deadline = SystemClock.elapsedRealtime() + FIXTURE_READ_LIMIT_MILLIS;
-        while (authorized.getAsBoolean()) {
-            long remaining = deadline - SystemClock.elapsedRealtime();
-            if (remaining <= 0) return;
-            control.setSoTimeout((int) Math.min(remaining, AUTHORIZATION_CHECK_MILLIS));
-            try {
-                request.read();
-                return;
-            } catch (SocketTimeoutException idle) {
-                // Recheck the owner and bound route even when the client sends nothing.
-            }
-        }
+        return authorized.getAsBoolean();
     }
 
     @SuppressWarnings("deprecation")

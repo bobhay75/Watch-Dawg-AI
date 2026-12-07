@@ -2,10 +2,13 @@ package com.bobsome1.watchdawg.netguard;
 
 import android.net.ConnectivityManager;
 import android.net.Network;
+import android.os.SystemClock;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
+import java.util.Arrays;
 import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 
@@ -70,6 +73,29 @@ public final class ProtectedTcpConnector {
                         return false;
                     }
                 });
+    }
+
+    /**
+     * Returns bytes only while the flow is authorized and the original elapsed-time deadline is live.
+     * The caller owns the buffer and closes both relay sockets when the read returns -1.
+     */
+    public static int read(Socket socket, byte[] bytes, int offset, int length,
+            long deadline, BooleanSupplier authorized) throws IOException {
+        while (authorized.getAsBoolean()) {
+            long remaining = deadline - SystemClock.elapsedRealtime();
+            if (remaining <= 0) return -1;
+            socket.setSoTimeout((int) Math.min(remaining, 250));
+            try {
+                int count = socket.getInputStream().read(bytes, offset, length);
+                if (count <= 0) return count;
+                if (authorized.getAsBoolean() && SystemClock.elapsedRealtime() < deadline) return count;
+                Arrays.fill(bytes, offset, offset + count, (byte) 0);
+                return -1;
+            } catch (SocketTimeoutException idle) {
+                // Recheck authorization even when no bytes arrive.
+            }
+        }
+        return -1;
     }
 
     /** The caller serializes writes with revocation for this exact peer. */

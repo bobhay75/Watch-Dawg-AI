@@ -113,9 +113,9 @@ public final class NetGuardTunnelDeviceTest extends InstrumentationTestCase {
             sender.getOutputStream().write(42);
             byte[] message = new byte[2];
             AtomicInteger checks = new AtomicInteger();
-            assertFalse(FixtureTcpPath.readWhileAuthorized(receiver, receiver.getInputStream(), message,
+            assertFalse(FixtureTcpPath.readWhileAuthorized(receiver, message,
                     () -> checks.getAndIncrement() == 0));
-            assertEquals(42, message[0]);
+            assertEquals(0, message[0]);
             assertEquals(2, checks.get());
         }
     }
