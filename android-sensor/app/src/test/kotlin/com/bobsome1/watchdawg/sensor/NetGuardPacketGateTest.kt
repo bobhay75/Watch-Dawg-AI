@@ -7,6 +7,36 @@ import org.junit.Test
 
 class NetGuardPacketGateTest {
     @Test
+    fun openingTcpPacketRequiresAnAttributedAuthorizedFlow() {
+        val app = NetGuardAppIdentity(10123, "org.example.probe", "a".repeat(64))
+        var owner = app.uid
+        val identity = object : NetGuardIdentitySource {
+            override val sdkInt = 35
+            override fun ownerUid(tuple: NetGuardSocketTuple) = owner
+            override fun identityForUid(uid: Int) = app
+            override fun hasAmbiguousUid(uid: Int) = false
+        }
+        val remote = NetGuardDestination(4, "198.51.100.7", 6, 5300)
+        val local = NetGuardLocalEndpoint("198.18.0.1", 30001)
+        val policy = NetGuardPolicy({ 1L })
+        val gate = NetGuardPacketGate(identity, policy, { true }, { true }, { true })
+        val syn = "450000280000000040060000c6120001c6336407753114b400000001000000005002200000000000"
+            .chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        assertFalse(gate.inspect(syn, syn.size).opensTcpConnection)
+        assertTrue(policy.authorizeTemporarily(app, remote, 5000, true, true, true, true, local))
+        val opening = gate.inspect(syn, syn.size)
+        assertTrue(opening.opensTcpConnection)
+        assertEquals(NetGuardTransportTuple(local, remote), checkNotNull(opening.flow).tuple)
+
+        val ack = syn.copyOf().apply { this[33] = 0x10 }
+        val admittedAck = gate.inspect(ack, ack.size)
+        assertEquals(opening.flow, admittedAck.flow)
+        assertFalse(admittedAck.opensTcpConnection)
+        owner = app.uid + 1
+        assertFalse(gate.inspect(syn, syn.size).opensTcpConnection)
+    }
+
+    @Test
     fun idleFlowIsRetiredWhenAndroidReportsADifferentSigner() {
         val app = NetGuardAppIdentity(10123, "org.example.probe", "a".repeat(64))
         var installedIdentity = app
