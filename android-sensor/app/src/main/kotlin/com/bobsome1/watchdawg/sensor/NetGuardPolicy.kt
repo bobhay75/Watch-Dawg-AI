@@ -1,5 +1,6 @@
 package com.bobsome1.watchdawg.sensor
 
+import java.net.InetSocketAddress
 import java.security.PublicKey
 import java.security.Signature
 import org.json.JSONObject
@@ -414,6 +415,17 @@ internal class NetGuardPolicy(
         val local = endpoint.normalizedOrNull(remote.ipVersion) ?: return null
         return leases.firstOrNull { it.app == app && it.destination == remote && it.localEndpoint == local }
             ?.let { ExactFlowAuthorization(it.expiresAt, it.generation) }
+    }
+
+    /** The flow must come from an attributed TCP packet, and the peer from the authenticated CONNECT. */
+    @Synchronized
+    fun permitsTcpConnect(flow: NetGuardFlowKey, peer: InetSocketAddress): Boolean {
+        if (trustedPolicyKey == null || !isCurrentFlow(flow) || flow.leaseGeneration <= 0L) return false
+        val remote = flow.tuple.remote.normalizedOrNull() ?: return false
+        if (remote.protocolNumber != TCP || rules[flow.app to remote]?.requireTcpLease != true) return false
+        val address = NetGuardIpLiteral.parse(remote.address, remote.ipVersion) ?: return false
+        if (peer != InetSocketAddress(address, remote.port)) return false
+        return exactTemporaryFlowAuthorization(flow.app, remote, flow.tuple.local)?.generation == flow.leaseGeneration
     }
 
     @Synchronized

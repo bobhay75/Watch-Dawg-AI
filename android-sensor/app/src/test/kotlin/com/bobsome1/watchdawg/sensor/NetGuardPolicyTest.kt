@@ -1,5 +1,6 @@
 package com.bobsome1.watchdawg.sensor
 
+import java.net.InetSocketAddress
 import java.security.KeyPairGenerator
 import java.security.Signature
 import java.security.spec.ECGenParameterSpec
@@ -91,10 +92,22 @@ class NetGuardPolicyTest {
         val unsignedPort = destination.copy(port = destination.port + 1)
         assertFalse(signedPolicy.authorizeTemporarily(app, unsignedPort, 1000, true, true, true, true, local))
         assertTrue(signedPolicy.authorizeTemporarily(app, destination, 1000, true, true, true, true, local))
-        assertEquals(NetGuardDecisionReason.ALLOWED_BY_TEMPORARY_LEASE,
-            signedPolicy.decide(packet, app, true, true, true).reason)
+        val decision = signedPolicy.decide(packet, app, true, true, true)
+        assertEquals(NetGuardDecisionReason.ALLOWED_BY_TEMPORARY_LEASE, decision.reason)
+        val flow = NetGuardFlowKey(app, NetGuardTransportTuple(local, destination),
+            decision.ruleGeneration, decision.leaseGeneration)
+        val peer = InetSocketAddress(checkNotNull(NetGuardIpLiteral.parse(destination.address, destination.ipVersion)),
+            destination.port)
+        assertTrue(signedPolicy.permitsTcpConnect(flow, peer))
+        assertFalse(signedPolicy.permitsTcpConnect(flow, InetSocketAddress(peer.address, peer.port + 1)))
+        assertFalse(signedPolicy.permitsTcpConnect(flow, InetSocketAddress.createUnresolved(destination.address, peer.port)))
+        val otherSocket = flow.copy(tuple = flow.tuple.copy(local = local.copy(port = local.port + 1)))
+        assertFalse(signedPolicy.permitsTcpConnect(otherSocket, peer))
+        assertFalse(signedPolicy.permitsTcpConnect(flow.copy(ruleGeneration = flow.ruleGeneration + 1), peer))
+        assertFalse(signedPolicy.permitsTcpConnect(flow.copy(leaseGeneration = flow.leaseGeneration + 1), peer))
         assertFalse(signedPolicy.decide(packet.copy(sourcePort = local.port + 1), app, true, true, true).allowed)
         now += 1000
+        assertFalse(signedPolicy.permitsTcpConnect(flow, peer))
         assertFalse(signedPolicy.decide(packet, app, true, true, true).allowed)
     }
 
