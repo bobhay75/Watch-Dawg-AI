@@ -691,8 +691,11 @@ class DeepSentinelActivity : Activity() {
         }
     }
 
-    private fun vpnPreviewIntent(): Intent =
-        Intent().setClassName(packageName, "com.bobsome1.watchdawg.sensor.NetGuardOwnerVpnService")
+    private fun vpnPreviewIntent(): Intent {
+        val service = if (packageName.endsWith(".tcppreview")) "NetGuardOwnerTcpVpnService"
+            else "NetGuardOwnerVpnService"
+        return Intent().setClassName(packageName, "com.bobsome1.watchdawg.sensor.$service")
+    }
 
     @Suppress("DEPRECATION")
     private fun reviewVpnPreview(plan: NetGuardPolicyTrust.VpnPlan) {

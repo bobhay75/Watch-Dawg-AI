@@ -28,7 +28,12 @@ import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 
 /** Single-app, destination-scoped UDP preview. Only the authenticated dashboard can request startup. */
-class NetGuardOwnerVpnService : VpnService() {
+internal interface NetGuardTcpPreviewTransport : AutoCloseable {
+    fun offer(assessment: NetGuardPacketAssessment, frame: ByteArray, length: Int)
+    fun drain(writeFrame: (ByteArray) -> Unit)
+}
+
+internal open class NetGuardOwnerVpnService : VpnService() {
     private val lock = Any()
     @Volatile private var tunnel: ParcelFileDescriptor? = null
     private data class UpstreamExchange(
@@ -38,6 +43,11 @@ class NetGuardOwnerVpnService : VpnService() {
 
     private val activeSockets = mutableMapOf<NetGuardFlowKey, UpstreamExchange>()
     private val pendingFlows = mutableSetOf<NetGuardFlowKey>()
+    private var tcpTransport: NetGuardTcpPreviewTransport? = null
+
+    protected open fun openTcpTransport(upstream: Network, gate: NetGuardPacketGate,
+        destination: NetGuardDestination, deadline: Long): NetGuardTcpPreviewTransport? = null
+
     private val udpWorkers = Executors.newFixedThreadPool(MAX_PARALLEL_EXCHANGES) { task ->
         Thread(task, "NetGuard-UDP")
     }
@@ -103,7 +113,7 @@ class NetGuardOwnerVpnService : VpnService() {
             report(Status.OPEN)
             val gate = NetGuardPacketGate(identity, policy,
                 isVpnReady = vpnReady, isDeviceUnlocked = ::ownerAvailable, isForeground = { appIsForeground() })
-            Thread({ runTunnel(descriptor, upstream, gate, generation) }, "NetGuard-preview").start()
+            Thread({ runTunnel(descriptor, upstream, gate, policy, generation) }, "NetGuard-preview").start()
         } catch (error: Exception) {
             closeTunnel()
             report(failure)
@@ -183,13 +193,16 @@ class NetGuardOwnerVpnService : VpnService() {
     }
 
     private fun runTunnel(descriptor: ParcelFileDescriptor, upstream: Network, gate: NetGuardPacketGate,
-        generation: Long) {
+        policy: NetGuardPolicy, generation: Long) {
         var lastFlowCheck = SystemClock.elapsedRealtime()
         try {
             AndroidNetGuardTun.readFrames(descriptor.fileDescriptor, MTU, { tunnel === descriptor }, {
                 val mayKeepFlows = gate.mayKeepFlows()
                 synchronized(lock) {
                     if (tunnel === descriptor) {
+                        tcpTransport?.drain {
+                            AndroidNetGuardTun.writeFrame(descriptor.fileDescriptor, it, MTU)
+                        }
                         val now = SystemClock.elapsedRealtime()
                         if (!mayKeepFlows) {
                             closeActiveSockets()
@@ -219,6 +232,18 @@ class NetGuardOwnerVpnService : VpnService() {
                 val payloadOffset = assessment.udpPayloadOffset
                 if (flow != null && payloadOffset != null) {
                     queueExchange(descriptor, upstream, gate, frame, length, flow, payloadOffset)
+                } else if (flow != null && flow.tuple.remote.protocolNumber == android.system.OsConstants.IPPROTO_TCP) {
+                    synchronized(lock) {
+                        if (tunnel !== descriptor) return@synchronized
+                        if (tcpTransport == null && assessment.opensTcpConnection) {
+                            val authorization = policy.exactTemporaryFlowAuthorization(flow.app,
+                                flow.tuple.remote, flow.tuple.local)
+                            if (authorization != null && authorization.generation == flow.leaseGeneration) {
+                                tcpTransport = openTcpTransport(upstream, gate, flow.tuple.remote, authorization.expiresAt)
+                            }
+                        }
+                        tcpTransport?.offer(assessment, frame, length)
+                    }
                 } else if (!assessment.decision.allowed) {
                     synchronized(lock) {
                         if (tunnel === descriptor) NetGuardVpnStartRequest.recordPolicyDenial()
@@ -408,6 +433,8 @@ class NetGuardOwnerVpnService : VpnService() {
             runCatching { connectivity.unregisterNetworkCallback(observer) }
         }
         upstreamObserver = null
+        runCatching { tcpTransport?.close() }
+        tcpTransport = null
         closeActiveSockets()
         NetGuardVpnStartRequest.resetTraffic()
         NetGuardVpnStartRequest.probeTarget = null

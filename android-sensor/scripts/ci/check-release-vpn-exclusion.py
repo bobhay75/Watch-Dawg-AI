@@ -18,6 +18,8 @@ def check(artifact):
             dex = archive.read(name)
             if (b"NetGuardProbeService" in dex or b"Lcom/bobsome1/watchdawg/sensor/NetGuardOwnerVpnService;" in dex
                     or b"com/bobsome1/watchdawg/netguardfixture/" in dex
+                    or b"Lcom/bobsome1/watchdawg/sensor/NetGuardOwnerTcpVpnService;" in dex
+                    or b"Lcom/bobsome1/watchdawg/sensor/NetGuardOwnerTcpTransport;" in dex
                     or b"Lcom/bobsome1/watchdawg/netguard/NativeNetGuardTunnel;" in dex
                     or b"Lhev/htproxy/TProxyService;" in dex
                     or b"Lcom/bobsome1/watchdawg/sensor/DeepSentinelAdminReceiver;" in dex):

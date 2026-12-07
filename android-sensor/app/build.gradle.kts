@@ -64,8 +64,8 @@ android {
 
     if (ownerTcpAar.isPresent) {
         sourceSets.getByName("ownerTcpPreview").apply {
-            manifest.srcFile("src/vpnPreview/AndroidManifest.xml")
             java.srcDir("src/vpnPreview/kotlin")
+            java.srcDir("src/ownerTcpPreview/kotlin")
             java.srcDir(rootProject.file("netguard-common/src/nativePreview/java"))
         }
     }
