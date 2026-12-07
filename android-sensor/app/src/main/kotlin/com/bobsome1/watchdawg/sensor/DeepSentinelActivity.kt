@@ -813,6 +813,7 @@ class DeepSentinelActivity : Activity() {
                 content.addView(key)
                 content.addView(revision)
                 content.button(if (enrolled == null) "Review signer enrollment" else "Review signer replacement") {
+                    val session = authorizedDashboardLease() ?: return@button
                     val minimum = revision.text.toString().toLongOrNull()
                     val candidate = minimum?.let {
                         runCatching { NetGuardPolicyTrust.parse(key.text.toString().trim(), it) }.getOrNull()
@@ -827,7 +828,9 @@ class DeepSentinelActivity : Activity() {
                             .setMessage("Compare this fingerprint with the key owner’s record before enrolling.\n\n" +
                                 "SHA-256\n${candidate.fingerprint}\n\nMinimum policy revision ${candidate.minimumRevision}")
                             .setPositiveButton(if (enrolled == null) "Enroll signer" else "Replace signer") { _, _ ->
+                                if (authorizedDashboardLease() !== session) return@setPositiveButton
                                 runDashboardTask({
+                                    check(authorizedDashboardLease() === session)
                                     if (enrolled == null) trust.enroll(candidate)
                                     else trust.replaceBeforeImport(enrolled, candidate)
                                 }) { showNetGuardPolicyTrust() }
@@ -852,6 +855,7 @@ class DeepSentinelActivity : Activity() {
         }
         content.addView(floor)
         content.button("Review policy recovery") {
+            val session = authorizedDashboardLease() ?: return@button
             val replacement = floor.text.toString().toLongOrNull()
             if (replacement == null) {
                 showMessage("Enter a higher policy revision.")
@@ -867,7 +871,11 @@ class DeepSentinelActivity : Activity() {
                         .setMessage("The current policy will be removed. The enrolled signer will be kept, " +
                             "and future imports must be revision ${review.replacementMinimum} or higher.")
                         .setPositiveButton("Remove staged policy") { _, _ ->
-                            runDashboardTask({ trust.resetStagedPolicy(review) }) { changed ->
+                            if (authorizedDashboardLease() !== session) return@setPositiveButton
+                            runDashboardTask({
+                                check(authorizedDashboardLease() === session)
+                                trust.resetStagedPolicy(review)
+                            }) { changed ->
                                 if (NetGuardVpnStartRequest.status.tunnelOpened) stopVpnPreview()
                                 if (changed) showNetGuardPolicyTrust()
                                 else showMessage("The stored policy changed. Reopen the recovery review.")
@@ -898,6 +906,7 @@ class DeepSentinelActivity : Activity() {
         content.addView(policy)
         content.addView(signature)
         content.button("Review policy import") {
+            val session = authorizedDashboardLease() ?: return@button
             val payload = policy.text.toString().toByteArray(Charsets.UTF_8)
             val signed = runCatching { java.util.Base64.getDecoder().decode(signature.text.toString().trim()) }.getOrNull()
             if (payload.size !in 1..NetGuardPolicy.MAX_SIGNED_PAYLOAD_BYTES ||
@@ -913,7 +922,9 @@ class DeepSentinelActivity : Activity() {
                             .setTitle("Import verified policy revision ${reviewed.revision}?")
                             .setMessage("Policy SHA-256\n${reviewed.payloadFingerprint}")
                             .setPositiveButton("Import policy") { _, _ ->
+                                if (authorizedDashboardLease() !== session) return@setPositiveButton
                                 runDashboardTask({
+                                    check(authorizedDashboardLease() === session)
                                     trust.importPolicy(reviewed, payload, signed)
                                 }) { revision ->
                                     if (revision == null) showMessage("Policy rejected. Reopen the review and try again.")
