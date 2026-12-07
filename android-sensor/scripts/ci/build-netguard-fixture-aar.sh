@@ -84,4 +84,6 @@ with ZipFile(staging / "classes.jar", "w") as jar:
 with ZipFile(archive, "w") as bundle:
     write_files(bundle, staging)
 PYTHON
+printf '%s  %s\n' 2568dc70a4ed3bb0efea297cc19e1191fd75ba8f686eefb795d29c833aa249d2 "$work/fixture.aar" \
+  | sha256sum -c -
 install -m 0644 "$work/fixture.aar" "$output"
