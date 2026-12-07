@@ -334,8 +334,9 @@ class DeepSentinelActivity : Activity() {
     private fun renderProbeCountdown() {
         val active = activeVpnProbe.get()
         val remaining = (active?.expiresAtMillis ?: 0L) - SystemClock.elapsedRealtime()
-        val visible = remaining > 0 && active?.isClosed == false && isUnlocked() &&
-            NetGuardVpnStartRequest.status == NetGuardVpnStartRequest.Status.OPEN
+        val status = NetGuardVpnStartRequest.status
+        val ready = status == NetGuardVpnStartRequest.Status.OPEN || status == NetGuardVpnStartRequest.Status.TCP_OPEN
+        val visible = remaining > 0 && active?.isClosed == false && isUnlocked() && ready
         probeCountdownLabel?.apply {
             visibility = if (visible) View.VISIBLE else View.GONE
             if (visible) text = "VPN test authorization ends in ${(remaining + 999L) / 1000L}s"
