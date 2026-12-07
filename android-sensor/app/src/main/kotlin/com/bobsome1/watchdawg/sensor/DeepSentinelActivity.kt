@@ -571,6 +571,7 @@ class DeepSentinelActivity : Activity() {
             }
         }
         content.heading("Network coverage")
+        content.line("TCP forwarding · Unsupported in this build")
         content.line("Production outbound filtering and other apps' traffic · Unsupported")
         content.line("Bluetooth, USB, NFC, and tethered traffic · Unsupported")
         content.line("Cellular signaling and modem traffic · Unsupported")
@@ -764,7 +765,7 @@ class DeepSentinelActivity : Activity() {
                     content.line(if (scope == null) {
                         "VPN scope unavailable · Check Android support, installed app identities and destination rules."
                     } else {
-                        "Staged VPN scope · ${scope.packages.size} apps and ${scope.routes.size} destination addresses."
+                        "Signed policy scope · Apps ${scope.packages.size} · Destination addresses ${scope.routes.size}"
                     })
                 }
                 if (packageManager.resolveService(vpnPreviewIntent(), 0) != null) {
@@ -773,6 +774,7 @@ class DeepSentinelActivity : Activity() {
                     val plan = staged?.getOrNull()?.second
                     if (!status.tunnelOpened && plan?.scope?.packages == setOf(packageName)) {
                         if (plan.previewUdpRoutes.isNotEmpty()) {
+                            content.line("Available preview routes · ${plan.previewUdpRoutes.size} destination addresses with UDP rules.")
                             content.button("Review limited VPN preview") { reviewVpnPreview(plan) }
                         } else {
                             content.line("Unsupported · The preview requires a signed UDP rule that it can apply.")

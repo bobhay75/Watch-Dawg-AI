@@ -851,6 +851,8 @@ public final class DeepSentinelActivityTest
         tapDashboardButton(activity, "Review policy import");
         clickDialogButton(ui, "Import policy");
         awaitDashboardText(activity, "Verified staged policy revision 43");
+        assertTrue(dashboardHasText(activity, "Signed policy scope · Apps 1 · Destination addresses 3"));
+        assertTrue(dashboardHasText(activity, "Available preview routes · 2 destination addresses with UDP rules."));
         runShell(ui, "cmd appops set --user 0 " + activity.getPackageName() + " ACTIVATE_VPN default");
         assertNotNull("The disposable emulator must require platform consent", VpnService.prepare(activity));
         try {
