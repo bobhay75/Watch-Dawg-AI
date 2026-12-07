@@ -26,6 +26,8 @@ import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
 
+import hev.htproxy.TProxyService;
+
 import java.io.InputStream;
 import java.io.DataInputStream;
 import java.net.ConnectException;
@@ -92,8 +94,9 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
             assertSettingsRevocation(activity, connectivity, ui);
             assertSecondVpnNeedsConsent(activity, connectivity, ui);
             assertEgressObservedOnlyOutsideVpn(activity, connectivity, ui);
-            assertProtectedTcpRoundTrip(activity, connectivity, ui, false);
-            assertProtectedTcpRoundTrip(activity, connectivity, ui, true);
+            assertProtectedTcpRoundTrip(activity, connectivity, ui, false, false);
+            assertProtectedTcpRoundTrip(activity, connectivity, ui, true, false);
+            assertProtectedTcpRoundTrip(activity, connectivity, ui, true, true);
         } finally {
             getInstrumentation().runOnMainSync(activity::stopVpn);
             // On an assertion failure, let the worker relinquish its native tunnel before
@@ -104,7 +107,7 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
     }
 
     private void assertProtectedTcpRoundTrip(FixtureVpnActivity activity, ConnectivityManager connectivity,
-            UiAutomation ui, boolean ipv6) throws Exception {
+            UiAutomation ui, boolean ipv6, boolean stopNativeWorker) throws Exception {
         findUiText(ui, activity.getPackageName(), "Request fixture VPN", false);
         InetAddress loopback = InetAddress.getByName(ipv6 ? "::1" : "127.0.0.1");
         InetAddress target = InetAddress.getByName(
@@ -120,7 +123,7 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
                     input.readFully(payload);
                     assertTrue(Arrays.equals(FixtureTcpPath.REQUEST, payload));
                     connection.getOutputStream().write(FixtureTcpPath.REPLY);
-                    assertEquals("Revocation must close the protected TCP stream", -1, input.read());
+                    assertEquals("Relay shutdown must close the protected TCP stream", -1, input.read());
                 }
                 return null;
             });
@@ -162,11 +165,18 @@ public final class FixtureVpnDeviceTest extends ActivityInstrumentationTestCase2
                 } catch (SocketTimeoutException | ConnectException expected) {
                     // The VPN admits only the exact fixture destination and TCP port.
                 }
-                getInstrumentation().runOnMainSync(() -> activity.startService(
-                        new Intent(activity, FixtureVpnService.class).setAction(FixtureVpnService.ACTION_REVOKE_TCP)));
-                if (ipv6) endpoint.get(7, TimeUnit.SECONDS);
-                assertEquals("Revocation must keep the scoped VPN route active", vpn, connectivity.getActiveNetwork());
-                click(activity, "Stop fixture VPN");
+                if (stopNativeWorker) {
+                    assertTrue("The native TCP worker must be active before stopping it", TProxyService.TProxyIsRunning());
+                    assertTrue("Could not stop the native TCP worker", TProxyService.TProxyStopService());
+                    assertTrue("Native worker exit must remove the VPN", awaitVpn(connectivity, false));
+                    endpoint.get(7, TimeUnit.SECONDS);
+                } else {
+                    getInstrumentation().runOnMainSync(() -> activity.startService(
+                            new Intent(activity, FixtureVpnService.class).setAction(FixtureVpnService.ACTION_REVOKE_TCP)));
+                    if (ipv6) endpoint.get(7, TimeUnit.SECONDS);
+                    assertEquals("Revocation must keep the scoped VPN route active", vpn, connectivity.getActiveNetwork());
+                    click(activity, "Stop fixture VPN");
+                }
                 assertTrue("The TCP fixture did not stop", awaitVpn(connectivity, false));
                 assertTrue("The native worker must finish before another fixture can use it", awaitTcpStopped());
             }
