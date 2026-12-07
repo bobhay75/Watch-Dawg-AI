@@ -165,6 +165,25 @@ class PixelEvidenceTest(unittest.TestCase):
             verified = acceptance.verify(preflight_record, report, apk, edition)
             self.assertEqual(set(verified["required_cases_bound"]), set(cases))
             self.assertEqual(verified["report_sha256"], acceptance.digest(report))
+            managed_edition = "managed-preview"
+            managed_preflight = json.loads(output.getvalue())
+            managed_preflight.update(edition=managed_edition, package=acceptance.PACKAGES[managed_edition])
+            managed_preflight_record = preflight_record.with_name("managed-preflight.json")
+            managed_preflight_record.write_text(json.dumps(managed_preflight), encoding="ascii")
+            managed_cases = {name: {"status": "passed", "observed": "Synthetic", "evidence": [attachment]}
+                             for name in acceptance.COMMON_CASES + acceptance.EDITION_CASES[managed_edition]}
+            containment = managed_cases.pop("managed_app_containment")
+            managed_report = report.with_name("managed-report.json")
+            managed_results = {"schema": "watchdawg.pixel-acceptance.v1", "edition": managed_edition,
+                               "preflight_sha256": acceptance.digest(managed_preflight_record), "cases": managed_cases}
+            managed_report.write_text(json.dumps(managed_results), encoding="ascii")
+            with self.assertRaisesRegex(ValueError, "has not passed: managed_app_containment"):
+                acceptance.verify(managed_preflight_record, managed_report, apk, managed_edition)
+            managed_cases["managed_app_containment"] = containment
+            managed_report.write_text(json.dumps(managed_results), encoding="ascii")
+            self.assertIn("managed_app_containment", acceptance.verify(
+                managed_preflight_record, managed_report, apk, managed_edition)["required_cases_bound"])
+
             cases["vpn_dns"]["status"] = "unverified"
             report.write_text(json.dumps(results), encoding="ascii")
             with self.assertRaisesRegex(ValueError, "has not passed: vpn_dns"):

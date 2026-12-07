@@ -146,7 +146,14 @@ applying a policy. Use only test apps and synthetic content.
    sharing · Policy set** and the effective user restriction in **Sensor
    permission review**. Clear the restriction and verify the baseline in the
    same review. Use only settings readbacks for this check.
-6. Confirm all Watch-Dawg policies read **Policy clear**, verify the device's
+6. In **Review an app for containment**, select an eligible test app and
+   confirm its Android package, UID, and signer. Cancel the first suspension
+   prompt and check that the app still opens. Confirm suspension and verify
+   Android blocks it from opening. Check access to the default dialer,
+   messaging, home, and enabled accessibility services through the authorized
+   test setup. Resume the app from the same review and confirm it opens again.
+   Record the evidence under `managed_app_containment`.
+7. Confirm all Watch-Dawg policies read **Policy clear**, verify the device's
    camera and capture baselines again, and record the result for each test.
    If an action fails, use the authenticated policy screen to clear the
    restrictions. If the screen is unavailable, use the test device's existing

@@ -37,6 +37,7 @@ EDITION_CASES = {
         "managed_location",
         "managed_microphone",
         "managed_policy_recovery",
+        "managed_app_containment",
     ),
 }
 PACKAGES = {
