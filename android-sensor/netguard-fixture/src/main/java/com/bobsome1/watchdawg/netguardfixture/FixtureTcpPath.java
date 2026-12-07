@@ -6,16 +6,16 @@ import android.net.VpnService;
 import android.os.ParcelFileDescriptor;
 import android.os.Process;
 import android.os.SystemClock;
+import android.system.ErrnoException;
 import android.system.Os;
 import android.system.OsConstants;
 import android.system.StructPollfd;
 import android.util.Log;
 
-
 import com.bobsome1.watchdawg.netguard.AndroidUpstreamRoute;
 import com.bobsome1.watchdawg.netguard.AuthenticatedSocksPeer;
-import com.bobsome1.watchdawg.netguard.NetGuardUpstreamRoute;
 import com.bobsome1.watchdawg.netguard.NativeNetGuardTunnel;
+import com.bobsome1.watchdawg.netguard.NetGuardUpstreamRoute;
 import com.bobsome1.watchdawg.netguard.ProtectedTcpConnector;
 
 import java.io.FileDescriptor;
@@ -61,6 +61,8 @@ final class FixtureTcpPath {
         Arrays.fill(entropy, (byte) 0);
         try (ServerSocket proxy = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
             Os.socketpair(OsConstants.AF_UNIX, OsConstants.SOCK_DGRAM, 0, nativeEnd, pumpEnd);
+            int flags = Os.fcntlInt(pumpEnd, OsConstants.F_GETFL, 0);
+            Os.fcntlInt(pumpEnd, OsConstants.F_SETFL, flags | OsConstants.O_NONBLOCK);
             Thread relay = new Thread(() -> relay(proxy, proxyPassword), "netguard-fixed-tcp-proxy");
             try (NativeNetGuardTunnel worker = NativeNetGuardTunnel.start(
                     service.getCacheDir(), nativeEnd, proxy.getLocalPort(), proxyPassword)) {
@@ -143,7 +145,12 @@ final class FixtureTcpPath {
     }
 
     private static void writeFrame(FileDescriptor destination, byte[] packet, int size) throws Exception {
-        if (Os.write(destination, packet, 0, size) != size) throw new IOException("Incomplete TCP fixture frame");
+        try {
+            if (Os.write(destination, packet, 0, size) != size) throw new IOException("Incomplete TCP fixture frame");
+        } catch (ErrnoException error) {
+            // Full datagram queues may drop a frame. TCP can retry while its flow remains authorized.
+            if (error.errno != OsConstants.EAGAIN) throw error;
+        }
     }
 
     private void relay(ServerSocket proxy, byte[] proxyPassword) {
