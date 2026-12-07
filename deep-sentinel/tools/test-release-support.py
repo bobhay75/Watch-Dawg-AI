@@ -165,6 +165,21 @@ class PixelEvidenceTest(unittest.TestCase):
             verified = acceptance.verify(preflight_record, report, apk, edition)
             self.assertEqual(set(verified["required_cases_bound"]), set(cases))
             self.assertEqual(verified["report_sha256"], acceptance.digest(report))
+            consumer_preflight = preflight_record.with_name("consumer-preflight.json")
+            consumer_record = json.loads(output.getvalue())
+            consumer_record.update(edition="consumer", package=acceptance.PACKAGES["consumer"])
+            consumer_preflight.write_text(json.dumps(consumer_record), encoding="ascii")
+            consumer_report = report.with_name("consumer-report.json")
+            consumer_cases = {name: cases[name] for name in acceptance.COMMON_CASES}
+            consumer_report.write_text(json.dumps({
+                "schema": "watchdawg.pixel-acceptance.v1",
+                "edition": "consumer",
+                "preflight_sha256": acceptance.digest(consumer_preflight),
+                "cases": consumer_cases,
+            }), encoding="ascii")
+            with self.assertRaisesRegex(ValueError, "has not passed: fresh_install_and_onboarding"):
+                acceptance.verify(consumer_preflight, consumer_report, apk, "consumer")
+
             managed_edition = "managed-preview"
             managed_preflight = json.loads(output.getvalue())
             managed_preflight.update(edition=managed_edition, package=acceptance.PACKAGES[managed_edition])

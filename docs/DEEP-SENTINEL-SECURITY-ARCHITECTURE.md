@@ -113,6 +113,11 @@ Record actual outcomes on the authorized Pixel. Keep attachments beside the repo
 
 | Case ID | Observation to record |
 | --- | --- |
+| `fresh_install_and_onboarding` | On a disposable Consumer installation, verify the first-run explanation, capability labels, and credential prompt before adding synthetic data. |
+| `in_place_upgrade` | Start with a compatible prior Consumer build signed by the same release identity. Record synthetic history and retention, install the candidate over it without clearing app data, and verify the records and settings survive. Record both build identities. |
+| `permission_denial_and_revocation` | Decline an optional permission, then grant and revoke it in Android Settings. Confirm the dashboard reflects each actual state and local history remains usable. |
+| `offline_reconnect` | Disconnect the test device, verify local review and synthetic evidence remain usable, reconnect, and check for stale status or duplicated evidence. |
+| `alert_accuracy` | Trigger a supported configuration change with an authorized fixture. Verify the reported change and capability status against Android Settings, then confirm stable settings produce no repeat alert. |
 | `dashboard_authentication` | Valid credential unlocks the dashboard. Canceling or rejecting a credential leaves it locked. |
 | `screen_lock` | Locking the device revokes the active dashboard authorization. Reopening requires the credential. |
 | `deadbolt_recovery` | Deadbolt revokes active authorization. Owner-authenticated recovery restores only the documented controls. |

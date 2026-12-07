@@ -20,7 +20,13 @@ COMMON_CASES = (
     "battery_and_performance",
 )
 EDITION_CASES = {
-    "consumer": (),
+    "consumer": (
+        "fresh_install_and_onboarding",
+        "in_place_upgrade",
+        "permission_denial_and_revocation",
+        "offline_reconnect",
+        "alert_accuracy",
+    ),
     "consumer-vpn-preview": (
         "vpn_consent",
         "vpn_ipv4_udp",
