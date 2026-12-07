@@ -12,7 +12,8 @@ class NetGuardVpnTrafficTest {
         session.resetTraffic()
         session.status = NetGuardVpnStartRequest.Status.OPEN
         try {
-            session.configureUploadReview(24)
+            val reviewedSession = session.traffic.sessionToken
+            assertTrue(session.configureUploadReview(reviewedSession, 24))
             session.recordPolicyDenial()
             session.datagramForwarded(23)
             assertFalse(session.traffic.uploadReviewTriggered)
@@ -21,6 +22,7 @@ class NetGuardVpnTrafficTest {
             session.datagramForwarded(1)
             assertTrue(session.traffic.uploadReviewTriggered)
             session.resetTraffic()
+            assertFalse(session.configureUploadReview(reviewedSession, 24))
             assertNull(session.traffic.uploadReviewThreshold)
             assertFalse(session.traffic.uploadReviewTriggered)
         } finally {

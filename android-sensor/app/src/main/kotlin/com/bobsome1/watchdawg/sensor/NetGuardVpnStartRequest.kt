@@ -31,6 +31,7 @@ internal object NetGuardVpnStartRequest {
         val busyDrops: Long = 0,
         val upstreamDrops: Long = 0,
         val uploadReviewThreshold: Long? = null,
+        val sessionToken: Any = Any(),
     ) {
         val uploadReviewTriggered: Boolean
             get() = uploadReviewThreshold?.let { forwardedPayloadBytes >= it } ?: false
@@ -64,10 +65,11 @@ internal object NetGuardVpnStartRequest {
     }
 
     @Synchronized
-    fun configureUploadReview(thresholdBytes: Long?) {
+    fun configureUploadReview(sessionToken: Any, thresholdBytes: Long?): Boolean {
         require(thresholdBytes == null || thresholdBytes > 0)
-        if (!status.tunnelOpened) return
+        if (!status.tunnelOpened || traffic.sessionToken !== sessionToken) return false
         traffic = traffic.copy(uploadReviewThreshold = thresholdBytes)
+        return true
     }
 
     @Synchronized

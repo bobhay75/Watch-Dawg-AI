@@ -497,12 +497,19 @@ class DeepSentinelActivity : Activity() {
 
     private fun reviewVpnUploadThreshold() {
         val session = authorizedDashboardLease() ?: return
+        val reviewedTraffic = NetGuardVpnStartRequest.traffic
+        fun applyThreshold(bytes: Long?) {
+            if (authorizedDashboardLease() !== session) return
+            if (!NetGuardVpnStartRequest.configureUploadReview(reviewedTraffic.sessionToken, bytes)) {
+                showMessage("This VPN preview session ended. Review the current session to set a threshold.")
+            }
+        }
         val input = EditText(this).apply {
             id = android.R.id.edit
             hint = "Preview payload bytes"
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
             setSingleLine()
-            NetGuardVpnStartRequest.traffic.uploadReviewThreshold?.let { setText(it.toString()) }
+            reviewedTraffic.uploadReviewThreshold?.let { setText(it.toString()) }
         }
         showProtectedDialog(AlertDialog.Builder(this)
             .setTitle("Session upload review threshold")
@@ -512,10 +519,10 @@ class DeepSentinelActivity : Activity() {
                 if (authorizedDashboardLease() !== session) return@setPositiveButton
                 val bytes = input.text.toString().toLongOrNull()?.takeIf { it > 0 }
                 if (bytes == null) showMessage("Enter a positive number of bytes.")
-                else NetGuardVpnStartRequest.configureUploadReview(bytes)
+                else applyThreshold(bytes)
             }
             .setNeutralButton("Clear threshold") { _, _ ->
-                if (authorizedDashboardLease() === session) NetGuardVpnStartRequest.configureUploadReview(null)
+                applyThreshold(null)
             }
             .setNegativeButton("Cancel", null)
             .create())
