@@ -111,6 +111,20 @@ public final class DeepSentinelEvidenceDeviceTest extends InstrumentationTestCas
             assertEquals(DeepSentinelEvidence.ContainmentObservation.SUSPENDED,
                     evidence.history(storage).get(1).getContainment());
 
+            byte[] intact = Files.readAllBytes(journal.toPath());
+            try {
+                evidence.eraseHistory(storage, () -> false);
+                fail("Deletion must require an active owner session");
+            } catch (Exception expected) {
+                assertTrue(Arrays.equals(intact, Files.readAllBytes(journal.toPath())));
+            }
+            evidence.eraseHistory(storage, () -> true);
+            assertTrue(evidence.history(storage).isEmpty());
+            assertNull(evidence.signedExport(storage));
+            assertEquals(2, evidence.status(storage).getRetention());
+            evidence.append(storage, posture);
+            assertEquals(1L, evidence.history(storage).get(0).getSequence());
+
             byte[] altered = Files.readAllBytes(journal.toPath());
             altered[altered.length - 1] ^= 1;
             Files.write(journal.toPath(), altered);

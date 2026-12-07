@@ -12,6 +12,7 @@ COMMON_CASES = (
     "screen_lock",
     "deadbolt_recovery",
     "evidence_export_and_integrity",
+    "evidence_deletion",
     "process_restart",
     "reboot_recovery",
     "accessibility_compatibility",

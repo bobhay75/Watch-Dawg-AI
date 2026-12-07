@@ -117,6 +117,7 @@ Record actual outcomes on the authorized Pixel. Keep attachments beside the repo
 | `screen_lock` | Locking the device revokes the active dashboard authorization. Reopening requires the credential. |
 | `deadbolt_recovery` | Deadbolt revokes active authorization. Owner-authenticated recovery restores only the documented controls. |
 | `evidence_export_and_integrity` | Export synthetic events, verify the signature and chain independently, and reject a modified copy. |
+| `evidence_deletion` | Cancel deletion and confirm records remain. Confirm deletion and verify history is empty and retention is preserved. Check that a prior export still verifies. |
 | `process_restart` and `reboot_recovery` | Confirm policy and evidence recovery, no surviving temporary grants, and the documented Deadbolt state. |
 | `accessibility_compatibility` | Verify consent, dashboard navigation, emergency control and recovery with the authorized accessibility setup. |
 | `emergency_dialer_compatibility` | Verify Android emergency dialer access throughout. Use an authorized test facility for any live communication test. |

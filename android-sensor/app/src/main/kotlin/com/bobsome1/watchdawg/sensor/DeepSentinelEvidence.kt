@@ -116,6 +116,14 @@ internal object DeepSentinelEvidence {
     }
 
     @Synchronized
+    fun eraseHistory(context: Context, isAuthorized: () -> Boolean) {
+        val journal = read(context)
+        if (journal.records.isNotEmpty()) {
+            write(file(context), journal.copy(records = emptyList()), isAuthorized)
+        }
+    }
+
+    @Synchronized
     fun signedExport(context: Context): ByteArray? {
         val records = read(context).records
         if (records.isEmpty()) return null

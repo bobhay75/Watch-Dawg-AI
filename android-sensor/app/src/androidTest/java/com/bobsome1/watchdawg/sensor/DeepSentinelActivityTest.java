@@ -717,6 +717,13 @@ public final class DeepSentinelActivityTest
             assertFalse(dashboardHasText(recreated, "Deadbolt is active"));
             assertEquals("Deadbolt recovery must preserve verified evidence", committed,
                     DeepSentinelEvidence.INSTANCE.history(recreated));
+            tapDashboardButton(recreated, "Delete local BlackBox history");
+            clickDialogButton(ui, "Cancel");
+            assertEquals(committed, DeepSentinelEvidence.INSTANCE.history(recreated));
+            tapDashboardButton(recreated, "Delete local BlackBox history");
+            clickDialogButton(ui, "Delete history");
+            await("Confirmed deletion must clear local BlackBox records",
+                    () -> DeepSentinelEvidence.INSTANCE.history(recreated).isEmpty());
             DeepSentinelActivity afterRecovery = recreateDashboard(recreated);
             awaitDashboardText(afterRecovery, "Unlock with Android screen lock");
             assertFalse(dashboardHasText(afterRecovery, "Deadbolt is active"));

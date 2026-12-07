@@ -52,6 +52,11 @@ Retention defaults to 32 records. You can choose 16, 32, or 128. When the journa
 
 **Export signed evidence** asks you to select a storage provider through Android. The JSON export is readable and includes the retained entries and an installation signing-key identifier. A provider you choose may sync that file according to its own settings. Exported copies follow that provider's retention and sharing controls.
 
+Choose **Delete local BlackBox history** from the unlocked dashboard and
+confirm to remove the journal entries while keeping the retention setting.
+The next record starts a fresh local chain. Existing exports remain readable
+wherever you saved them.
+
 Removing Watch-Dawg Sensor or clearing its storage removes local app data and can also remove settings and records from other Watch-Dawg features. Preserve the data you need first. Copies exported to another location must be managed there.
 
 For questions about the preview, use the repository's issue tracker. Send sensitive security or privacy reports through the private reporting route in the [repository security policy](../SECURITY.md).

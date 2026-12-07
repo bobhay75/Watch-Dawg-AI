@@ -252,6 +252,17 @@ class DeepSentinelActivity : Activity() {
         }
         val action = if (deadboltActive) "Recover Deadbolt with Android screen lock" else "Unlock with Android screen lock"
         content.button(action) { confirmCredential() }
+        if (!deadboltActive) {
+            content.button("About Deep Sentinel") {
+                showProtectedDialog(AlertDialog.Builder(this)
+                    .setTitle("About Deep Sentinel")
+                    .setMessage("Unlock with your Android screen lock to review security settings and app access. " +
+                        "BlackBox records posture only when you ask. You can review, export, or delete that history. " +
+                        "Android limits what Watch-Dawg can observe about other apps, calls, and screen sharing.")
+                    .setPositiveButton("Close", null)
+                    .create())
+            }
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -428,6 +439,24 @@ class DeepSentinelActivity : Activity() {
                 { DeepSentinelEvidence.signedExport(applicationContext) },
                 discard = { it?.fill(0) },
             ) { openExportPicker(it) }
+        }
+
+        content.button("Delete local BlackBox history") {
+            val session = authorizedDashboardLease() ?: return@button
+            showProtectedDialog(AlertDialog.Builder(this)
+                .setTitle("Delete local BlackBox history?")
+                .setMessage("This permanently removes BlackBox records from this app. " +
+                    "Previously exported copies and other Watch-Dawg data stay where they are.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Delete history") { _, _ ->
+                    if (authorizedDashboardLease() !== session) return@setPositiveButton
+                    runDashboardTask({
+                        DeepSentinelEvidence.eraseHistory(applicationContext) {
+                            authorizedDashboardLease() === session
+                        }
+                    }) { showMessage("Local BlackBox history deleted.") }
+                }
+                .create())
         }
 
         content.heading("Module coverage")
