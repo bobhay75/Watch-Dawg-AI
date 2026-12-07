@@ -6,12 +6,15 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
 
 /** Reads an authenticated numeric CONNECT target. The caller must authorize the exact flow. */
 public final class AuthenticatedSocksPeer {
@@ -19,6 +22,31 @@ public final class AuthenticatedSocksPeer {
     private static final byte[] USERNAME_BYTES = USERNAME.getBytes(StandardCharsets.US_ASCII);
 
     private AuthenticatedSocksPeer() {}
+
+    /** The caller owns the accepted socket and closes the listener to interrupt an idle accept. */
+    public static Socket acceptConnect(ServerSocket listener, byte[] password, int timeoutMillis,
+            BooleanSupplier active, Predicate<Socket> register, Predicate<InetSocketAddress> claim)
+            throws IOException {
+        while (active.getAsBoolean()) {
+            Socket candidate = listener.accept();
+            boolean admitted = false;
+            try {
+                if (!register.test(candidate)) continue;
+                InetSocketAddress peer;
+                try {
+                    peer = readConnect(candidate, password, timeoutMillis);
+                } catch (IOException rejected) {
+                    // Incomplete handshakes cannot consume the authorized opening.
+                    continue;
+                }
+                admitted = peer != null && active.getAsBoolean() && claim.test(peer);
+                if (admitted) return candidate;
+            } finally {
+                if (!admitted) candidate.close();
+            }
+        }
+        return null;
+    }
 
     public static InetSocketAddress readConnect(Socket control, byte[] password, int timeoutMillis)
             throws IOException {

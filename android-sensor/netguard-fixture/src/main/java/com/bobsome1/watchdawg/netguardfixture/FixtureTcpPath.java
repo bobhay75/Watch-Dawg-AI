@@ -149,34 +149,15 @@ final class FixtureTcpPath {
         }
     }
 
-    private Socket acceptAuthorizedProxy(ServerSocket proxy, byte[] proxyPassword) throws IOException {
-        while (!closed) {
-            Socket candidate = proxy.accept();
-            boolean admitted = false;
-            try {
-                synchronized (this) {
-                    if (closed) return null;
-                    incoming = candidate;
-                }
-                if (flowClaim.current() == null) continue;
-                InetSocketAddress peer;
-                try {
-                    peer = AuthenticatedSocksPeer.readConnect(candidate, proxyPassword, 1500);
-                } catch (IOException rejected) {
-                    // An incomplete local handshake does not consume the approved flow.
-                    continue;
-                }
-                admitted = !closed && flowClaim.claim(peer) != null;
-                if (admitted) return candidate;
-            } finally {
-                if (!admitted) closeSocket(candidate);
-            }
-        }
-        return null;
+    private synchronized boolean registerProxyCandidate(Socket candidate) {
+        if (closed || flowClaim.current() == null) return false;
+        incoming = candidate;
+        return true;
     }
 
     private void relay(ServerSocket proxy, byte[] proxyPassword) {
-        try (Socket control = acceptAuthorizedProxy(proxy, proxyPassword)) {
+        try (Socket control = AuthenticatedSocksPeer.acceptConnect(proxy, proxyPassword, 1500,
+                () -> !closed, this::registerProxyCandidate, peer -> flowClaim.claim(peer) != null)) {
             if (control != null) relayApprovedConnection(control, flowClaim.current());
         } catch (IOException error) {
             synchronized (this) {
