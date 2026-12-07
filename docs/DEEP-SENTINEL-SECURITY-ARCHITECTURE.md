@@ -245,6 +245,31 @@ manual Revoke while the independent server held the reply open. Its measured
 worker is confined to the test-only APK. Physical loading, owner IPv6 TCP, and production TCP
 forwarding remain pending.
 
+For an authorized lab run, build `:app:assembleOwnerTcpPreview` with
+`-PnetGuardOwnerTcpAar=/path/to/source-built.aar`. The build checks the pinned
+SHA-256 digest above. Install the resulting test-only APK with
+`adb install -t app/build/outputs/apk/ownerTcpPreview/app-ownerTcpPreview.apk`
+from `android-sensor` on the authorized Android device. The package name is
+`com.bobsome1.watchdawg.sensor.tcppreview` and it requires API 29 or later.
+
+Enroll a test policy signer's public key in the authenticated dashboard and
+import a signed rule for the installed test package's UID and signing
+certificate. Use one exact numeric TCP endpoint on a server you control, with
+`require_tcp_lease` enabled. The local `deep-sentinel/tools/sign-netguard-policy.py`
+utility signs the canonical rule without uploading the private key. Use a
+server that accepts the fixed ASCII request `NETGUARD-TCP` and replies with
+`NETGUARD-TCP-RETURN`. Keep the server's receipt and EOF timing alongside the
+app result.
+
+On the signer screen, choose **Review limited TCP test** and approve the Android
+VPN prompt. Unlock the dashboard again, open **Review network activity**, and
+choose **Review TCP test exchange**. The session allows one fixed exchange.
+Use **Revoke VPN test authorization** during the countdown to end the attempt,
+or **Stop VPN preview** in the signer screen to remove its host route. Android
+VPN settings can also disconnect it. The signed host route only covers this
+app, and other traffic from this app to that IP can be interrupted while it is
+active.
+
 The pinned source contains MIT terms for the tunnel, its core, the task
 system, and the YAML library, plus BSD three-clause terms for lwIP.
 Android build files carry Apache 2.0 notices. The downloaded AAR contains no
