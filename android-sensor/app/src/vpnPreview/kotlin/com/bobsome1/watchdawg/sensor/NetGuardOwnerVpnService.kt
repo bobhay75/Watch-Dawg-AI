@@ -23,6 +23,7 @@ import com.bobsome1.watchdawg.netguard.AndroidUpstreamRoute
 import com.bobsome1.watchdawg.netguard.NetGuardUpstreamRoute
 import java.io.IOException
 import java.net.DatagramSocket
+import java.net.Socket
 import java.net.InetSocketAddress
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
@@ -43,6 +44,7 @@ internal open class NetGuardOwnerVpnService : VpnService() {
 
     private val activeSockets = mutableMapOf<NetGuardFlowKey, UpstreamExchange>()
     private val pendingFlows = mutableSetOf<NetGuardFlowKey>()
+    private var tcpProbeLease: NetGuardVpnStartRequest.ProbeLease? = null
     private var tcpTransport: NetGuardTcpPreviewTransport? = null
 
     protected open val supportsTcpTest = false
@@ -109,7 +111,8 @@ internal open class NetGuardOwnerVpnService : VpnService() {
             } else {
                 builder.addRoute(tcpDestination.address, if (tcpDestination.ipVersion == 6) 128 else 32)
             }
-            check(ownerAvailable() && generation == NetGuardPolicyTrust.policyChangeGeneration)
+            check(ownerAvailable() && SystemClock.elapsedRealtime() < start.deadline &&
+                generation == NetGuardPolicyTrust.policyChangeGeneration)
             val descriptor = checkNotNull(builder.establish())
             NetGuardVpnStartRequest.resetTraffic()
             tunnel = descriptor
@@ -125,6 +128,9 @@ internal open class NetGuardOwnerVpnService : VpnService() {
                     } else null
                 NetGuardVpnStartRequest.ProbeTarget(rule.destination, authorizer)
             }
+            NetGuardVpnStartRequest.tcpProbeTarget = policy.previewTcpProbeRule()
+                ?.takeIf { it.destination == tcpDestination }
+                ?.let { createTcpProbeTarget(it, policy, identity, vpnReady) }
             report(if (tcpDestination == null) Status.OPEN else Status.TCP_OPEN)
             val gate = NetGuardPacketGate(identity, policy,
                 isVpnReady = vpnReady, isDeviceUnlocked = ::ownerAvailable, isForeground = { appIsForeground() })
@@ -207,6 +213,42 @@ internal open class NetGuardOwnerVpnService : VpnService() {
         }
     }
 
+    private fun createTcpProbeTarget(
+        rule: NetGuardRule,
+        policy: NetGuardPolicy,
+        identity: AndroidNetGuardIdentitySource,
+        vpnReady: () -> Boolean,
+    ): NetGuardVpnStartRequest.TcpProbeTarget {
+        val destination = rule.destination
+        val tunAddress = if (destination.ipVersion == 6) "fd00::1" else "198.18.0.1"
+        val expectedLocal = checkNotNull(NetGuardIpLiteral.parse(tunAddress, destination.ipVersion))
+        return NetGuardVpnStartRequest.TcpProbeTarget(destination, tunAddress) { socket, deadline, authenticated ->
+            synchronized(lock) {
+                val local = socket.localSocketAddress as? InetSocketAddress
+                if (tcpProbeLease != null || socket.isClosed || socket.isConnected ||
+                    local?.address != expectedLocal || identity.hasAmbiguousUid(rule.app.uid) ||
+                    identity.identityForUid(rule.app.uid) != rule.app
+                ) return@synchronized null
+                val endpoint = NetGuardLocalEndpoint(checkNotNull(local.address.hostAddress), local.port)
+                if (!policy.authorizeTemporarily(rule.app, destination, PROBE_LEASE_MILLIS,
+                        ownerAuthenticated = authenticated(), deviceUnlocked = ownerAvailable(),
+                        appForeground = appIsForeground(), vpnReady = vpnReady(), localEndpoint = endpoint,
+                        ownerDeadline = deadline)
+                ) return@synchronized null
+                // Android attributes the first SYN before the packet gate can open an upstream relay.
+                val grant = policy.exactTemporaryFlowAuthorization(rule.app, destination, endpoint)
+                    ?: return@synchronized null
+                NetGuardVpnStartRequest.ProbeLease(grant.expiresAt) {
+                    synchronized(lock) {
+                        policy.revokeTemporaryFlow(rule.app, destination, endpoint, grant.generation)
+                        runCatching { tcpTransport?.close() }
+                        runCatching { socket.close() }
+                    }
+                }.also { tcpProbeLease = it }
+            }
+        }
+    }
+
     private fun runTunnel(descriptor: ParcelFileDescriptor, upstream: Network, gate: NetGuardPacketGate,
         policy: NetGuardPolicy, generation: Long, tcpDestination: NetGuardDestination?) {
         var lastFlowCheck = SystemClock.elapsedRealtime()
@@ -219,6 +261,7 @@ internal open class NetGuardOwnerVpnService : VpnService() {
                             AndroidNetGuardTun.writeFrame(descriptor.fileDescriptor, it, MTU)
                         }
                         val now = SystemClock.elapsedRealtime()
+                        tcpProbeLease?.let { if (!mayKeepFlows || now >= it.expiresAtMillis) it.close() }
                         if (!mayKeepFlows) {
                             closeActiveSockets()
                         } else if (now - lastFlowCheck >= FLOW_CHECK_INTERVAL_MILLIS) {
@@ -448,6 +491,9 @@ internal open class NetGuardOwnerVpnService : VpnService() {
             runCatching { connectivity.unregisterNetworkCallback(observer) }
         }
         upstreamObserver = null
+        NetGuardVpnStartRequest.tcpProbeTarget = null
+        tcpProbeLease?.close()
+        tcpProbeLease = null
         runCatching { tcpTransport?.close() }
         tcpTransport = null
         closeActiveSockets()

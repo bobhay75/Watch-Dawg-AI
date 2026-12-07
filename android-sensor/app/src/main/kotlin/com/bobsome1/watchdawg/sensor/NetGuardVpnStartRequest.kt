@@ -2,6 +2,7 @@ package com.bobsome1.watchdawg.sensor
 
 import android.os.SystemClock
 import java.net.DatagramSocket
+import java.net.Socket
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -9,8 +10,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal object NetGuardVpnStartRequest {
     const val NONCE = "netguard-start-nonce"
     const val STOP = "com.bobsome1.watchdawg.sensor.STOP_OWNER_VPN_PREVIEW"
-    data class Start(val plan: NetGuardPolicyTrust.VpnPlan, val tcpTest: Boolean)
-    private data class Pending(val nonce: String, val start: Start, val deadline: Long)
+    data class Start(val plan: NetGuardPolicyTrust.VpnPlan, val tcpTest: Boolean, val deadline: Long)
+    private data class Pending(val nonce: String, val start: Start)
     private var pending: Pending? = null
     enum class Status(val label: String, val tunnelOpened: Boolean = false) {
         CLOSED("Disabled · VPN preview tunnel is closed"),
@@ -56,6 +57,13 @@ internal object NetGuardVpnStartRequest {
         val deniedPort = if (destination.port == 25183) 25184 else 25183
     }
 
+    class TcpProbeTarget(
+        val destination: NetGuardDestination,
+        val localAddress: String,
+        val requestLease: (Socket, Long, () -> Boolean) -> ProbeLease?,
+    )
+
+    @Volatile var tcpProbeTarget: TcpProbeTarget? = null
     @Volatile var probeTarget: ProbeTarget? = null
     @Volatile var status = Status.CLOSED
     @Volatile var traffic = Traffic()
@@ -105,7 +113,7 @@ internal object NetGuardVpnStartRequest {
     @JvmOverloads
     @Synchronized
     fun offer(plan: NetGuardPolicyTrust.VpnPlan, deadline: Long, tcpTest: Boolean = false): String =
-        UUID.randomUUID().toString().also { pending = Pending(it, Start(plan, tcpTest), deadline) }
+        UUID.randomUUID().toString().also { pending = Pending(it, Start(plan, tcpTest, deadline)) }
 
     fun take(nonce: String?): NetGuardPolicyTrust.VpnPlan? = takeStart(nonce)?.plan
 
@@ -113,7 +121,7 @@ internal object NetGuardVpnStartRequest {
     fun takeStart(nonce: String?): Start? {
         val request = pending ?: return null
         val now = SystemClock.elapsedRealtime()
-        if (now < 0L || now >= request.deadline) {
+        if (now < 0L || now >= request.start.deadline) {
             pending = null
             return null
         }
