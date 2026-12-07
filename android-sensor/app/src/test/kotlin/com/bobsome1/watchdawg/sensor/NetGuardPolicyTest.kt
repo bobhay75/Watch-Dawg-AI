@@ -85,6 +85,8 @@ class NetGuardPolicyTest {
         }
         assertFalse(signedPolicy.installSignedRules(1, listOf(standing), signature))
         assertTrue(signedPolicy.installSignedRules(1, listOf(rule, standing), signature))
+        assertEquals(destination, signedPolicy.previewTcpProbeRule()?.destination)
+        assertTrue(signedPolicy.previewUdpRoutes().isEmpty())
         val packet = metadata()
         val local = NetGuardLocalEndpoint(packet.sourceAddress, checkNotNull(packet.sourcePort))
         assertFalse(signedPolicy.decide(packet, app, true, true, true).allowed)

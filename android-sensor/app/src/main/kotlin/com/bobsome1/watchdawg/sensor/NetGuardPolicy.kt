@@ -128,6 +128,15 @@ internal class NetGuardPolicy(
         }
     }
 
+    /** Test-only TCP consent can name one signed destination requiring an exact temporary lease. */
+    @Synchronized
+    fun previewTcpProbeRule(): NetGuardRule? {
+        if (signedRevision == 0L) return null
+        return rules.values.singleOrNull {
+            it.requireTcpLease && it.destination.protocolNumber == TCP && it.destination.port != DNS_PORT
+        }
+    }
+
     init {
         require(maximumLeaseMillis in 1..MAXIMUM_ALLOWED_LEASE_MILLIS)
         require(minimumSignedRevision > 0 && (trustedPolicyKey != null || minimumSignedRevision == 1L))
@@ -483,6 +492,7 @@ internal class NetGuardPolicy(
         const val MAX_ACTIVE_TEMPORARY_AUTHORIZATIONS = 128
         private const val TCP = 6
         private const val UDP = 17
+        private const val DNS_PORT = 53
         private const val MAX_DNS_NAMES = 16
         private val DNS_NAME = Regex("[a-z0-9-]{1,63}(\\.[a-z0-9-]{1,63})*")
         const val MAX_SIGNED_PAYLOAD_BYTES = 320 * 1024

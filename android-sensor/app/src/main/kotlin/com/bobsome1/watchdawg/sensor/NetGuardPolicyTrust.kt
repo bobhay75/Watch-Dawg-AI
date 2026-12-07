@@ -45,6 +45,7 @@ internal class NetGuardPolicyTrust(context: Context) {
         val payloadFingerprint: String,
         val scope: NetGuardTunnelScope,
         val previewUdpRoutes: Set<NetGuardTunnelRoute>,
+        val tcpProbeDestination: NetGuardDestination?,
     )
 
     data class ResetReview(
@@ -226,7 +227,7 @@ internal class NetGuardPolicyTrust(context: Context) {
         val scope = policy.tunnelScope(identity) ?: return store to null
         val plan = VpnPlan(enrollment.fingerprint, enrollment.minimumRevision,
             policy.acceptedSignedRevision(), checkNotNull(store.verifiedPayloadFingerprint()), scope,
-            policy.previewUdpRoutes())
+            policy.previewUdpRoutes(), policy.previewTcpProbeRule()?.destination)
         return store to plan
     }
 

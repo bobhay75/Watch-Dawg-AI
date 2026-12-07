@@ -779,6 +779,13 @@ class DeepSentinelActivity : Activity() {
                     val status = NetGuardVpnStartRequest.status
                     content.line(status.label)
                     val plan = staged?.getOrNull()?.second
+                    if (packageName.endsWith(".tcppreview") && plan?.scope?.packages == setOf(packageName)) {
+                        val destination = plan.tcpProbeDestination
+                        if (destination != null) {
+                            val address = if (destination.ipVersion == 6) "[${destination.address}]" else destination.address
+                            content.line("Staged TCP test peer · $address:${destination.port} · Forwarding unavailable")
+                        }
+                    }
                     if (!status.tunnelOpened && plan?.scope?.packages == setOf(packageName)) {
                         if (plan.previewUdpRoutes.isNotEmpty()) {
                             content.line("Available preview routes · ${plan.previewUdpRoutes.size} destination addresses with UDP rules.")
