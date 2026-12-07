@@ -99,7 +99,14 @@ public class FixtureVpnService extends VpnService {
         } finally {
             tcpStopped = !TProxyService.TProxyIsRunning();
             if (tcpPath == path) tcpPath = null;
-            if (!stopping && tunnel == descriptor) stopSelf();
+            getMainExecutor().execute(() -> {
+                if (!stopping && tunnel == descriptor) {
+                    // Android can keep the service bound until its VPN descriptor closes.
+                    closeFixture();
+                    stopForeground(STOP_FOREGROUND_REMOVE);
+                    stopSelf();
+                }
+            });
         }
     }
 
