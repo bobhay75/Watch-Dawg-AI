@@ -11,14 +11,13 @@ import android.system.OsConstants;
 import android.system.StructPollfd;
 import android.util.Log;
 
-import hev.htproxy.TProxyService;
 
 import com.bobsome1.watchdawg.netguard.AndroidUpstreamRoute;
 import com.bobsome1.watchdawg.netguard.AuthenticatedSocksPeer;
 import com.bobsome1.watchdawg.netguard.NetGuardUpstreamRoute;
+import com.bobsome1.watchdawg.netguard.NativeNetGuardTunnel;
 import com.bobsome1.watchdawg.netguard.ProtectedTcpConnector;
 
-import java.io.File;
 import java.io.FileDescriptor;
 import java.io.IOException;
 import java.net.InetAddress;
@@ -26,7 +25,6 @@ import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.security.SecureRandom;
 import java.util.Arrays;
 import java.util.Base64;
@@ -55,7 +53,6 @@ final class FixtureTcpPath {
     }
 
     void run(ParcelFileDescriptor tun) throws Exception {
-        File config = File.createTempFile("netguard-tcp-", ".yml", service.getCacheDir());
         FileDescriptor nativeEnd = new FileDescriptor();
         FileDescriptor pumpEnd = new FileDescriptor();
         byte[] entropy = new byte[24];
@@ -65,24 +62,16 @@ final class FixtureTcpPath {
         try (ServerSocket proxy = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
             Os.socketpair(OsConstants.AF_UNIX, OsConstants.SOCK_DGRAM, 0, nativeEnd, pumpEnd);
             Thread relay = new Thread(() -> relay(proxy, proxyPassword), "netguard-fixed-tcp-proxy");
-            Files.write(config.toPath(), ("tunnel:\n  mtu: 1500\n  ipv4: 198.18.0.1\n  ipv6: 'fd00::1'\n"
-                    + "socks5:\n  address: 127.0.0.1\n  port: " + proxy.getLocalPort()
-                    + "\n  username: '" + AuthenticatedSocksPeer.USERNAME + "'\n  password: '"
-                    + new String(proxyPassword, StandardCharsets.US_ASCII) + "'"
-                    + "\nmisc:\n  log-level: error\n  connect-timeout: 3000\n").getBytes(StandardCharsets.US_ASCII));
-            try (ParcelFileDescriptor nativeFd = ParcelFileDescriptor.dup(nativeEnd)) {
-                if (!TProxyService.TProxyStartService(config.getAbsolutePath(), nativeFd.getFd())) {
-                    throw new IOException("Native TCP fixture could not start");
-                }
+            try (NativeNetGuardTunnel worker = NativeNetGuardTunnel.start(
+                    service.getCacheDir(), nativeEnd, proxy.getLocalPort(), proxyPassword)) {
                 relay.start();
                 try {
-                    pump(tun.getFileDescriptor(), pumpEnd);
+                    pump(tun.getFileDescriptor(), pumpEnd, worker);
                 } finally {
                     closeRelay();
                     try {
                         proxy.close();
                     } finally {
-                        TProxyService.TProxyStopService();
                         relay.join(1000);
                     }
                 }
@@ -91,11 +80,10 @@ final class FixtureTcpPath {
             Arrays.fill(proxyPassword, (byte) 0);
             if (pumpEnd.valid()) Os.close(pumpEnd);
             if (nativeEnd.valid()) Os.close(nativeEnd);
-            Files.deleteIfExists(config.toPath());
         }
     }
 
-    private void pump(FileDescriptor tun, FileDescriptor nativeSocket) throws Exception {
+    private void pump(FileDescriptor tun, FileDescriptor nativeSocket, NativeNetGuardTunnel worker) throws Exception {
         StructPollfd fromClient = poll(tun);
         StructPollfd fromNative = poll(nativeSocket);
         StructPollfd[] descriptors = {fromClient, fromNative};
@@ -107,7 +95,7 @@ final class FixtureTcpPath {
         int openingSequence = 0;
         while (tun.valid() && !Thread.currentThread().isInterrupted()) {
             int events = Os.poll(descriptors, 200);
-            if (!TProxyService.TProxyIsRunning()) {
+            if (!worker.isRunning()) {
                 throw new IOException("Native TCP fixture stopped while its VPN was active");
             }
             if (events == 0) continue;
