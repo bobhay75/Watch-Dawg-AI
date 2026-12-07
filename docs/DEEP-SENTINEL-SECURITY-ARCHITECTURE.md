@@ -239,8 +239,10 @@ Watch-Dawg. The test requests a short lease for the bound socket and matches one
 fixed request and reply. Android attributes the opening to Watch-Dawg before the
 relay connects. Hosted Android 15 instrumentation and an independent server
 verified the isolated IPv4 exchange, rejection of an unleased connection, and
-server-observed stream closure in run 47734783891. The native worker is confined
-to the test-only APK. Physical loading, owner IPv6 TCP, and production TCP
+server-observed stream closure in run 47734783891. Run 47736978480 also verified
+manual Revoke while the independent server held the reply open. Its measured
+7 ms is the interval from host receipt to EOF in that emulator test. The native
+worker is confined to the test-only APK. Physical loading, owner IPv6 TCP, and production TCP
 forwarding remain pending.
 
 The pinned source contains MIT terms for the tunnel, its core, the task
