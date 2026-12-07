@@ -14,6 +14,7 @@ import android.util.Log;
 import hev.htproxy.TProxyService;
 
 import com.bobsome1.watchdawg.netguard.AndroidUpstreamRoute;
+import com.bobsome1.watchdawg.netguard.AuthenticatedSocksPeer;
 import com.bobsome1.watchdawg.netguard.NetGuardUpstreamRoute;
 import com.bobsome1.watchdawg.netguard.ProtectedTcpConnector;
 
@@ -29,7 +30,6 @@ import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Arrays;
 import java.util.Base64;
@@ -43,7 +43,6 @@ final class FixtureTcpPath {
     static final byte[] REPLY = "NETGUARD-TCP-RETURN".getBytes(StandardCharsets.US_ASCII);
     private static final int FIXTURE_READ_LIMIT_MILLIS = 5000;
     private static final int AUTHORIZATION_CHECK_MILLIS = 250;
-    private static final String PROXY_USER = "netguard";
     private static final String TAG = "FixtureTcpPath";
     private final VpnService service;
     private final int observerPort;
@@ -72,7 +71,7 @@ final class FixtureTcpPath {
             Thread relay = new Thread(() -> relay(proxy, proxyPassword), "netguard-fixed-tcp-proxy");
             Files.write(config.toPath(), ("tunnel:\n  mtu: 1500\n  ipv4: 198.18.0.1\n  ipv6: 'fd00::1'\n"
                     + "socks5:\n  address: 127.0.0.1\n  port: " + proxy.getLocalPort()
-                    + "\n  username: '" + PROXY_USER + "'\n  password: '"
+                    + "\n  username: '" + AuthenticatedSocksPeer.USERNAME + "'\n  password: '"
                     + new String(proxyPassword, StandardCharsets.US_ASCII) + "'"
                     + "\nmisc:\n  log-level: error\n  connect-timeout: 3000\n").getBytes(StandardCharsets.US_ASCII));
             try (ParcelFileDescriptor nativeFd = ParcelFileDescriptor.dup(nativeEnd)) {
@@ -161,24 +160,14 @@ final class FixtureTcpPath {
             }
             control.setSoTimeout(5000);
             DataInputStream request = new DataInputStream(control.getInputStream());
-            if (localPort == 0 || request.readUnsignedByte() != 5) return;
-            byte[] methods = new byte[request.readUnsignedByte()];
-            request.readFully(methods);
-            boolean passwordOffered = false;
-            for (byte method : methods) if (method == 2) passwordOffered = true;
-            if (!passwordOffered) return;
-            control.getOutputStream().write(new byte[] {5, 2});
-            if (!authenticateProxy(request, proxyPassword)) return;
-            control.getOutputStream().write(new byte[] {1, 0});
-            if (request.readInt() != (ipv6 ? 0x05010004 : 0x05010001)) return;
-            byte[] destination = new byte[ipv6 ? 16 : 4];
-            request.readFully(destination);
-            InetAddress target = InetAddress.getByAddress(destination);
-            if (!InetAddress.getByName(targetHost()).equals(target) || request.readUnsignedShort() != PORT) return;
+            if (localPort == 0) return;
+            InetSocketAddress admittedPeer = AuthenticatedSocksPeer.readConnect(
+                    request, control.getOutputStream(), proxyPassword);
+            if (admittedPeer == null || admittedPeer.getPort() != PORT
+                    || !InetAddress.getByName(targetHost()).equals(admittedPeer.getAddress())) return;
             ConnectivityManager connectivity = service.getSystemService(ConnectivityManager.class);
             InetAddress client = InetAddress.getByName(ipv6 ? "fd00::1" : "198.18.0.1");
             InetSocketAddress admittedClient = new InetSocketAddress(client, localPort);
-            InetSocketAddress admittedPeer = new InetSocketAddress(target, PORT);
             BooleanSupplier ownerAuthorized = () -> isStillAuthorized(connectivity, admittedClient, admittedPeer);
             BooleanSupplier authorized;
             InetAddress loopback = InetAddress.getByName(ipv6 ? "::1" : "127.0.0.1");
@@ -224,20 +213,6 @@ final class FixtureTcpPath {
             synchronized (this) {
                 if (!closed) Log.w(TAG, "Fixture TCP exchange ended", error);
             }
-        }
-    }
-
-    static boolean authenticateProxy(DataInputStream request, byte[] password) throws IOException {
-        if (request.readUnsignedByte() != 1) return false;
-        byte[] username = new byte[request.readUnsignedByte()];
-        request.readFully(username);
-        if (!Arrays.equals(username, PROXY_USER.getBytes(StandardCharsets.US_ASCII))) return false;
-        byte[] supplied = new byte[request.readUnsignedByte()];
-        try {
-            request.readFully(supplied);
-            return MessageDigest.isEqual(password, supplied);
-        } finally {
-            Arrays.fill(supplied, (byte) 0);
         }
     }
 

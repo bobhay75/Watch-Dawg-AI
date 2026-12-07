@@ -8,9 +8,12 @@ import android.system.OsConstants;
 import android.system.StructPollfd;
 import android.test.InstrumentationTestCase;
 
+import com.bobsome1.watchdawg.netguard.AuthenticatedSocksPeer;
+
 import hev.htproxy.TProxyService;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.File;
 import java.io.FileDescriptor;
@@ -88,12 +91,18 @@ public final class NetGuardTunnelDeviceTest extends InstrumentationTestCase {
 
     public void testTcpProxyRejectsIncorrectSessionCredential() throws Exception {
         byte[] password = {42, 43};
-        byte[] request = {1, 8, 'n', 'e', 't', 'g', 'u', 'a', 'r', 'd', 2, 42, 44};
-        assertFalse(FixtureTcpPath.authenticateProxy(
-                new DataInputStream(new ByteArrayInputStream(request)), password));
-        request[request.length - 1] = 43;
-        assertTrue(FixtureTcpPath.authenticateProxy(
-                new DataInputStream(new ByteArrayInputStream(request)), password));
+        byte[] request = {
+            5, 1, 2, 1, 8, 'n', 'e', 't', 'g', 'u', 'a', 'r', 'd', 2, 42, 44,
+            5, 1, 0, 1, 127, 0, 0, 1, 0x14, (byte) 0xbe
+        };
+        assertNull(AuthenticatedSocksPeer.readConnect(
+                new DataInputStream(new ByteArrayInputStream(request)), new ByteArrayOutputStream(), password));
+        request[15] = 43;
+        assertEquals(new InetSocketAddress("127.0.0.1", 5310), AuthenticatedSocksPeer.readConnect(
+                new DataInputStream(new ByteArrayInputStream(request)), new ByteArrayOutputStream(), password));
+        request[19] = 3; // Domain requests cannot cause DNS resolution in the proxy.
+        assertNull(AuthenticatedSocksPeer.readConnect(
+                new DataInputStream(new ByteArrayInputStream(request)), new ByteArrayOutputStream(), password));
     }
 
     public void testTcpRevocationRejectsAnIncompleteReply() throws Exception {
