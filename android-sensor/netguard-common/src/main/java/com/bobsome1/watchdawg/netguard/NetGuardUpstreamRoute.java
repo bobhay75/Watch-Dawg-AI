@@ -1,7 +1,9 @@
 package com.bobsome1.watchdawg.netguard;
 
+import android.net.ConnectivityManager;
 import android.net.LinkAddress;
 import android.net.LinkProperties;
+import android.net.Network;
 import android.net.RouteInfo;
 
 import java.net.InetAddress;
@@ -26,6 +28,11 @@ public final class NetGuardUpstreamRoute {
 
     public InetAddress getPeer() {
         return peer;
+    }
+
+    public boolean isCurrent(ConnectivityManager connectivity, Network upstream) {
+        return AndroidUpstreamRoute.isUsableNetwork(connectivity.getNetworkCapabilities(upstream))
+                && equals(capture(connectivity.getLinkProperties(upstream), peer));
     }
 
     public static NetGuardUpstreamRoute capture(LinkProperties links, InetAddress peer) {

@@ -183,18 +183,10 @@ final class FixtureTcpPath {
                 NetGuardUpstreamRoute route = NetGuardUpstreamRoute.capture(
                         connectivity.getLinkProperties(network), host);
                 if (route == null) return;
-                authorized = () -> ownerAuthorized.getAsBoolean() && isHostUpstream(connectivity, network)
-                        && route.equals(NetGuardUpstreamRoute.capture(connectivity.getLinkProperties(network), host));
+                authorized = () -> ownerAuthorized.getAsBoolean() && route.isCurrent(connectivity, network);
                 observer = new InetSocketAddress(host, HOST_OBSERVER_PORT);
-                ProtectedTcpConnector.connect(upstream, new InetSocketAddress(0),
-                        observer, 3000, authorized, service::protect, socket -> {
-                            try {
-                                network.bindSocket(socket);
-                                return true;
-                            } catch (IOException failure) {
-                                return false;
-                            }
-                        });
+                ProtectedTcpConnector.connectOnNetwork(upstream, new InetSocketAddress(0), observer, 3000,
+                        ownerAuthorized, service::protect, connectivity, network, route);
             }
             control.getOutputStream().write(new byte[] {5, 0, 0, (byte) (ipv6 ? 4 : 1)});
             control.getOutputStream().write(loopback.getAddress());

@@ -1,5 +1,8 @@
 package com.bobsome1.watchdawg.netguard;
 
+import android.net.ConnectivityManager;
+import android.net.Network;
+
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.Socket;
@@ -50,6 +53,23 @@ public final class ProtectedTcpConnector {
             }
             throw failure;
         }
+    }
+
+    /** Connects through the same Android network and peer route checked during admission. */
+    public static void connectOnNetwork(Socket socket, InetSocketAddress local, InetSocketAddress peer,
+            int timeoutMillis, BooleanSupplier authorized, Predicate<Socket> protect,
+            ConnectivityManager connectivity, Network upstream, NetGuardUpstreamRoute route) throws IOException {
+        connect(socket, local, peer, timeoutMillis,
+                () -> route.getPeer().equals(peer.getAddress()) && authorized.getAsBoolean()
+                        && route.isCurrent(connectivity, upstream),
+                protect, candidate -> {
+                    try {
+                        upstream.bindSocket(candidate);
+                        return true;
+                    } catch (IOException failure) {
+                        return false;
+                    }
+                });
     }
 
     /** The caller serializes writes with revocation for this exact peer. */
