@@ -210,6 +210,28 @@ jobs:
           unzip -q "$fixture_build/ndk.zip" -d "$fixture_build"
           bash android-sensor/scripts/ci/build-netguard-fixture-aar.sh "$fixture_build/source" \
             "$fixture_build/android-ndk-r27d" "$RUNNER_TEMP/watch-dawg-fixture.aar"
+      - name: Verify isolated owner TCP preview packaging
+        working-directory: android-sensor
+        run: |
+          set -euo pipefail
+          gradle --no-daemon "-PnetGuardOwnerTcpAar=$RUNNER_TEMP/watch-dawg-fixture.aar" \
+            :app:assembleOwnerTcpPreview
+          apk=app/build/outputs/apk/ownerTcpPreview/app-ownerTcpPreview.apk
+          aapt=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name aapt | sort -V | tail -n 1)
+          "$aapt" dump badging "$apk" > "$RUNNER_TEMP/owner-tcp-package.txt"
+          grep -Fq "package: name='com.bobsome1.watchdawg.sensor.tcppreview'" "$RUNNER_TEMP/owner-tcp-package.txt"
+          grep -Fxq "sdkVersion:'29'" "$RUNNER_TEMP/owner-tcp-package.txt"
+          "$aapt" dump xmltree "$apk" AndroidManifest.xml > "$RUNNER_TEMP/owner-tcp-manifest.txt"
+          grep -Eq 'android:testOnly.*0xffffffff' "$RUNNER_TEMP/owner-tcp-manifest.txt"
+          zipinfo -1 "$apk" > "$RUNNER_TEMP/owner-tcp-archive.txt"
+          for abi in arm64-v8a armeabi-v7a x86 x86_64; do
+            grep -Fxq "lib/$abi/libhev-socks5-tunnel.so" "$RUNNER_TEMP/owner-tcp-archive.txt"
+          done
+          zipinfo -1 app/build/outputs/apk/vpnPreview/app-vpnPreview.apk > "$RUNNER_TEMP/udp-preview-archive.txt"
+          if grep -Fq 'libhev-socks5-tunnel.so' "$RUNNER_TEMP/udp-preview-archive.txt"; then
+            echo '::error::Native TCP library leaked into the standard VPN preview.'
+            exit 1
+          fi
       - name: Run API 35 dashboard instrumentation
         uses: ReactiveCircus/android-emulator-runner@b530d96654c385303d652368551fb075bc2f0b6b # v2.35.0
         with:

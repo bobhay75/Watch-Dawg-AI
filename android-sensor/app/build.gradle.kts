@@ -1,10 +1,13 @@
 import org.cyclonedx.model.Component
+import java.security.MessageDigest
 
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.cyclonedx.bom") version "3.6.1"
 }
+
+val ownerTcpAar = providers.gradleProperty("netGuardOwnerTcpAar")
 
 android {
     namespace = "com.bobsome1.watchdawg.sensor"
@@ -36,6 +39,13 @@ android {
             applicationIdSuffix = ".vpnpreview"
             matchingFallbacks += "debug"
         }
+        if (ownerTcpAar.isPresent) {
+            create("ownerTcpPreview") {
+                initWith(getByName("debug"))
+                applicationIdSuffix = ".tcppreview"
+                matchingFallbacks += "debug"
+            }
+        }
         create("managedPreview") {
             initWith(getByName("debug"))
             applicationIdSuffix = ".managed"
@@ -52,6 +62,14 @@ android {
         }
     }
 
+    if (ownerTcpAar.isPresent) {
+        sourceSets.getByName("ownerTcpPreview").apply {
+            manifest.srcFile("src/vpnPreview/AndroidManifest.xml")
+            java.srcDir("src/vpnPreview/kotlin")
+            java.srcDir(rootProject.file("netguard-common/src/nativePreview/java"))
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -62,6 +80,12 @@ android {
     }
 }
 
+androidComponents {
+    beforeVariants(selector().withBuildType("ownerTcpPreview")) { variant ->
+        variant.minSdk = 29
+    }
+}
+
 kotlin {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
@@ -69,6 +93,18 @@ kotlin {
 }
 
 dependencies {
+    if (ownerTcpAar.isPresent) {
+        val pinnedAar = providers.provider {
+            val archive = rootProject.file(ownerTcpAar.get())
+            val checksum = MessageDigest.getInstance("SHA-256").digest(archive.readBytes())
+                .joinToString("") { "%02x".format(it) }
+            check(checksum == "2568dc70a4ed3bb0efea297cc19e1191fd75ba8f686eefb795d29c833aa249d2") {
+                "The owner TCP preview requires the pinned source-built native AAR."
+            }
+            archive
+        }
+        add("ownerTcpPreviewImplementation", files(pinnedAar))
+    }
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.18.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     androidTestCompileOnly(files(android.sdkDirectory.resolve("platforms/android-35/optional/android.test.base.jar")))
