@@ -1468,6 +1468,7 @@ class DeepSentinelActivity : Activity() {
             content.line("Messaging app · ${describeRole(messaging)}")
             val currentRoles = SignalGuardRoles(defaultPhone.getOrNull(), messaging.getOrNull())
             val changedRoles = currentRoles.changesSince(previousCommunicationRoles)
+            val rolesObservedAt = SystemClock.elapsedRealtime()
             previousCommunicationRoles = currentRoles
             if (changedRoles.isNotEmpty()) {
                 val roleNames = changedRoles.joinToString(" and ") { it.label }
@@ -1481,8 +1482,8 @@ class DeepSentinelActivity : Activity() {
             val initialSubscriptions = readSubscriptionPosture()
             val subscriptionStatus = content.line(initialSubscriptions.description)
             val review = content.line("").apply { visibility = View.GONE }
-            showCommunicationReview(review, changedRoles, initialSubscriptions.change)
-            observeSubscriptionChanges(subscriptionStatus, content, review, changedRoles)
+            showCommunicationReview(review, changedRoles, initialSubscriptions.change, rolesObservedAt)
+            observeSubscriptionChanges(subscriptionStatus, content, review, changedRoles, rolesObservedAt)
             if (packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)) {
                 if (checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) {
                     content.button("Allow SIM subscription review") {
@@ -1525,15 +1526,17 @@ class DeepSentinelActivity : Activity() {
     }
 
     private fun showCommunicationReview(label: TextView, changedRoles: Set<SignalGuardRoles.Role>,
-        subscriptionChange: SignalGuardSubscriptions.Change?) {
-        val message = SignalGuardRoles.reviewMessage(changedRoles, subscriptionChange) ?: return
+        subscriptionChange: SignalGuardSubscriptions.Change?, rolesObservedAt: Long) {
+        val message = SignalGuardRoles.reviewMessage(
+            changedRoles, subscriptionChange, rolesObservedAt, SystemClock.elapsedRealtime()
+        ) ?: return
         label.text = message
         label.visibility = View.VISIBLE
     }
 
     @Suppress("DEPRECATION")
     private fun observeSubscriptionChanges(label: TextView, content: LinearLayout, review: TextView,
-        changedRoles: Set<SignalGuardRoles.Role>) {
+        changedRoles: Set<SignalGuardRoles.Role>, rolesObservedAt: Long) {
         if (!packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY) ||
             checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED
         ) return
@@ -1544,7 +1547,7 @@ class DeepSentinelActivity : Activity() {
                 val updated = readSubscriptionPosture()
                 // The initial listener callback can repeat the just-rendered snapshot.
                 if (updated.description != label.text.toString().substringBefore('\n')) label.text = updated.description
-                showCommunicationReview(review, changedRoles, updated.change)
+                showCommunicationReview(review, changedRoles, updated.change, rolesObservedAt)
             }
         }
         subscriptionObservation = manager to listener

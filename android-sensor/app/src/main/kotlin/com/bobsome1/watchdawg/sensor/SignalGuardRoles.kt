@@ -10,10 +10,16 @@ internal data class SignalGuardRoles(val phone: String?, val messaging: String?)
     }
 
     companion object {
-        fun reviewMessage(changes: Set<Role>, subscriptionChange: SignalGuardSubscriptions.Change?): String? {
-            if (changes.isEmpty() || subscriptionChange == null) return null
-            return "Review suggested · Low severity. Android reported subscription and default app changes since " +
-                "the previous review. Routine device or carrier configuration can explain both."
+        private const val CORRELATION_WINDOW_MILLIS = 20_000L
+
+        fun reviewMessage(changes: Set<Role>, subscriptionChange: SignalGuardSubscriptions.Change?,
+            rolesObservedAt: Long, subscriptionsObservedAt: Long): String? {
+            if (changes.isEmpty() || subscriptionChange == null || rolesObservedAt < 0 ||
+                subscriptionsObservedAt < rolesObservedAt ||
+                subscriptionsObservedAt - rolesObservedAt > CORRELATION_WINDOW_MILLIS
+            ) return null
+            return "Review suggested · Low severity. This review observed both a subscription change and " +
+                "a default app change. Routine device or carrier configuration can explain both."
         }
     }
 }

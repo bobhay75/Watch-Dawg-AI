@@ -20,9 +20,12 @@ class SignalGuardRolesTest {
     @Test
     fun correlationRequiresTwoVerifiedObservationsAndReportsLowSeverity() {
         val roles = setOf(SignalGuardRoles.Role.MESSAGING)
-        assertNull(SignalGuardRoles.reviewMessage(roles, null))
-        assertNull(SignalGuardRoles.reviewMessage(emptySet(), SignalGuardSubscriptions.Change.COUNTS))
-        val review = checkNotNull(SignalGuardRoles.reviewMessage(roles, SignalGuardSubscriptions.Change.ASSIGNMENT))
+        assertNull(SignalGuardRoles.reviewMessage(roles, null, 100L, 100L))
+        assertNull(SignalGuardRoles.reviewMessage(emptySet(), SignalGuardSubscriptions.Change.COUNTS, 100L, 100L))
+        val assignment = SignalGuardSubscriptions.Change.ASSIGNMENT
+        assertNull(SignalGuardRoles.reviewMessage(roles, assignment, 100L, 99L))
+        assertNull(SignalGuardRoles.reviewMessage(roles, assignment, 100L, 20_101L))
+        val review = checkNotNull(SignalGuardRoles.reviewMessage(roles, assignment, 100L, 20_100L))
         assertTrue(review.contains("Low severity"))
         assertTrue(review.contains("Routine device or carrier configuration"))
         assertFalse(review.contains("org.example"))
