@@ -127,6 +127,7 @@ with (
     socket.socket() as owner_tcp_listener,
     socket.socket() as owner_tcp_revoke_listener,
     socket.socket() as owner_tcp_revoke_signal,
+    socket.socket() as owner_tcp_expiry_listener,
 ):
     dns_listener.bind(("127.0.0.1", 53))
     listener.bind(("127.0.0.1", 51883))
@@ -135,6 +136,7 @@ with (
         (tcp_listener, 51884, "tcp-host", True),
         (owner_tcp_listener, 51885, "owner-tcp-host", True),
         (owner_tcp_revoke_listener, 51886, "owner-tcp-revoke-host", False),
+        (owner_tcp_expiry_listener, 51888, "owner-tcp-expiry-host", False),
     ):
         server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         server.bind(("127.0.0.1", port))

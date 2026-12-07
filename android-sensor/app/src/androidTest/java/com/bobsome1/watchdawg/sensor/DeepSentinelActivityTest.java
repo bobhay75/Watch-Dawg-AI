@@ -841,15 +841,22 @@ public final class DeepSentinelActivityTest
 
     @DeviceCredentialFixture
     public void testIsolatedOwnerTcpConsentAndFixedExchange() throws Exception {
-        verifyIsolatedOwnerTcp(51885, false);
+        verifyIsolatedOwnerTcp(51885, TcpTestOutcome.REPLY);
     }
 
     @DeviceCredentialFixture
     public void testIsolatedOwnerTcpManualRevocation() throws Exception {
-        verifyIsolatedOwnerTcp(51886, true);
+        verifyIsolatedOwnerTcp(51886, TcpTestOutcome.REVOKE);
     }
 
-    private void verifyIsolatedOwnerTcp(int port, boolean revoke) throws Exception {
+    @DeviceCredentialFixture
+    public void testIsolatedOwnerTcpExpiresWithReplyPending() throws Exception {
+        verifyIsolatedOwnerTcp(51888, TcpTestOutcome.EXPIRE);
+    }
+
+    private enum TcpTestOutcome { REPLY, REVOKE, EXPIRE }
+
+    private void verifyIsolatedOwnerTcp(int port, TcpTestOutcome outcome) throws Exception {
         DeepSentinelActivity activity = getActivity();
         if (!activity.getPackageName().endsWith(".tcppreview")) return;
         assertTrue("Use only the disposable Android emulator",
@@ -927,7 +934,7 @@ public final class DeepSentinelActivityTest
             tapDashboardButton(activity, "Review TCP test exchange");
             long leaseReviewStarted = SystemClock.elapsedRealtime();
             clickDialogButton(ui, "Send fixed test request");
-            if (revoke) {
+            if (outcome == TcpTestOutcome.REVOKE) {
                 awaitDashboardText(activity, "Revoke VPN test authorization");
                 try (Socket observer = new Socket()) {
                     observer.connect(new InetSocketAddress(InetAddress.getLoopbackAddress(), 51887), 500);
@@ -943,11 +950,17 @@ public final class DeepSentinelActivityTest
                             SystemClock.elapsedRealtime() - leaseReviewStarted < 2000);
                     assertTrue(revokeButton.performClick());
                 });
-                await("The dashboard must report that the revoked test ended without a reply", () ->
+            }
+            if (outcome == TcpTestOutcome.REPLY) {
+                awaitDashboardText(activity, "TCP test reply matched.");
+            } else {
+                await("The dashboard must report that the test ended without a reply", () ->
                         dashboardHasText(activity, "The TCP test did not complete within its authorization.") ||
                         dashboardHasText(activity, "TCP test reply was incomplete, different, or outside the lease."));
-            } else {
-                awaitDashboardText(activity, "TCP test reply matched.");
+                if (outcome == TcpTestOutcome.EXPIRE) {
+                    assertTrue("The held test must remain active until the lease deadline",
+                            SystemClock.elapsedRealtime() - leaseReviewStarted >= 3000);
+                }
             }
             assertFalse(dashboardHasText(activity, "Review TCP test exchange"));
         } finally {

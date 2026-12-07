@@ -76,7 +76,7 @@ if [ "$#" -eq 1 ]; then
   fi
   if ! timeout --kill-after=20s 5m gradle --no-daemon --stacktrace \
       "-PnetGuardOwnerTcpAar=$fixture_aar" -PdeepSentinelTestOwnerTcpPreview \
-      "-Pandroid.testInstrumentationRunnerArguments.class=$dashboard_test#testIsolatedOwnerTcpConsentAndFixedExchange,$dashboard_test#testIsolatedOwnerTcpManualRevocation" \
+      "-Pandroid.testInstrumentationRunnerArguments.class=$dashboard_test#testIsolatedOwnerTcpConsentAndFixedExchange,$dashboard_test#testIsolatedOwnerTcpManualRevocation,$dashboard_test#testIsolatedOwnerTcpExpiresWithReplyPending" \
       :app:connectedOwnerTcpPreviewAndroidTest; then
     result=1
   fi
@@ -107,6 +107,16 @@ if [ "$#" -eq 1 ]; then
      [ ! -f "$fixture_dir/owner-tcp-revoke-host-closed" ] ||
      [[ ! "$owner_revoke_ms" =~ ^[0-9]{1,5}$ ]] || [ "$owner_revoke_ms" -ge 750 ]; then
     echo "The owner TCP observer did not verify stream closure within 750 ms of the held request." >&2
+    result=1
+  fi
+  owner_expiry_ms=$(cat "$fixture_dir/owner-tcp-expiry-host-close-ms" 2>/dev/null)
+  owner_expiry_accepts=$(cat "$fixture_dir/owner-tcp-expiry-host-accepts" 2>/dev/null)
+  printf 'accepted-streams %s\nclose-ms %s\n' "${owner_expiry_accepts:-0}" "${owner_expiry_ms:-unobserved}" \
+    > "$results_dir/netguard-owner-tcp-expiry-observations.txt"
+  if [ "$owner_expiry_accepts" != 1 ] || [ ! -f "$fixture_dir/owner-tcp-expiry-host-forwarded" ] ||
+     [ ! -f "$fixture_dir/owner-tcp-expiry-host-closed" ] ||
+     [[ ! "$owner_expiry_ms" =~ ^[0-9]{1,5}$ ]] || [ "$owner_expiry_ms" -ge 3500 ]; then
+    echo "The owner TCP observer did not verify automatic expiry of the held request." >&2
     result=1
   fi
 fi
