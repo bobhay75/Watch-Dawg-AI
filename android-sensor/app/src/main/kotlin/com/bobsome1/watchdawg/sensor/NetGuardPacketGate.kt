@@ -7,8 +7,10 @@ internal data class NetGuardPacketAssessment(
     val tuple: NetGuardTransportTuple? = null,
     val flow: NetGuardFlowKey? = null,
     val udpPayloadOffset: Int? = null,
-    val opensTcpConnection: Boolean = false,
-)
+    val tcpOpeningSequence: Int? = null,
+) {
+    val opensTcpConnection: Boolean get() = tcpOpeningSequence != null
+}
 
 /** An active VPN may pass its reusable read buffer here without retaining packet data. */
 internal class NetGuardPacketGate(
@@ -51,7 +53,7 @@ internal class NetGuardPacketGate(
         }
         return NetGuardPacketAssessment(
             decision, tuple, flow, if (flow != null) metadata?.udpPayloadOffset else null,
-            flow != null && metadata?.opensTcpConnection == true,
+            if (flow != null) metadata?.tcpOpeningSequence else null,
         )
     }
 

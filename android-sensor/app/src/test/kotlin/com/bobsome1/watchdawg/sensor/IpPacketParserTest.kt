@@ -130,11 +130,14 @@ class IpPacketParserTest {
         val tcp = ByteArray(20)
         ports(4321, 443).copyInto(tcp)
         tcp[12] = 0x50
+        byteArrayOf(0x81.toByte(), 0x34, 0x56, 0x78).copyInto(tcp, 4)
         for (flags in listOf(0x02, 0xc2, 0x12, 0x10, 0x06, 0x03)) {
             tcp[13] = flags.toByte()
             val expected = flags == 0x02 || flags == 0xc2
             for (packet in listOf(ipv4(protocol = TCP, transport = tcp), ipv6(TCP, tcp))) {
-                assertEquals(expected, checkNotNull(IpPacketParser.parse(packet, strict = true)).opensTcpConnection)
+                val strict = checkNotNull(IpPacketParser.parse(packet, strict = true))
+                assertEquals(expected, strict.opensTcpConnection)
+                assertEquals(if (expected) 0x81345678.toInt() else null, strict.tcpOpeningSequence)
                 assertFalse(checkNotNull(IpPacketParser.parse(packet)).opensTcpConnection)
             }
         }

@@ -331,7 +331,7 @@ public final class DeepSentinelActivityTest
             NetGuardPolicy loaded = restored.loadReviewedVpnStore(plan, installed).verifiedPolicy();
             assertNotNull(loaded);
             IpPacketParser.Metadata packet = new IpPacketParser.Metadata(4, "192.0.2.4", "192.0.2.1",
-                    17, 50001, 5300, false, false, 28, 28, false);
+                    17, 50001, 5300, false, false, 28, 28, null);
             assertTrue(loaded.decide(packet, app, true, true, true).getAllowed());
             NetGuardAppIdentity otherApp = new NetGuardAppIdentity(10124, "org.example.other", "b".repeat(64));
             assertFalse(loaded.decide(packet, otherApp, true, true, true).getAllowed());

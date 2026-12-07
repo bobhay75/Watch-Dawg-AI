@@ -26,6 +26,7 @@ class NetGuardPacketGateTest {
         assertTrue(policy.authorizeTemporarily(app, remote, 5000, true, true, true, true, local))
         val opening = gate.inspect(syn, syn.size)
         assertTrue(opening.opensTcpConnection)
+        assertEquals(1, opening.tcpOpeningSequence)
         assertEquals(NetGuardTransportTuple(local, remote), checkNotNull(opening.flow).tuple)
 
         val ack = syn.copyOf().apply { this[33] = 0x10 }
