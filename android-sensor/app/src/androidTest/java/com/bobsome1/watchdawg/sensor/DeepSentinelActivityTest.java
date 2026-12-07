@@ -1494,6 +1494,14 @@ public final class DeepSentinelActivityTest
             awaitDashboardText(activity, "Android reports app available");
             assertFalse(policies.isPackageSuspended(admin, peer));
             verifyDialer.run();
+            int previousRecords = DeepSentinelEvidence.INSTANCE.history(activity).size();
+            tapDashboardButton(activity, "Record containment state");
+            await("BlackBox must record the owner-requested observation",
+                    () -> DeepSentinelEvidence.INSTANCE.history(activity).size() == previousRecords + 1);
+            DeepSentinelEvidence.Record observation = DeepSentinelEvidence.INSTANCE.history(activity).get(previousRecords);
+            assertEquals(DeepSentinelEvidence.ContainmentObservation.AVAILABLE, observation.getContainment());
+            assertEquals("available", observation.fields().get("managed_containment"));
+            assertFalse(observation.fields().containsValue(peer));
         } finally {
             if (policies.isPackageSuspended(admin, peer)) {
                 assertEquals(0, policies.setPackagesSuspended(admin, new String[]{peer}, false).length);

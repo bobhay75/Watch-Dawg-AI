@@ -6,7 +6,8 @@ import { pathToFileURL } from "node:url";
 const maxExportBytes = 128 * 1024;
 const fingerprint = /^[0-9a-f]{64}$/;
 const genesis = "0".repeat(64);
-const format = "watchdawg.deep-sentinel.posture.v1";
+const postureFormat = "watchdawg.deep-sentinel.posture.v1";
+const containmentFormat = "watchdawg.deep-sentinel.posture.v2";
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 function requireEvidence(condition, message) {
@@ -42,7 +43,8 @@ export function verifyPostureExport(json, expectedKeyId, checkpoint) {
   requireEvidence(verify("sha256", payload, signer, base64(envelope.signature)), "Invalid evidence signature");
 
   const decoded = JSON.parse(payload);
-  requireEvidence(decoded?.format === format && Array.isArray(decoded.records) &&
+  const format = decoded?.format;
+  requireEvidence((format === postureFormat || format === containmentFormat) && Array.isArray(decoded.records) &&
     decoded.records.length >= 1 && decoded.records.length <= 128, "Unsupported evidence format");
   const records = decoded.records;
   let previous;
@@ -51,7 +53,10 @@ export function verifyPostureExport(json, expectedKeyId, checkpoint) {
       "Invalid evidence record");
     const { sequence, recorded_at_ms, policy_version, credential_configured,
       accessibility_services, device_admins, previous_hash, hash } = record;
-    requireEvidence(Object.keys(record).length === 8 &&
+    const hasContainment = Object.hasOwn(record, "managed_containment");
+    requireEvidence(Object.keys(record).length === (hasContainment ? 9 : 8) &&
+      (!hasContainment || (format === containmentFormat &&
+        ["available", "suspended"].includes(record.managed_containment))) &&
       Number.isSafeInteger(sequence) && sequence >= 1 &&
       Number.isSafeInteger(recorded_at_ms) && recorded_at_ms > 0 &&
       policy_version === 1 && typeof credential_configured === "boolean" &&

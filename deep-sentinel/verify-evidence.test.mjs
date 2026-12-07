@@ -18,13 +18,14 @@ const fields = {
 };
 
 function record(values) {
-  const { accessibility_services, credential_configured, device_admins, ...rest } = values;
-  return { accessibility_services, credential_configured, device_admins,
-    hash: sha256(JSON.stringify(values)), ...rest };
+  const canonical = (item) => Object.fromEntries(Object.entries(item).sort(([first], [second]) =>
+    first < second ? -1 : first > second ? 1 : 0));
+  const hash = sha256(JSON.stringify(canonical(values)));
+  return canonical({ ...values, hash });
 }
 
-function envelope(records) {
-  const payload = Buffer.from(JSON.stringify({ format: "watchdawg.deep-sentinel.posture.v1", records }));
+function envelope(records, format = "watchdawg.deep-sentinel.posture.v1") {
+  const payload = Buffer.from(JSON.stringify({ format, records }));
   return {
     algorithm: "SHA256withECDSA",
     key_id: keyId,
@@ -71,4 +72,16 @@ test("requires a signed export to extend an independently saved checkpoint", () 
   assert.throws(() => verifyAfter([third], { sequence: 1, hash: first.hash }), /gap/);
   assert.throws(() => verifyAfter([third], { sequence: 2, hash: "a".repeat(64) }), /does not link/);
   assert.throws(() => verifyAfter([third], { sequence: -1, hash: first.hash }), /Invalid evidence checkpoint/);
+});
+
+test("verifies a redacted Managed containment observation linked to legacy posture", () => {
+  const first = record(fields);
+  const suspended = record({ ...fields, previous_hash: first.hash, sequence: 2, managed_containment: "suspended" });
+  const format = "watchdawg.deep-sentinel.posture.v2";
+  assert.equal(verifyPostureExport(JSON.stringify(envelope([first, suspended], format)), keyId).lastHash,
+    suspended.hash);
+  assert.throws(() => verifyPostureExport(JSON.stringify(envelope([first, suspended])), keyId), /Invalid evidence record/);
+  const withPrivateLabel = record({ ...fields, managed_containment: "package-name.example" });
+  assert.throws(() => verifyPostureExport(JSON.stringify(envelope([withPrivateLabel], format)), keyId),
+    /Invalid evidence record/);
 });

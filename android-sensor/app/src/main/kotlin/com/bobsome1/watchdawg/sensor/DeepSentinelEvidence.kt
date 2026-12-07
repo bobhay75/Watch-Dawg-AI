@@ -41,6 +41,11 @@ internal object DeepSentinelEvidence {
         fun fields() = mapOf("boot_count" to bootCount, "elapsed_ms" to elapsedMillis)
     }
 
+    enum class ContainmentObservation(val value: String, val label: String) {
+        SUSPENDED("suspended", "Android reported the selected app suspended"),
+        AVAILABLE("available", "Android reported the selected app available"),
+    }
+
     data class Record(
         val sequence: Long,
         val recordedAtMillis: Long,
@@ -48,6 +53,7 @@ internal object DeepSentinelEvidence {
         val posture: Posture,
         val previousHash: String,
         val captureClock: CaptureClock? = null,
+        val containment: ContainmentObservation? = null,
     ) {
         fun fields() = mapOf(
             "sequence" to sequence,
@@ -57,15 +63,16 @@ internal object DeepSentinelEvidence {
             "accessibility_services" to posture.accessibilityServices,
             "device_admins" to posture.deviceAdmins,
             "previous_hash" to previousHash,
-        )
+        ) + containment?.let { mapOf("managed_containment" to it.value) }.orEmpty()
 
         fun hash() = DeviceIdentity.sha256Hex(CanonicalJson.encode(fields()).toByteArray())
     }
 
     private data class Journal(val records: List<Record>, val retention: Int)
 
+    @JvmOverloads
     @Synchronized
-    fun append(context: Context, posture: Posture): Record {
+    fun append(context: Context, posture: Posture, containment: ContainmentObservation? = null): Record {
         val journal = read(context)
         val records = journal.records
         val last = records.lastOrNull()
@@ -81,6 +88,7 @@ internal object DeepSentinelEvidence {
             posture,
             last?.hash() ?: "0".repeat(64),
             if (bootCount >= 0) CaptureClock(bootCount, SystemClock.elapsedRealtime()) else null,
+            containment,
         )
         write(file(context), journal.copy(records = (records + record).takeLast(journal.retention)))
         return record
@@ -110,7 +118,10 @@ internal object DeepSentinelEvidence {
         val records = read(context).records
         if (records.isEmpty()) return null
         val payload = CanonicalJson.encode(
-            mapOf("format" to format, "records" to records.map { it.fields() + ("hash" to it.hash()) })
+            mapOf(
+                "format" to if (records.any { it.containment != null }) "watchdawg.deep-sentinel.posture.v2" else format,
+                "records" to records.map { it.fields() + ("hash" to it.hash()) },
+            )
         ).toByteArray()
         return CanonicalJson.encode(
             mapOf(
@@ -171,6 +182,10 @@ internal object DeepSentinelEvidence {
             json.getString("previous_hash"),
             if (json.has("boot_count") || json.has("elapsed_ms")) {
                 CaptureClock(json.getInt("boot_count"), json.getLong("elapsed_ms"))
+            } else null,
+            if (json.has("managed_containment")) {
+                val value = json.getString("managed_containment")
+                ContainmentObservation.entries.single { it.value == value }
             } else null,
         )
         require(record.hash() == json.getString("hash"))

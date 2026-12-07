@@ -40,6 +40,12 @@ observations stay in memory and are excluded from evidence storage and exports.
 
 BlackBox adds an entry when you choose **Record current posture**. The entry includes its sequence, device timestamp, policy version, whether a device credential is configured, and counts of enabled accessibility services and active device administrators. The journal is encrypted with an Android Keystore-backed key and lives in the app's no-backup storage.
 
+The enrolled Managed preview can also record the selected app’s current
+suspension state when you choose **Record containment state**. The entry contains
+Android’s available or suspended result alongside the posture counts. The
+entry and signed export omit the app name, package identifier, UID, signing
+fingerprints, and app contents.
+
 Retention defaults to 32 records. You can choose 16, 32, or 128. When the journal exceeds the limit, it drops the oldest records. Reducing retention can permanently remove older records. Export first if you need to preserve them.
 
 ## Exporting and removing evidence

@@ -1077,6 +1077,18 @@ class DeepSentinelActivity : Activity() {
             } else {
                 content.line("Suspension unavailable · Android reports an excluded role or role information is unavailable.")
             }
+            content.button("Record containment state") {
+                val session = authorizedDashboardLease() ?: return@button
+                runDashboardTask({
+                    val observed = managedPolicies.readContainment(name)
+                    check(observed.target == policy.target) { "The selected app identity changed" }
+                    val posture = readPosture()
+                    val state = if (observed.suspended) DeepSentinelEvidence.ContainmentObservation.SUSPENDED
+                        else DeepSentinelEvidence.ContainmentObservation.AVAILABLE
+                    check(authorizedDashboardLease() === session)
+                    DeepSentinelEvidence.append(applicationContext, posture, state)
+                }) { showMessage("Recorded containment observation ${it.sequence}") }
+            }
             content.button("Review another app") { showManagedContainmentLookup() }
         }
     }
@@ -1895,7 +1907,8 @@ class DeepSentinelActivity : Activity() {
             }.orEmpty()
             "#${record.sequence} · ${Instant.ofEpochMilli(record.recordedAtMillis)}\n" +
                 "Credential $credential · ${posture.accessibilityServices} accessibility services · " +
-                "${posture.deviceAdmins} administrators" + review
+                "${posture.deviceAdmins} administrators" +
+                record.containment?.let { "\n${it.label}" }.orEmpty() + review
         }
         val dialog = AlertDialog.Builder(this)
             .setTitle("Recent verified evidence")
