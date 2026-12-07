@@ -846,6 +846,7 @@ public final class DeepSentinelActivityTest
             authenticateDashboard(activity, ui);
             tapDashboardButton(activity, "Review network activity");
             tapDashboardButton(activity, "Review NetGuard policy signer");
+            awaitDashboardText(activity, "Review signer enrollment");
             KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
             generator.initialize(new ECGenParameterSpec("secp256r1"));
             KeyPair keys = generator.generateKeyPair();
