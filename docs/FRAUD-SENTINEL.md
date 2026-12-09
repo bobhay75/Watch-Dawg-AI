@@ -63,3 +63,26 @@ award obligations and settled payments are fundamentally different datasets.
 A full case requires authoritative transactions/invoices or investigative records,
 source authentication, attribution controls, program-specific legal screening,
 private evidence handling, and human authorization before any submission.
+
+## Transaction history cross-check (experimental)
+
+USAspending offers a documented `POST /api/v2/transactions/` endpoint for
+transaction history of one award, including obligation changes and modifications.
+See https://api.usaspending.gov/docs/endpoints.
+
+Run one bounded review:
+
+```bash
+python -m fraud_sentinel.transactions --start 2026-10-01 --end 2026-11-30 \
+  --awards 3 --transactions 10 --output /tmp/award-transactions.json
+python -m unittest discover -s tests -p test_fraud_transactions.py -v
+```
+
+The importer first obtains a small award sample, then queries each award's
+history. It preserves record and response SHA-256 hashes, reports incomplete
+pagination, and flags repeated transaction IDs **only as a data-quality issue**.
+
+**Critical:** federal action obligations are not actual disbursements, settled
+payments or duplicate invoices. An amendment, decrease, or repeated identifier
+cannot establish fraud. No award is labeled fraudulent and no reward is claimed.
+Do not publish suspected-party accusations or submit findings automatically.
