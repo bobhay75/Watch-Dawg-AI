@@ -42,6 +42,21 @@ jobs:
         run: |
           set -euo pipefail
           cargo +1.98.1 test -p lightway-core --lib --locked -- --test-threads=2
+      - name: Verify real session replay and corruption rejection (Unix sockets only)
+        working-directory: /tmp/lightway
+        run: |
+          set -euo pipefail
+          cargo +1.98.1 test -p lightway-core --test connection --locked client_ignores_session_id_of_replayed_or_corrupted_packets -- --exact --nocapture
+      - name: Verify idle session rotation acknowledgement (Unix sockets only)
+        working-directory: /tmp/lightway
+        run: |
+          set -euo pipefail
+          cargo +1.98.1 test -p lightway-core --test connection --locked idle_client_acknowledges_session_id_rotation_with_its_pong -- --exact --nocapture
+      - name: Verify valid versioned-token handshake (Unix sockets only)
+        working-directory: /tmp/lightway
+        run: |
+          set -euo pipefail
+          cargo +1.98.1 test -p lightway-core --test connection --locked test_datagram_connection_versioned_token -- --exact --nocapture
       - name: Upload non-sensitive revision record
         if: always()
         uses: actions/upload-artifact@v4
