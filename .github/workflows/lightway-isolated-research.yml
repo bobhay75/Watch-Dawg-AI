@@ -1,0 +1,49 @@
+name: Lightway isolated research baseline
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/lightway-isolated-research.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lightway-local-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: never
+      RUST_BACKTRACE: "1"
+    steps:
+      - name: Checkout Watch-Dawg (no credentials)
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare isolated toolchain
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake clang libclang-dev pkg-config libssl-dev
+          rustup toolchain install 1.98.1 --profile minimal
+      - name: Clone public Lightway source and record revision
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/expressvpn/lightway.git /tmp/lightway
+          cd /tmp/lightway
+          git rev-parse HEAD | tee "$GITHUB_WORKSPACE/lightway-tested-revision.txt"
+          git status --short
+      - name: Run upstream unit test baseline (no network targets)
+        working-directory: /tmp/lightway
+        run: |
+          set -euo pipefail
+          cargo +1.98.1 test -p lightway-core --lib --locked -- --test-threads=2
+      - name: Upload non-sensitive revision record
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lightway-tested-revision
+          path: lightway-tested-revision.txt
+          if-no-files-found: ignore
+          retention-days: 7
