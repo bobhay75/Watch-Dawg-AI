@@ -38,3 +38,42 @@ Next gates before any production monitoring: approved public feed adapters, sour
 licensing and rate limits, deduplication, signed receipts, historical backtesting,
 false-positive measurement, review workflow, and an explicitly authorized scheduler.
 No polling, notifications or production deployment are included in this change.
+
+## Public feed ingestion (experimental, one-shot)
+
+The added collector reads documented HTTPS APIs from [Power Out Map](https://poweroutmap.com/api/)
+and [IODA at Georgia Tech](https://api.ioda.inetintel.cc.gatech.edu/v2/).
+Run:
+
+```bash
+python3 -m sentinel.public_feeds --state MO --output /tmp/watch-dawg-public-feeds.json
+python3 -m unittest discover -s tests -p 'test_public_feeds.py' -v
+```
+
+The collector retrieves a **single** current reading, never schedules background work,
+and never sends alerts. Its output includes source URLs, collection timestamp, any
+source errors, normalized evidence receipts, correlations and competing hypotheses.
+A failed feed is reported as **incomplete**, not zero outages.
+
+The Power Out Map state endpoint is used only when the measurement is recent, at
+least 10,000 customers are out, and the share is at least 2%. These are tentative
+filter thresholds, not evidence of sabotage. Credit Power Out Map in any public
+display, link to the provider, and observe their API rate limits. Power Out Map is
+not an official utility outage notice; source coverage may be incomplete.
+
+IODA alert schemas and geographic codes need confirmation against the **live API**
+before relying on its normalized output. This adapter deliberately rejects unknown
+payloads and country-level alarms rather than infer state-level geography. Both
+collectors mark `independent=false` until an operator has verified source independence.
+Consequently, this collector intentionally does **not** autonomously issue a
+correlated disruption finding.
+
+Cloudflare Radar requires a Radar-read API token, so it is not yet connected.
+No API credential should be committed. Real-world ingestion, scheduled polling,
+calibrated baselines, geographic normalization, provenance verification and delivery
+of notifications remain separate acceptance gates.
+
+Relevant documentation:
+- Power Out Map: https://poweroutmap.com/api/
+- IODA: https://api.ioda.inetintel.cc.gatech.edu/v2/
+- Cloudflare Radar: https://developers.cloudflare.com/radar/get-started/first-request/
