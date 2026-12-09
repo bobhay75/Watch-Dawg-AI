@@ -15,10 +15,13 @@ runs:
       env:
         SCAN_IMAGE: ${{ inputs.image }}
         REQUIRE_PYTHON: ${{ inputs.python-packages }}
+      id: trivy_scan
       run: |
         set -euo pipefail
         umask 077
         tool_dir=$(mktemp -d "$RUNNER_TEMP/watchdawg-trivy.XXXXXXXX")
+        echo "report_path=$tool_dir/full-report.json" >> "$GITHUB_OUTPUT"
+        echo "artifact_name=trivy-$(printf %s "$SCAN_IMAGE" | tr -c '[:alnum:]' '-')-${{ github.run_id }}" >> "$GITHUB_OUTPUT"
         curl --fail --location --retry 2 --connect-timeout 10 --max-time 180 \
           https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_Linux-64bit.tar.gz \
           -o "$tool_dir/trivy.tar.gz"
@@ -43,3 +46,11 @@ runs:
         python scripts/check_image_vulnerabilities.py "${args[@]}" \
           --report "$tool_dir/full-report.json" \
           --expected-image "$SCAN_IMAGE" --expected-id "$expected_id"
+    - name: Preserve full vulnerability evidence (short retention)
+      if: always() && steps.trivy_scan.outputs.report_path != ''
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ steps.trivy_scan.outputs.artifact_name }}
+        path: ${{ steps.trivy_scan.outputs.report_path }}
+        if-no-files-found: warn
+        retention-days: 3
