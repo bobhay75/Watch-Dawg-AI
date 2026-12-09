@@ -83,3 +83,31 @@ def assess(correlation: dict[str, Any]) -> dict[str, Any]:
         "policy": "Separate observations, hypotheses and conclusions; do not invent evidence.",
         "assessments": assessments,
     }
+
+
+def main():
+    """Run both offline stages from a collector-supplied JSON observation file."""
+    import argparse
+    import json
+    from pathlib import Path
+    from .independent_signals import analyze
+
+    parser = argparse.ArgumentParser(description="Review independent signal hypotheses")
+    parser.add_argument("observations", type=Path)
+    parser.add_argument("--output", type=Path)
+    args = parser.parse_args()
+    observations = json.loads(args.observations.read_text(encoding="utf-8"))
+    correlation = analyze(observations)
+    result = {
+        "correlation": correlation,
+        "hypothesis_assessment": assess(correlation),
+    }
+    rendered = json.dumps(result, indent=2, ensure_ascii=False) + "\n"
+    if args.output:
+        args.output.write_text(rendered, encoding="utf-8")
+    else:
+        print(rendered, end="")
+
+
+if __name__ == "__main__":
+    main()
