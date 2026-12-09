@@ -339,7 +339,7 @@ async fn elite_post_online_revocation_is_enforced_by_host() {
     assert_eq!(server.session_id(), id);
     assert!(inside_rx.try_recv().is_err(), "post-revocation tunnel data");
     drop(server);
-    srv.abort();
+    // The simulated host read-loop was already stopped and joined.
 }
 '''
 test_file.write_text(s)
