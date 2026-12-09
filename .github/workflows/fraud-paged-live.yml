@@ -33,6 +33,11 @@ jobs:
           print("Complete histories:",sum(c["history_complete"] for c in r["review_cases"]))
           print("Source quality review flags:",sum(len(c["source_quality_issues"]) for c in r["review_cases"]))
           print("Failure count:",len(r["failures"]))
+          for item in r["review_cases"]:
+              print("Award ID:",item["award_id"])
+              print("Recipient:",item["recipient"])
+              print("Agency:",item["agency"])
+              print("Source:",item["award_source_url"])
           assert r["automatic_submission"] is False
           assert r["allegations"] == []
           assert all(c["reward_alignment"]["status"]=="not_established" for c in r["review_cases"])
