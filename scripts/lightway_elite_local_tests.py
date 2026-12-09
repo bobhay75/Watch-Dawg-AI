@@ -237,6 +237,17 @@ auth = auth.replace("impl TestAuth {\n", """impl TestAuth {
 auth_file.write_text(auth)
 
 s += r'''
+
+fn host_disconnect_if_auth_expired(
+    connection: &mut Connection<ConnectionTicker>,
+) -> ConnectionResult<bool> {
+    if connection.authentication_expired()? {
+        connection.disconnect()?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
 #[tokio::test]
 async fn elite_post_online_revocation_is_enforced_by_host() {
     // Two real local DTLS endpoints. The host detects expiry and disconnects.
@@ -282,12 +293,13 @@ async fn elite_post_online_revocation_is_enforced_by_host() {
         }
     }).await.expect("authenticated connection never reached online");
     assert_eq!(server_conn.lock().unwrap().authentication_expired().unwrap(), false);
+    assert!(!host_disconnect_if_auth_expired(&mut server_conn.lock().unwrap()).unwrap(), "valid session unexpectedly disconnected");
     auth.revoke();
     let mut server = server_conn.lock().unwrap();
     assert!(server.authentication_expired().unwrap(), "revocation not reported");
     // Expiration is a query; the host must explicitly enforce it.
     assert_eq!(server.state(), State::Online, "unexpected automatic revocation");
-    server.disconnect().unwrap();
+    assert!(host_disconnect_if_auth_expired(&mut server).unwrap(), "host failed to enforce revocation");
     assert_eq!(server.state(), State::Disconnected);
     let id = server.session_id();
     let mut late = BytesMut::from(&[0u8; 32][..]);
