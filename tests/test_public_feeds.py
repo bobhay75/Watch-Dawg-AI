@@ -42,6 +42,8 @@ class PublicFeedTests(unittest.TestCase):
             return POWER if "poweroutmap" in url else IODA
         report = collect("MO", now=NOW, fetcher=fake)
         self.assertEqual(report["status"], "collected_unverified")
+        self.assertEqual(report["verification"]["incident_status"], "needs_independent_corroboration")
+        self.assertEqual(report["verification"]["feed_checks"]["power"]["status"], "response_validated")
         self.assertEqual(report["correlation"]["observation_count"], 2)
         self.assertEqual(report["correlation"]["review_candidates"], [])
 
@@ -53,6 +55,23 @@ class PublicFeedTests(unittest.TestCase):
         report = collect("MO", now=NOW, fetcher=fake)
         self.assertEqual(report["status"], "incomplete")
         self.assertIn("internet", report["source_failures"])
+        self.assertEqual(report["verification"]["incident_status"], "incomplete")
+        self.assertIsNone(report["verification"]["feed_checks"]["internet"]["matching_observations"])
+
+    def test_other_states_and_below_threshold_do_not_confirm_an_incident(self):
+        power = {**POWER, "data": {**POWER["data"], "customers_out": 10}}
+        alert = IODA["data"]["alerts"][0]
+        ioda = {"data": [{**alert, "entity": {**alert["entity"], "code": "AR"}}]}
+        report = collect("MO", now=NOW, fetcher=lambda url: power if "poweroutmap" in url else ioda)
+        self.assertEqual(report["verification"]["incident_status"], "no_matching_observations")
+        self.assertEqual(report["correlation"]["observation_count"], 0)
+
+    def test_full_global_result_page_marks_coverage_incomplete(self):
+        ioda = {"data": IODA["data"]["alerts"] * 100}
+        report = collect("MO", now=NOW, fetcher=lambda url: POWER if "poweroutmap" in url else ioda)
+        self.assertEqual(report["verification"]["incident_status"], "incomplete")
+        self.assertEqual(report["verification"]["feed_checks"]["internet"]["status"], "coverage_incomplete")
+        self.assertEqual(report["correlation"]["observation_count"], 101)
 
     def test_disallow_unapproved_hosts(self):
         with self.assertRaisesRegex(ValueError, "unapproved"):
