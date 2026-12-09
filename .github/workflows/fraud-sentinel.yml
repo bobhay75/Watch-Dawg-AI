@@ -7,6 +7,7 @@ on:
       - 'tests/test_fraud_sentinel.py'
       - 'tests/test_fraud_usaspending.py'
       - 'tests/test_fraud_transactions.py'
+      - 'tests/test_fraud_paged_review.py'
       - '.github/workflows/fraud-sentinel.yml'
   push:
     branches: [fraud-sentinel-reward-alignment-v1]
@@ -15,6 +16,7 @@ on:
       - 'tests/test_fraud_sentinel.py'
       - 'tests/test_fraud_usaspending.py'
       - 'tests/test_fraud_transactions.py'
+      - 'tests/test_fraud_paged_review.py'
       - '.github/workflows/fraud-sentinel.yml'
 
 permissions:
@@ -30,9 +32,9 @@ jobs:
         with:
           python-version: '3.12'
       - name: Compile
-        run: python -m py_compile fraud_sentinel/core.py fraud_sentinel/usaspending.py fraud_sentinel/transactions.py
+        run: python -m py_compile fraud_sentinel/core.py fraud_sentinel/usaspending.py fraud_sentinel/transactions.py fraud_sentinel/paged_review.py
       - name: Test
-        run: python -m unittest discover -s tests -p 'test_fraud_sentinel.py' -v && python -m unittest discover -s tests -p 'test_fraud_usaspending.py' -v && python -m unittest discover -s tests -p 'test_fraud_transactions.py' -v
+        run: python -m unittest discover -s tests -p 'test_fraud_sentinel.py' -v && python -m unittest discover -s tests -p 'test_fraud_usaspending.py' -v && python -m unittest discover -s tests -p 'test_fraud_transactions.py' -v && python -m unittest discover -s tests -p 'test_fraud_paged_review.py' -v
       - name: Run demonstrator
         run: |
           python -m fraud_sentinel.core fraud_sentinel/examples/fictional-duplicate.json --output /tmp/fraud-review.json
