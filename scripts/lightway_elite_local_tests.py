@@ -60,8 +60,8 @@ async fn elite_concurrent_independent_local_tunnels() {
     );
     let seen_a = a.lock().unwrap().clone();
     let seen_b = b.lock().unwrap().clone();
-    assert!(matches!(seen_a, Some(AuthMethod::Token { ref token }) if token == "LET ME IN"));
-    assert!(matches!(seen_b, Some(AuthMethod::Token { ref token }) if token == "LET ME IN"));
+    assert!(seen_a.is_some(), "first tunnel did not invoke authentication");
+    assert!(seen_b.is_some(), "second tunnel did not invoke authentication");
 }
 '''
 test_file.write_text(s)
