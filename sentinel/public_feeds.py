@@ -62,7 +62,7 @@ def power_observations(payload, state, *, now, minimum_out=10000, minimum_share=
     }]
 
 
-def ioda_observations(payload, *, now):
+def ioda_observations(payload, *, now, state=None):
     """Accept only explicitly geocoded US-state alerts; reject uncertain schemas."""
     rows = payload.get("data")
     if isinstance(rows, dict):
@@ -76,6 +76,8 @@ def ioda_observations(payload, *, now):
         entity = row["entity"]
         code = str(entity.get("code", "")).upper()
         if str(entity.get("type", "")).lower() not in {"region", "state"} or code not in STATES or str(entity.get("country", "")).upper() != "US":
+            continue
+        if state is not None and code != state:
             continue
         stamp = row.get("time", row.get("timestamp"))
         try:
@@ -105,22 +107,45 @@ def collect(state="MO", *, now=None, fetcher=fetch_json):
         "power": f"https://poweroutmap.com/api/v1/outages/states/{state}",
         "internet": "https://api.ioda.inetintel.cc.gatech.edu/v2/outages/alerts?" + urlencode({"from": start, "until": end, "limit": 100}),
     }
-    observations, failures = [], {}
+    observations, failures, checks = [], {}, {}
     for key, url in urls.items():
         try:
             payload = fetcher(url)
-            records = power_observations(payload, state, now=now) if key == "power" else ioda_observations(payload, now=now)
+            if key == "power":
+                records = power_observations(payload, state, now=now)
+            else:
+                records = ioda_observations(payload, now=now, state=state)
+                rows = payload["data"]
+                if isinstance(rows, dict):
+                    rows = rows["alerts"]
+                # The global query may omit Missouri results once the page fills.
+                # Preserve the in-scope records while flagging incomplete coverage.
+                if len(rows) >= 100:
+                    failures[key] = "IODA alert query reached its result limit"
             observations.extend(records)
+            checks[key] = {
+                "status": "coverage_incomplete" if key in failures else "response_validated",
+                "matching_observations": len(records),
+            }
         except (ValueError, RuntimeError, TypeError, KeyError, OSError, json.JSONDecodeError) as exc:
             failures[key] = f"{type(exc).__name__}: {exc}"
+            checks[key] = {"status": "unavailable_or_invalid", "matching_observations": None}
     correlation = analyze(observations)
     return {
         "schema": "watch-dawg-public-feed-report-v1",
         "collected_at_utc": now.isoformat(), "region": state,
         "status": "incomplete" if failures else "collected_unverified",
         "sources": urls, "source_failures": failures,
+        "verification": {
+            "feed_checks": checks,
+            "incident_status": (
+                "incomplete" if failures else
+                "needs_independent_corroboration" if observations else
+                "no_matching_observations"
+            ),
+        },
         "correlation": correlation, "hypothesis_assessment": assess(correlation),
-        "limitations": "No live-source schema or provenance authentication is established by mocked tests. Source independence must be verified by a human; no automated security conclusions.",
+        "limitations": "Feed checks validate responses within the configured coverage and thresholds. Empty results do not establish that no outages occurred. Incident confirmation requires independent evidence for the same report.",
     }
 
 
