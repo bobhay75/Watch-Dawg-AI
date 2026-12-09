@@ -5,8 +5,10 @@ on:
     paths:
       - 'sentinel/independent_signals.py'
       - 'sentinel/hypothesis_assessor.py'
+      - 'sentinel/public_feeds.py'
       - 'tests/test_independent_signals.py'
       - 'tests/test_hypothesis_assessor.py'
+      - 'tests/test_public_feeds.py'
       - '.github/workflows/independent-signals.yml'
   push:
     branches:
@@ -14,8 +16,10 @@ on:
     paths:
       - 'sentinel/independent_signals.py'
       - 'sentinel/hypothesis_assessor.py'
+      - 'sentinel/public_feeds.py'
       - 'tests/test_independent_signals.py'
       - 'tests/test_hypothesis_assessor.py'
+      - 'tests/test_public_feeds.py'
 
 permissions:
   contents: read
@@ -30,6 +34,6 @@ jobs:
         with:
           python-version: '3.12'
       - name: Compile modules
-        run: python -m py_compile sentinel/independent_signals.py sentinel/hypothesis_assessor.py
+        run: python -m py_compile sentinel/independent_signals.py sentinel/hypothesis_assessor.py sentinel/public_feeds.py
       - name: Run isolated tests
-        run: python -m unittest discover -s tests -p 'test_independent_signals.py' -v && python -m unittest discover -s tests -p 'test_hypothesis_assessor.py' -v
+        run: python -m unittest discover -s tests -p 'test_independent_signals.py' -v && python -m unittest discover -s tests -p 'test_hypothesis_assessor.py' -v && python -m unittest discover -s tests -p 'test_public_feeds.py' -v
