@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/lightway-isolated-research.yml
+      - scripts/lightway_security_invariants.py
   workflow_dispatch:
 
 permissions:
@@ -34,6 +35,8 @@ jobs:
           cd /tmp/lightway
           git rev-parse HEAD | tee "$GITHUB_WORKSPACE/lightway-tested-revision.txt"
           git status --short
+      - name: Check offline authentication and session invariants
+        run: python3 scripts/lightway_security_invariants.py /tmp/lightway
       - name: Run upstream unit test baseline (no network targets)
         working-directory: /tmp/lightway
         run: |
