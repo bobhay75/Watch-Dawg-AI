@@ -1,0 +1,100 @@
+name: Lightway isolated research baseline
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/lightway-isolated-research.yml
+      - scripts/lightway_security_invariants.py
+      - scripts/lightway_elite_local_tests.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lightway-local-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: never
+      RUST_BACKTRACE: "1"
+    steps:
+      - name: Checkout Watch-Dawg (no credentials)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Prepare isolated toolchain
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake clang libclang-dev pkg-config libssl-dev
+          rustup toolchain install 1.98.1 --profile minimal
+      - name: Clone public Lightway source and record revision
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/expressvpn/lightway.git /tmp/lightway
+          cd /tmp/lightway
+          git rev-parse HEAD | tee "$GITHUB_WORKSPACE/lightway-tested-revision.txt"
+          git status --short
+      - name: Check offline authentication and session invariants
+        run: python3 scripts/lightway_security_invariants.py /tmp/lightway
+      - name: Run upstream unit test baseline (no network targets)
+        working-directory: /tmp/lightway
+        run: |
+          set -euo pipefail
+          cargo +1.98.1 test -p lightway-core --lib --locked -- --test-threads=2
+      - name: Verify real session replay and corruption rejection (Unix sockets only)
+        working-directory: /tmp/lightway
+        run: |
+          set -euo pipefail
+          cargo +1.98.1 test -p lightway-core --test connection --locked client_ignores_session_id_of_replayed_or_corrupted_packets -- --exact --nocapture
+      - name: Verify idle session rotation acknowledgement (Unix sockets only)
+        working-directory: /tmp/lightway
+        run: |
+          set -euo pipefail
+          cargo +1.98.1 test -p lightway-core --test connection --locked idle_client_acknowledges_session_id_rotation_with_its_pong -- --exact --nocapture
+      - name: Verify valid versioned-token handshake (Unix sockets only)
+        working-directory: /tmp/lightway
+        run: |
+          set -euo pipefail
+          cargo +1.98.1 test -p lightway-core --test connection --locked test_datagram_connection_versioned_token -- --exact --nocapture
+      - name: Install strict synthetic authentication and concurrent tunnel probes
+        run: python3 scripts/lightway_elite_local_tests.py /tmp/lightway
+      - name: Test strict rejection of invalid credentials (synthetic auth)
+        working-directory: /tmp/lightway
+        run: |
+          set -euo pipefail
+          cargo +1.98.1 test -p lightway-core --test connection --locked elite_strict_token_authorization_rejects_bad_inputs -- --exact --nocapture
+      - name: Test two concurrent independent authenticated tunnels
+        working-directory: /tmp/lightway
+        run: |
+          set -euo pipefail
+          cargo +1.98.1 test -p lightway-core --test connection --locked elite_concurrent_independent_local_tunnels -- --exact --nocapture
+      - name: Test encrypted packet rejection across two independent sessions
+        working-directory: /tmp/lightway
+        run: |
+          set -euo pipefail
+          cargo +1.98.1 test -p lightway-core --test connection --locked elite_cross_session_ciphertext_rejected -- --exact --nocapture
+      - name: Simulate failure then attempt late data injection
+        working-directory: /tmp/lightway
+        run: |
+          set -euo pipefail
+          cargo +1.98.1 test -p lightway-core --test connection --locked elite_failure_disconnect_denies_late_inside_and_outside_data -- --exact --nocapture
+      - name: Attempt repeated disconnect and stale connection tick
+        working-directory: /tmp/lightway
+        run: |
+          set -euo pipefail
+          cargo +1.98.1 test -p lightway-core --test connection --locked elite_failure_repeated_disconnect_cannot_reopen_session -- --exact --nocapture
+      - name: Test live-session revocation with explicit host enforcement
+        working-directory: /tmp/lightway
+        run: |
+          set -euo pipefail
+          cargo +1.98.1 test -p lightway-core --test connection --locked elite_post_online_revocation_is_enforced_by_host -- --exact --nocapture
+      - name: Upload non-sensitive revision record
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: lightway-tested-revision
+          path: lightway-tested-revision.txt
+          if-no-files-found: ignore
+          retention-days: 7
