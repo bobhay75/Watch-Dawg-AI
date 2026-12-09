@@ -75,6 +75,16 @@ jobs:
         run: |
           set -euo pipefail
           cargo +1.98.1 test -p lightway-core --test connection --locked elite_cross_session_ciphertext_rejected -- --exact --nocapture
+      - name: Simulate failure then attempt late data injection
+        working-directory: /tmp/lightway
+        run: |
+          set -euo pipefail
+          cargo +1.98.1 test -p lightway-core --test connection --locked elite_failure_disconnect_denies_late_inside_and_outside_data -- --exact --nocapture
+      - name: Attempt repeated disconnect and stale connection tick
+        working-directory: /tmp/lightway
+        run: |
+          set -euo pipefail
+          cargo +1.98.1 test -p lightway-core --test connection --locked elite_failure_repeated_disconnect_cannot_reopen_session -- --exact --nocapture
       - name: Upload non-sensitive revision record
         if: always()
         uses: actions/upload-artifact@v4
