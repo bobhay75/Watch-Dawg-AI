@@ -35,3 +35,31 @@ The model does not calculate speculative reward amounts.
 - Private encrypted case storage and explicit human approval for any disclosure.
 
 Do not share confidential, privileged or personal third-party records without authority.
+
+## Verified live federal award feed (read-only MVP)
+
+```bash
+python -m fraud_sentinel.usaspending --start 2026-10-01 --end 2026-11-30 --limit 5 --output /tmp/awards.json
+python -m unittest discover -s tests -p 'test_fraud_usaspending.py' -v
+```
+
+The importer sends a single bounded POST to the official
+[USAspending Spending by Award API](https://api.usaspending.gov/api/v2/search/spending_by_award/).
+The contract award search retrieves no more than 25 items per request; the
+example fetches five. Result entries include award IDs, recipient, agency,
+amount, modification date, official source link and SHA-256 content fingerprints.
+The report explicitly identifies awards as **not settled payments** and does
+not generate fraud accusations, eligibility findings, or submissions.
+A `has_more` flag is included; additional pages are not automatically scraped.
+
+GitHub live acceptance run:
+https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/48195728599
+
+**Limitations:** This first live test samples only five contract award records
+from the selected interval. Award amounts are not evidence of duplicate invoices
+or fraud, and public data alone often cannot establish reward eligibility.
+Current importer output is not wired to the duplicate-payment detector because
+award obligations and settled payments are fundamentally different datasets.
+A full case requires authoritative transactions/invoices or investigative records,
+source authentication, attribution controls, program-specific legal screening,
+private evidence handling, and human authorization before any submission.
