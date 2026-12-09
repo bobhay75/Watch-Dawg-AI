@@ -259,7 +259,7 @@ async fn elite_post_online_revocation_is_enforced_by_host() {
     let auth = Arc::new(TestAuth::default());
     let pki = TestPki::get_valid(2, RsaKeySize::_2048);
     let (cert, key) = pki.server_secrets();
-    let srv = tokio::spawn(server(server_sock, TestServerConfig {
+    let srv = tokio::spawn(server(server_sock.clone(), TestServerConfig {
         auth: auth.clone(),
         pqc: PQCrypto { server_pqc: false, keyshare: None },
         expresslane: None, conn_out: Some(conn_tx),
@@ -298,6 +298,23 @@ async fn elite_post_online_revocation_is_enforced_by_host() {
     let initial_id = server_conn.lock().unwrap().session_id();
     let live_rotation = server_conn.lock().unwrap().rotate_session_id().unwrap();
     assert_ne!(live_rotation, initial_id, "expected a new pending ID");
+    // Simulate an interrupted host read loop while the client remains online.
+    // Client emits genuine authenticated ciphertext; hold it until recovery.
+    srv.abort();
+    let _ = srv.await;
+    client.lock().unwrap().keepalive().unwrap();
+    let mut buffered_ciphertext = BytesMut::with_capacity(MAX_OUTSIDE_MTU);
+    tokio::time::timeout(std::time::Duration::from_millis(get_test_timeout()), async {
+        loop {
+            server_sock.readable().await.unwrap();
+            match server_sock.try_recv_buf(&mut buffered_ciphertext) {
+                Ok(n) if n > 0 => break,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {},
+                other => panic!("failed to capture locally buffered ciphertext: {other:?}"),
+            }
+        }
+    }).await.expect("no buffered ciphertext during simulated outage");
+    assert!(!buffered_ciphertext.is_empty(), "no recovery payload was captured");
     auth.revoke();
     let mut server = server_conn.lock().unwrap();
     assert!(server.authentication_expired().unwrap(), "revocation not reported");
@@ -314,7 +331,9 @@ async fn elite_post_online_revocation_is_enforced_by_host() {
     assert!(host_disconnect_if_auth_expired(&mut server).is_err(),
         "guard should fail closed on a disconnected session");
     let id = server.session_id();
-    let mut late = BytesMut::from(&[0u8; 32][..]);
+    // Replay genuinely encrypted queued client traffic at the recovery boundary.
+    // Host revoked the session before handing the buffered record to Lightway.
+    let mut late = buffered_ciphertext;
     assert!(matches!(server.outside_data_received(OutsidePacket::Wire(&mut late)),
         Err(ConnectionError::Disconnected)));
     assert_eq!(server.session_id(), id);
