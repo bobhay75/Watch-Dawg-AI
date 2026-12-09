@@ -215,5 +215,89 @@ async fn elite_failure_repeated_disconnect_cannot_reopen_session() {
     assert_eq!(conn.state(), State::Disconnected);
 }
 '''
+# Add revocable authentication state only to this temporary test fixture.
+
+auth = auth_file.read_text()
+# Instrument the disposable test authenticator with a revocable handle.
+# Production Lightway code is not modified.
+assert "pub struct TestAuth {" in auth
+assert "pub struct TestAuthHandle;" in auth
+auth = auth.replace("    last_method: Arc<Mutex<Option<AuthMethod>>>,", """    last_method: Arc<Mutex<Option<AuthMethod>>>,
+    revoked: Arc<std::sync::atomic::AtomicBool>,""")
+auth = auth.replace("            handle: Some(Box::new(TestAuthHandle)),", """            handle: Some(Box::new(TestAuthHandle(self.revoked.clone()))),""")
+auth = auth.replace("pub struct TestAuthHandle;", """pub struct TestAuthHandle(pub Arc<std::sync::atomic::AtomicBool>);""")
+auth = auth.replace("    fn expired(&self) -> bool {\n        false\n    }", """    fn expired(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::SeqCst)
+    }""")
+auth = auth.replace("impl TestAuth {\n", """impl TestAuth {
+    pub fn revoke(&self) {
+        self.revoked.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+""")
+auth_file.write_text(auth)
+
+s += r'''
+#[tokio::test]
+async fn elite_post_online_revocation_is_enforced_by_host() {
+    // Two real local DTLS endpoints. The host detects expiry and disconnects.
+    // This measures the host integration contract, not an automatic library policy.
+    let (client_sock, server_sock) = UnixDatagram::pair().unwrap();
+    let server_sock = Arc::new(TestDatagramSock(server_sock));
+    let client_sock = Arc::new(TestDatagramSock(client_sock));
+    let (conn_tx, conn_rx) = oneshot::channel();
+    let auth = Arc::new(TestAuth::default());
+    let pki = TestPki::get_valid(2, RsaKeySize::_2048);
+    let (cert, key) = pki.server_secrets();
+    let srv = tokio::spawn(server(server_sock, TestServerConfig {
+        auth: auth.clone(),
+        pqc: PQCrypto { server_pqc: false, keyshare: None },
+        expresslane: None, conn_out: Some(conn_tx),
+        metrics: None, expresslane_cb: None, cert, key,
+    }));
+    let server_conn = conn_rx.await.unwrap();
+    let (tun, mut inside_rx) = ChannelTun::new();
+    let (ticker, tick_task) = ConnectionTicker::new();
+    let mut client = ClientContextBuilder::new(
+        Arc::new(TlsClientFactory::builder(client_sock.connection_type(), pki.root_ca()).unwrap().build()),
+        Some(Arc::new(tun)), Arc::new(Client), connection_ticker_cb,
+    ).build().start_connect(client_sock.clone().into_io_send_callback(), MAX_OUTSIDE_MTU)
+    .unwrap().with_auth_token("LET ME IN")
+    .connect(ConnectionState { ticker }).unwrap();
+    let client = Arc::new(Mutex::new(client));
+    let mut tasks = JoinSet::new();
+    tick_task.spawn_in(Arc::downgrade(&client), &mut tasks);
+    tokio::time::timeout(std::time::Duration::from_millis(get_test_timeout()), async {
+        loop {
+            if client.lock().unwrap().state() == State::Online
+                && server_conn.lock().unwrap().state() == State::Online {break;}
+            client_sock.readable().await.unwrap();
+            let mut bytes = BytesMut::with_capacity(MAX_OUTSIDE_MTU);
+            match client_sock.try_recv_buf(&mut bytes) {
+                Ok(n) if n > 0 => {
+                    client.lock().unwrap().outside_data_received(OutsidePacket::Wire(&mut bytes)).unwrap();
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                _ => {}
+            }
+        }
+    }).await.expect("authenticated connection never reached online");
+    assert_eq!(server_conn.lock().unwrap().authentication_expired().unwrap(), false);
+    auth.revoke();
+    let mut server = server_conn.lock().unwrap();
+    assert!(server.authentication_expired().unwrap(), "revocation not reported");
+    // Expiration is a query; the host must explicitly enforce it.
+    assert_eq!(server.state(), State::Online, "unexpected automatic revocation");
+    server.disconnect().unwrap();
+    assert_eq!(server.state(), State::Disconnected);
+    let id = server.session_id();
+    let mut late = BytesMut::from(&[0u8; 32][..]);
+    assert!(matches!(server.outside_data_received(OutsidePacket::Wire(&mut late)),
+        Err(ConnectionError::Disconnected)));
+    assert_eq!(server.session_id(), id);
+    assert!(inside_rx.try_recv().is_err(), "post-revocation tunnel data");
+    drop(server);
+    srv.abort();
+}
+'''
 test_file.write_text(s)
 print("Installed strict synthetic token rejection + two concurrent local tunnel tests.")
