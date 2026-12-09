@@ -1,0 +1,35 @@
+name: Independent Signals Verification
+
+on:
+  pull_request:
+    paths:
+      - 'sentinel/independent_signals.py'
+      - 'sentinel/hypothesis_assessor.py'
+      - 'tests/test_independent_signals.py'
+      - 'tests/test_hypothesis_assessor.py'
+      - '.github/workflows/independent-signals.yml'
+  push:
+    branches:
+      - deep-sentinel-v1
+    paths:
+      - 'sentinel/independent_signals.py'
+      - 'sentinel/hypothesis_assessor.py'
+      - 'tests/test_independent_signals.py'
+      - 'tests/test_hypothesis_assessor.py'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile modules
+        run: python -m py_compile sentinel/independent_signals.py sentinel/hypothesis_assessor.py
+      - name: Run isolated tests
+        run: python -m unittest discover -s tests -p 'test_independent_signals.py' -v && python -m unittest discover -s tests -p 'test_hypothesis_assessor.py' -v
