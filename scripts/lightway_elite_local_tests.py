@@ -64,5 +64,108 @@ async fn elite_concurrent_independent_local_tunnels() {
     assert!(seen_b.is_some(), "second tunnel did not invoke authentication");
 }
 '''
+s += r'''
+#[tokio::test]
+async fn elite_cross_session_ciphertext_rejected() {
+    // Two independent DTLS sessions and server connections; network is strictly
+    // local UnixDatagram. Capture a legitimate encrypted packet from A and
+    // feed it to B; B must neither adopt A's session ID nor deliver data.
+    let (ca, sa) = UnixDatagram::pair().unwrap();
+    let (cb, sb) = UnixDatagram::pair().unwrap();
+    let ca = Arc::new(TestDatagramSock(ca));
+    let cb = Arc::new(TestDatagramSock(cb));
+    let sa = Arc::new(TestDatagramSock(sa));
+    let sb = Arc::new(TestDatagramSock(sb));
+    let (txa, rxa) = oneshot::channel();
+    let (txb, rxb) = oneshot::channel();
+    let pki = TestPki::get_valid(2, RsaKeySize::_2048);
+    let (cert_a, key_a) = pki.server_secrets();
+    let (cert_b, key_b) = pki.server_secrets();
+    let pqc = PQCrypto { server_pqc: false, keyshare: None };
+    let server_a = server(sa, TestServerConfig {
+        auth: Arc::new(TestAuth::default()), pqc, expresslane: None,
+        conn_out: Some(txa), metrics: None, expresslane_cb: None,
+        cert: cert_a, key: key_a,
+    });
+    let server_b = server(sb, TestServerConfig {
+        auth: Arc::new(TestAuth::default()), pqc, expresslane: None,
+        conn_out: Some(txb), metrics: None, expresslane_cb: None,
+        cert: cert_b, key: key_b,
+    });
+    let clients = async move {
+        let server_a_conn = rxa.await.unwrap();
+        let server_b_conn = rxb.await.unwrap();
+        let make_client = |sock: Arc<TestDatagramSock>| {
+            let (tun, rx) = ChannelTun::new();
+            let (ticker, task) = ConnectionTicker::new();
+            let conn = ClientContextBuilder::new(
+                Arc::new(TlsClientFactory::builder(sock.connection_type(), pki.root_ca()).unwrap().build()),
+                Some(Arc::new(tun)), Arc::new(Client), connection_ticker_cb,
+            ).build().start_connect(sock.clone().into_io_send_callback(), MAX_OUTSIDE_MTU)
+            .unwrap().with_auth_token("LET ME IN").connect(ConnectionState {ticker}).unwrap();
+            (Arc::new(Mutex::new(conn)), task, rx)
+        };
+        let (a, ticker_a, _rx_a) = make_client(ca.clone());
+        let (b, ticker_b, mut rx_b) = make_client(cb.clone());
+        let mut tasks = JoinSet::new();
+        ticker_a.spawn_in(Arc::downgrade(&a), &mut tasks);
+        ticker_b.spawn_in(Arc::downgrade(&b), &mut tasks);
+        let mut interval = tokio::time::interval(std::time::Duration::from_millis(20));
+        let mut capture = false;
+        let mut verified = false;
+        loop {
+            tokio::select! {
+                _ = interval.tick() => {
+                    if !capture
+                        && a.lock().unwrap().state() == State::Online
+                        && b.lock().unwrap().state() == State::Online
+                        && server_a_conn.lock().unwrap().state() == State::Online
+                        && server_b_conn.lock().unwrap().state() == State::Online
+                    {
+                        capture = true;
+                        server_a_conn.lock().unwrap().keepalive().unwrap();
+                    }
+                }
+                readable = ca.readable() => {
+                    readable.unwrap();
+                    let mut raw = BytesMut::with_capacity(MAX_OUTSIDE_MTU);
+                    if ca.try_recv_buf(&mut raw).unwrap_or(0) == 0 {continue;}
+                    if capture && !verified {
+                        let before_id = b.lock().unwrap().session_id();
+                        let mut intercepted = raw.clone();
+                        let mut other = b.lock().unwrap();
+                        let n = other.outside_data_received(OutsidePacket::Wire(&mut intercepted));
+                        // Wrong-session record must not yield accepted application frames.
+                        assert!(n.is_err() || matches!(n, Ok(0)),
+                            "cross-session encrypted record was accepted by session B: {n:?}");
+                        assert_eq!(other.session_id(), before_id,
+                            "session B adopted a foreign session ID");
+                        assert_eq!(other.state(), State::Online,
+                            "foreign ciphertext disrupted active session B");
+                        drop(other);
+                        assert!(rx_b.try_recv().is_err(), "foreign data delivered into B's tunnel");
+                        verified = true;
+                    }
+                    let _ = a.lock().unwrap().outside_data_received(OutsidePacket::Wire(&mut raw));
+                    if verified {break;}
+                }
+                readable = cb.readable() => {
+                    readable.unwrap();
+                    let mut raw = BytesMut::with_capacity(MAX_OUTSIDE_MTU);
+                    if cb.try_recv_buf(&mut raw).unwrap_or(0) == 0 {continue;}
+                    let _ = b.lock().unwrap().outside_data_received(OutsidePacket::Wire(&mut raw));
+                }
+            }
+        }
+        a.lock().unwrap().disconnect().unwrap();
+        b.lock().unwrap().disconnect().unwrap();
+    };
+    tokio::time::timeout(
+        std::time::Duration::from_millis(get_test_timeout()), async move {
+            tokio::join!(server_a, server_b, clients)
+        }
+    ).await.expect("cross-session ciphertext simulation timed out");
+}
+'''
 test_file.write_text(s)
 print("Installed strict synthetic token rejection + two concurrent local tunnel tests.")
