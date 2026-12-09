@@ -167,5 +167,53 @@ async fn elite_cross_session_ciphertext_rejected() {
     ).await.expect("cross-session ciphertext simulation timed out");
 }
 '''
+s += r'''
+#[tokio::test]
+async fn elite_failure_disconnect_denies_late_inside_and_outside_data() {
+    // Simulated transport failure before the handshake finishes. All traffic
+    // after the local shutdown must be denied, not accidentally treated as online.
+    let (client_sock, _server_sock) = UnixStream::pair().expect("local sockets");
+    let client_sock = Arc::new(TestStreamSock(client_sock));
+    let ca_cert = TestPki::get_valid(2, RsaKeySize::_2048).root_ca();
+    let (ticker, _task) = ConnectionTicker::new();
+    let (tun, mut rx) = ChannelTun::new();
+    let mut conn = ClientContextBuilder::new(
+        Arc::new(TlsClientFactory::builder(client_sock.connection_type(), ca_cert).unwrap().build()),
+        Some(Arc::new(tun)), Arc::new(Client), connection_ticker_cb,
+    ).build().start_connect(client_sock.clone().into_io_send_callback(), MAX_OUTSIDE_MTU)
+    .unwrap().with_auth_token("LET ME IN")
+    .connect(ConnectionState { ticker }).unwrap();
+    assert_eq!(conn.state(), State::Connecting);
+    conn.disconnect().expect("controlled failure shutdown");
+    assert_eq!(conn.state(), State::Disconnected);
+    let before = conn.session_id();
+    let mut inside = BytesMut::from(&b"synthetic-late-frame"[..]);
+    assert!(matches!(conn.inside_data_received(&mut inside), Err(ConnectionError::Disconnected)));
+    assert!(matches!(conn.send_to_inside(inside), Err(ConnectionError::InvalidState)));
+    let mut outside = BytesMut::from(&[0u8; 32][..]);
+    assert!(matches!(conn.outside_data_received(OutsidePacket::Wire(&mut outside)),
+        Err(ConnectionError::Disconnected)));
+    assert_eq!(conn.session_id(), before, "failed session changed identity");
+    assert!(rx.try_recv().is_err(), "late post-failure data reached tunnel");
+}
+
+#[tokio::test]
+async fn elite_failure_repeated_disconnect_cannot_reopen_session() {
+    let (client_sock, _server_sock) = UnixStream::pair().expect("local sockets");
+    let client_sock = Arc::new(TestStreamSock(client_sock));
+    let ca_cert = TestPki::get_valid(2, RsaKeySize::_2048).root_ca();
+    let (ticker, _task) = ConnectionTicker::new();
+    let mut conn = ClientContextBuilder::new(
+        Arc::new(TlsClientFactory::builder(client_sock.connection_type(), ca_cert).unwrap().build()),
+        None, Arc::new(Client), connection_ticker_cb,
+    ).build().start_connect(client_sock.clone().into_io_send_callback(), MAX_OUTSIDE_MTU)
+    .unwrap().with_auth_token("LET ME IN")
+    .connect(ConnectionState { ticker }).unwrap();
+    conn.disconnect().unwrap();
+    assert!(matches!(conn.disconnect(), Err(ConnectionError::InvalidState)));
+    assert!(matches!(conn.connection_tick(), Err(ConnectionError::Disconnected)));
+    assert_eq!(conn.state(), State::Disconnected);
+}
+'''
 test_file.write_text(s)
 print("Installed strict synthetic token rejection + two concurrent local tunnel tests.")
