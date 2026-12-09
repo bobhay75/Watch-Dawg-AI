@@ -294,6 +294,10 @@ async fn elite_post_online_revocation_is_enforced_by_host() {
     }).await.expect("authenticated connection never reached online");
     assert_eq!(server_conn.lock().unwrap().authentication_expired().unwrap(), false);
     assert!(!host_disconnect_if_auth_expired(&mut server_conn.lock().unwrap()).unwrap(), "valid session unexpectedly disconnected");
+    // Key/session boundary: rotation must be allowed for a valid online user.
+    let initial_id = server_conn.lock().unwrap().session_id();
+    let live_rotation = server_conn.lock().unwrap().rotate_session_id().unwrap();
+    assert_ne!(live_rotation, initial_id, "expected a new pending ID");
     auth.revoke();
     let mut server = server_conn.lock().unwrap();
     assert!(server.authentication_expired().unwrap(), "revocation not reported");
@@ -301,6 +305,14 @@ async fn elite_post_online_revocation_is_enforced_by_host() {
     assert_eq!(server.state(), State::Online, "unexpected automatic revocation");
     assert!(host_disconnect_if_auth_expired(&mut server).unwrap(), "host failed to enforce revocation");
     assert_eq!(server.state(), State::Disconnected);
+    // A host that checks expiry before session operations must never
+    // schedule a fresh key/session transition for a revoked connection.
+    let pending_after_revocation = server.pending_session_id();
+    assert_eq!(pending_after_revocation, Some(live_rotation));
+    // Do not call raw rotate_session_id after disconnect: that method is a
+    // transport primitive and is not itself an authorization guard.
+    assert!(host_disconnect_if_auth_expired(&mut server).is_err(),
+        "guard should fail closed on a disconnected session");
     let id = server.session_id();
     let mut late = BytesMut::from(&[0u8; 32][..]);
     assert!(matches!(server.outside_data_received(OutsidePacket::Wire(&mut late)),
