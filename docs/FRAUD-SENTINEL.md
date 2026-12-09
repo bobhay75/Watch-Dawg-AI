@@ -1,0 +1,37 @@
+# Fraud Sentinel — reward-aligned evidence triage
+
+Separate from Deep Sentinel and KEY-9. Offline-first, no external data access, no filings,
+no accusations, and no promises of a reward. For each case it preserves SHA-256
+fingerprints of input records, detects exact duplicate payment candidates,
+asks what other explanations may exist, and displays reward-program **screening questions**.
+A public expenditure anomaly is not a false claim and does not establish legal eligibility.
+
+## Demo (fictional data only)
+```sh
+python -m fraud_sentinel.core fraud_sentinel/examples/fictional-duplicate.json \
+  --output /tmp/fraud-review.json
+python -m unittest discover -s tests -p 'test_fraud_sentinel.py' -v
+```
+Open `/tmp/fraud-review.json` and inspect `potential_irregularities` and `program_screen`.
+The sample includes a *fictional* duplicate-looking $14,500 payment. The engine does not
+assert it was fraud, nor that it involves federal funds.
+
+## Reward gate
+The engine considers three **possible** pathways: DOJ WHIP, False Claims Act/qui tam,
+and DOJ Corporate Whistleblower Awards. These are separate programs with different
+covered conduct, originality and outcome rules; the system cannot determine eligibility.
+Validate current eligibility and submission procedure directly from the program's
+official rules before any action, ideally with qualified whistleblower counsel.
+The model does not calculate speculative reward amounts.
+
+## Planned next steps
+- Authorized USAspending / SAM.gov / official inspector-general source import, with
+  real field-schema checks, pagination, terms compliance and entity resolution.
+- Match obligations, payments, invoices, amendments, reversals and deliverables rather
+  than treating one record's repetition as proof of a duplicate.
+- Signed source snapshots and tamper-evident evidence ledger.
+- Immutable reviewer decisions and an exportable case file.
+- Separate eligibility checklists for each program maintained against official rules.
+- Private encrypted case storage and explicit human approval for any disclosure.
+
+Do not share confidential, privileged or personal third-party records without authority.
