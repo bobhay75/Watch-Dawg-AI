@@ -85,6 +85,11 @@ jobs:
         run: |
           set -euo pipefail
           cargo +1.98.1 test -p lightway-core --test connection --locked elite_failure_repeated_disconnect_cannot_reopen_session -- --exact --nocapture
+      - name: Test live-session revocation with explicit host enforcement
+        working-directory: /tmp/lightway
+        run: |
+          set -euo pipefail
+          cargo +1.98.1 test -p lightway-core --test connection --locked elite_post_online_revocation_is_enforced_by_host -- --exact --nocapture
       - name: Upload non-sensitive revision record
         if: always()
         uses: actions/upload-artifact@v4
