@@ -70,6 +70,11 @@ jobs:
         run: |
           set -euo pipefail
           cargo +1.98.1 test -p lightway-core --test connection --locked elite_concurrent_independent_local_tunnels -- --exact --nocapture
+      - name: Test encrypted packet rejection across two independent sessions
+        working-directory: /tmp/lightway
+        run: |
+          set -euo pipefail
+          cargo +1.98.1 test -p lightway-core --test connection --locked elite_cross_session_ciphertext_rejected -- --exact --nocapture
       - name: Upload non-sensitive revision record
         if: always()
         uses: actions/upload-artifact@v4
