@@ -1,0 +1,26 @@
+{
+  "case_id": "DEMO-001",
+  "summary": "Fictional construction invoice with two matching payments",
+  "federal_nexus": "unknown",
+  "independent_analysis": true,
+  "records": [
+    {
+      "record_id": "pay-100",
+      "source_url": "https://example.org/fictional/pay-100",
+      "document_date": "2026-11-18",
+      "kind": "payment",
+      "recipient": "Example Construction",
+      "invoice_id": "INV-42",
+      "amount": "14500.00"
+    },
+    {
+      "record_id": "pay-101",
+      "source_url": "https://example.org/fictional/pay-101",
+      "document_date": "2026-11-22",
+      "kind": "payment",
+      "recipient": "Example Construction",
+      "invoice_id": "INV-42",
+      "amount": "14500.00"
+    }
+  ]
+}

@@ -1,0 +1,141 @@
+"""Conservative read-only adapters for documented public outage APIs.
+
+Run once: python -m sentinel.public_feeds --state MO
+No scanning, scheduling, alerts, attribution or automatic claims of coordination.
+"""
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timedelta, timezone
+import json
+from urllib.parse import urlencode, urlparse
+from urllib.request import Request, urlopen
+from .independent_signals import analyze, parse_time
+from .hypothesis_assessor import assess
+
+STATES = frozenset("AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY".split())
+HOSTS = {"poweroutmap.com", "api.ioda.inetintel.cc.gatech.edu"}
+
+
+def fetch_json(url, *, opener=urlopen):
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or parsed.hostname not in HOSTS or parsed.username or parsed.password or parsed.port:
+        raise ValueError("unapproved feed URL")
+    request = Request(url, headers={
+        "Accept": "application/json",
+        "User-Agent": "Watch-Dawg-AI/1 (+https://github.com/bobhay75/Watch-Dawg-AI)"
+    })
+    with opener(request, timeout=12) as response:
+        final = urlparse(response.geturl())
+        if final.scheme != "https" or final.hostname not in HOSTS:
+            raise ValueError("unapproved redirected URL")
+        body = response.read(2_000_001)
+    if len(body) > 2_000_000:
+        raise ValueError("feed exceeded size limit")
+    payload = json.loads(body)
+    if not isinstance(payload, dict):
+        raise ValueError("unexpected API response")
+    return payload
+
+
+def power_observations(payload, state, *, now, minimum_out=10000, minimum_share=0.02):
+    if not isinstance(payload.get("data"), dict) or not isinstance(payload.get("meta"), dict):
+        raise ValueError("invalid power API envelope")
+    data, meta = payload["data"], payload["meta"]
+    count, share = data.get("customers_out"), data.get("share_out")
+    if type(count) is not int or count < 0 or type(share) not in (int, float) or not 0 <= share <= 1:
+        raise ValueError("invalid power outage figures")
+    reported_state = data.get("state") or data.get("code")
+    if reported_state and str(reported_state).upper() != state:
+        raise ValueError("state mismatch")
+    updated = parse_time(meta.get("updated"))
+    if not -300 <= (now - updated).total_seconds() <= 5400:
+        raise ValueError("stale power feed")
+    if count < minimum_out or share < minimum_share:
+        return []
+    return [{
+        "timestamp": updated.isoformat(), "region": state, "signal": "power",
+        "source_id": "poweroutmap-utilities",
+        "source_url": f"https://poweroutmap.com/api/v1/outages/states/{state}",
+        "description": f"Utility-reported state outages: {count} customers, share {share:.4f}; incomplete coverage possible",
+        "independent": False,
+    }]
+
+
+def ioda_observations(payload, *, now):
+    """Accept only explicitly geocoded US-state alerts; reject uncertain schemas."""
+    rows = payload.get("data")
+    if isinstance(rows, dict):
+        rows = rows.get("alerts")
+    if not isinstance(rows, list):
+        raise ValueError("unrecognized IODA alert schema")
+    records = []
+    for row in rows[:500]:
+        if not isinstance(row, dict) or not isinstance(row.get("entity"), dict):
+            continue
+        entity = row["entity"]
+        code = str(entity.get("code", "")).upper()
+        if str(entity.get("type", "")).lower() not in {"region", "state"} or code not in STATES or str(entity.get("country", "")).upper() != "US":
+            continue
+        stamp = row.get("time", row.get("timestamp"))
+        try:
+            updated = datetime.fromtimestamp(stamp, timezone.utc) if type(stamp) in (int, float) else parse_time(stamp)
+        except (ValueError, TypeError, OSError, OverflowError):
+            continue
+        if not -300 <= (now - updated).total_seconds() <= 5400:
+            continue
+        records.append({
+            "timestamp": updated.isoformat(), "region": code,
+            "signal": "communications", "source_id": "ioda-georgia-tech",
+            "source_url": "https://api.ioda.inetintel.cc.gatech.edu/v2/outages/alerts",
+            "description": "IODA connectivity alert, pending independent source verification",
+            "independent": False,
+        })
+    return records
+
+
+def collect(state="MO", *, now=None, fetcher=fetch_json):
+    state = state.upper()
+    if state not in STATES:
+        raise ValueError("invalid two-letter US state")
+    now = now or datetime.now(timezone.utc)
+    start = int((now - timedelta(hours=2)).timestamp())
+    end = int(now.timestamp())
+    urls = {
+        "power": f"https://poweroutmap.com/api/v1/outages/states/{state}",
+        "internet": "https://api.ioda.inetintel.cc.gatech.edu/v2/outages/alerts?" + urlencode({"from": start, "until": end, "limit": 100}),
+    }
+    observations, failures = [], {}
+    for key, url in urls.items():
+        try:
+            payload = fetcher(url)
+            records = power_observations(payload, state, now=now) if key == "power" else ioda_observations(payload, now=now)
+            observations.extend(records)
+        except (ValueError, RuntimeError, TypeError, KeyError, OSError, json.JSONDecodeError) as exc:
+            failures[key] = f"{type(exc).__name__}: {exc}"
+    correlation = analyze(observations)
+    return {
+        "schema": "watch-dawg-public-feed-report-v1",
+        "collected_at_utc": now.isoformat(), "region": state,
+        "status": "incomplete" if failures else "collected_unverified",
+        "sources": urls, "source_failures": failures,
+        "correlation": correlation, "hypothesis_assessment": assess(correlation),
+        "limitations": "No live-source schema or provenance authentication is established by mocked tests. Source independence must be verified by a human; no automated security conclusions.",
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Collect publicly reported disruptions once")
+    parser.add_argument("--state", default="MO", choices=sorted(STATES))
+    parser.add_argument("--output")
+    args = parser.parse_args()
+    report = json.dumps(collect(args.state), indent=2) + "\n"
+    if args.output:
+        from pathlib import Path
+        Path(args.output).write_text(report, encoding="utf-8")
+    else:
+        print(report, end="")
+
+
+if __name__ == "__main__":
+    main()
