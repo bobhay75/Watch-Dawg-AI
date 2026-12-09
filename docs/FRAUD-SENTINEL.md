@@ -86,3 +86,32 @@ pagination, and flags repeated transaction IDs **only as a data-quality issue**.
 payments or duplicate invoices. An amendment, decrease, or repeated identifier
 cannot establish fraud. No award is labeled fraudulent and no reward is claimed.
 Do not publish suspected-party accusations or submit findings automatically.
+
+## Multi-page investigation and case queue
+
+```bash
+python -m fraud_sentinel.paged_review --start 2026-10-01 --end 2026-11-30 \
+  --awards 2 --page-size 10 --max-pages 3 --output /tmp/paged-review.json
+python -m unittest discover -s tests -p 'test_fraud_paged_review.py' -v
+```
+
+The paged collector follows `page_metadata.hasNext` up to configured limits
+(10 pages and 10 awards maximum, 100 transaction actions per page). It reports
+whether each history completed, duplicates or contradictory IDs, the number of
+pages and distinct actions, source digests and **review-only** case IDs. No
+automatic accusations, tip submissions or reward eligibility determinations.
+
+The December 8 live smoke on GitHub checked two awards across six pages,
+identified 59 distinct transaction actions and one source-quality review flag,
+with zero API failures. Neither award history was complete within the three-page
+cap. The report correctly returned `incomplete`, even though the workflow
+completed successfully.
+
+- Live acceptance: https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/48196236510
+- CI verification: https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/48196222953
+
+This JSON is a **local research queue**, not secured case management or
+whistleblower submission. Further work must include authenticated document
+collection, secure encrypted case storage, provenance signatures, protected
+report drafting, eligibility review against current rules, and a deliberate
+human filing decision.
