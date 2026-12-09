@@ -38,6 +38,8 @@ jobs:
               print("Recipient:",item["recipient"])
               print("Agency:",item["agency"])
               print("Source:",item["award_source_url"])
+          for case in r["review_cases"]:
+              print("Award:",case["award_id"],"Source quality issues:",json.dumps(case["source_quality_issues"],sort_keys=True))
           assert r["automatic_submission"] is False
           assert r["allegations"] == []
           assert all(c["reward_alignment"]["status"]=="not_established" for c in r["review_cases"])
