@@ -1,0 +1,95 @@
+name: Isolated live Sentinel evidence run
+
+on:
+  push:
+    branches:
+      - diagnostic/live-sentinel-20261214
+    paths:
+      - .github/workflows/isolated-live-sentinel-20261214.yml
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Check out isolated diagnostic branch
+        id: checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Run public-feed regression tests
+        if: steps.checkout.outcome == 'success'
+        run: python3 -m unittest discover -s tests -p test_public_feeds.py -v
+      - name: Execute actual Watch-Dawg live collector
+        if: always() && steps.checkout.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m sentinel.public_feeds --state MO --output "$RUNNER_TEMP/watch-dawg-live.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          p = json.loads((Path(os.environ["RUNNER_TEMP"]) / "watch-dawg-live.json").read_text())
+          for k in ("collected_at_utc", "region", "status", "verification", "source_failures"):
+              print(k, json.dumps(p[k], sort_keys=True))
+          print("observations:", p["correlation"]["observation_count"])
+          print("review candidates:", len(p["correlation"]["review_candidates"]))
+          if p["source_failures"]:
+              raise SystemExit("INCOMPLETE: failed or truncated source; no all-clear")
+          PY
+      - name: Probe IODA Missouri-specific endpoint (diagnostic only)
+        if: always() && steps.checkout.outcome == 'success'
+        run: |
+          python3 - <<'PY'
+          from datetime import datetime, timedelta, timezone
+          from urllib.parse import urlencode
+          from sentinel.public_feeds import fetch_json
+          import json
+          root = "https://api.ioda.inetintel.cc.gatech.edu/v2/"
+          now = datetime.now(timezone.utc)
+          print("Diagnostic UTC:", now.isoformat())
+          params = {"entityType":"region","entityCode":"4426"}
+          # Candidate identifier from public IODA-linked Missouri evidence;
+          # require authoritative metadata before any production mapping.
+          for label, path, query in (
+              ("metadata", "entities/query", params),
+              ("scoped alerts", "outages/alerts", dict(params, **{"from":int((now-timedelta(hours=2)).timestamp()),"until":int(now.timestamp()),"limit":100})),
+          ):
+              try:
+                  p = fetch_json(root+path+"?"+urlencode(query))
+                  rows = p.get("data")
+                  print(label, "envelope keys", sorted(p.keys()), "query", p.get("queryParameters"), "pagination", p.get("pagination"), "error",p.get("error"))
+                  if isinstance(rows,dict):
+                      rows=rows.get("alerts", rows.get("entities"))
+                  print(label,"row count",len(rows) if isinstance(rows,list) else "unknown")
+                  if isinstance(rows,list):
+                      for r in rows[:3]:
+                          if isinstance(r,dict):
+                              print("public entity sample:", json.dumps(r.get("entity", {k:r.get(k) for k in ("type","code","name","country","attrs")}),ensure_ascii=True)[:1800])
+              except (OSError, ValueError, RuntimeError, TypeError) as exc:
+                  print(label,"UNAVAILABLE:",type(exc).__name__,str(exc)[:300])
+          print("Diagnostic only; no inferred absence, attribution, or production modification.")
+          PY
+      - name: Execute actual Missouri NOAA ingestion and Trust-Worthy evidence review
+        if: always() && steps.checkout.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/skywatch_missouri.py --output-dir "$RUNNER_TEMP/skywatch-mo"
+          python3 scripts/skywatch_evidence_review.py --input-dir "$RUNNER_TEMP/skywatch-mo" --output-dir "$RUNNER_TEMP/tw-review"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          p=sorted((Path(os.environ["RUNNER_TEMP"])/"tw-review").glob("*-evidence-review.json"))[-1]
+          r=json.loads(p.read_text())
+          print("Reviewed actual live NOAA snapshot; total records:",len(r["records"]))
+          print("Snapshot digest:",r["source_snapshot_sha256"])
+          print("Public release approved:",r["public_release_approved"])
+          print("Limits:",r["limitations"])
+          PY
+      - name: Execute actual God's Eye NASA EONET catalog
+        if: always() && steps.checkout.outcome == 'success'
+        run: python3 scripts/gods_eye_nasa_eonet.py --output-dir "$RUNNER_TEMP/gods-eye"
