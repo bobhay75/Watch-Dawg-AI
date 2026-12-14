@@ -1,0 +1,58 @@
+name: Isolated Sentinel live evidence and GOES pixels
+on:
+  push:
+    branches:
+      - diagnostic/live-sentinel-20261214
+    paths:
+      - .github/workflows/isolated-live-sentinel-evidence-v2.yml
+      - scripts/sentinel_live_evidence_diagnostic.py
+permissions:
+  contents: read
+jobs:
+  evidence:
+    if: github.ref == 'refs/heads/diagnostic/live-sentinel-20261214'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout isolated branch
+        id: checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Execute Watch-Dawg tests and live collector
+        if: steps.checkout.outcome == 'success'
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/evidence"
+          python3 -m unittest discover -s tests -p test_public_feeds.py -v
+          python3 -m sentinel.public_feeds --state MO --output "$RUNNER_TEMP/evidence/watch-dawg.json"
+          python3 - <<'PY'
+          import json,os
+          from pathlib import Path
+          r=json.loads((Path(os.environ["RUNNER_TEMP"])/"evidence/watch-dawg.json").read_text())
+          for k in ("collected_at_utc","region","status","verification","source_failures"):
+              print(k,json.dumps(r[k]))
+          if r["source_failures"]:
+              raise SystemExit("INCOMPLETE: do not treat missing data as normal")
+          PY
+      - name: Execute live NOAA Trust-Worthy review
+        if: always() && steps.checkout.outcome == 'success'
+        run: |
+          set -euo pipefail
+          python3 scripts/skywatch_missouri.py --output-dir "$RUNNER_TEMP/skywatch-mo"
+          python3 scripts/skywatch_evidence_review.py --input-dir "$RUNNER_TEMP/skywatch-mo" --output-dir "$RUNNER_TEMP/tw-review"
+      - name: Execute actual NASA EONET
+        if: always() && steps.checkout.outcome == 'success'
+        run: python3 scripts/gods_eye_nasa_eonet.py --output-dir "$RUNNER_TEMP/gods-eye"
+      - name: Independent RIPE Atlas and Cloudflare evidence
+        if: always() && steps.checkout.outcome == 'success'
+        run: python3 scripts/sentinel_live_evidence_diagnostic.py internet
+      - name: Install isolated scientific dependencies
+        id: scientific
+        if: always() && steps.checkout.outcome == 'success'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/science"
+          "$RUNNER_TEMP/science/bin/python" -m pip install --disable-pip-version-check numpy==2.2.6 netCDF4==1.7.2 pyproj==3.7.1
+      - name: Analyze two actual NOAA GOES-19 infrared scenes
+        if: always() && steps.scientific.outcome == 'success'
+        run: '"$RUNNER_TEMP/science/bin/python" scripts/sentinel_live_evidence_diagnostic.py satellite'
