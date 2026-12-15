@@ -2,6 +2,8 @@
 import datetime as dt
 import hashlib
 import json
+import os
+from pathlib import Path
 import re
 import sys
 import xml.etree.ElementTree as ET
@@ -16,6 +18,16 @@ def read(url, limit, timeout=20):
     if len(data) > limit:
         raise ValueError("response exceeds bounded size")
     return data
+
+def emit(kind, result):
+    print(kind.upper() + "_EVIDENCE", json.dumps(result, sort_keys=True))
+    folder = os.environ.get("SENTINEL_EVIDENCE_DIR")
+    if folder:
+        destination = Path(folder)
+        destination.mkdir(parents=True, exist_ok=True)
+        (destination / (kind + ".json")).write_text(
+            json.dumps(result, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+
 
 def internet():
     sources = {
@@ -39,8 +51,8 @@ def internet():
             results[name] = {"status": "retrieved", "url": url, "value": v, "sha256": hashlib.sha256(raw).hexdigest()}
         except Exception as e:
             results[name] = {"status": "unavailable", "url": url, "error": str(e)[:250]}
-    print("INTERNET_EVIDENCE", json.dumps({"retrieved_at": NOW.isoformat(), "sources": results,
-          "limits": "US Atlas probe counts are sampled status, not local or population outage rates. Cloudflare service status is not national connectivity. No regional all-clear."}, sort_keys=True))
+    emit("internet", {"retrieved_at": NOW.isoformat(), "sources": results,
+          "limits": "US Atlas probe counts are sampled status, not local or population outage rates. Cloudflare service status is not national connectivity. No regional all-clear."})
     return all(v["status"] == "retrieved" for v in results.values())
 
 def satellite():
@@ -107,13 +119,14 @@ def satellite():
               "median_change_K": round(float(np.median(change)), 2),
               "absolute_change_5K_or_more_percent": round(float((np.abs(change) >= 5).mean() * 100), 2),
               "limits": "Cloud-top/surface brightness temperature, not terrain elevation or direct outage detection. No causal or hazard inference from pixel differences alone."}
-    print("SATELLITE_PIXEL_EVIDENCE", json.dumps(result, sort_keys=True))
+    emit("satellite_pixel", result)
     return True
 
 if __name__ == "__main__":
     try:
         ok = {"internet": internet, "satellite": satellite}[sys.argv[1]]()
     except Exception as e:
-        print("DIAGNOSTIC_UNAVAILABLE", type(e).__name__, str(e)[:400])
+        emit("diagnostic_failure_" + (sys.argv[1] if len(sys.argv) == 2 and sys.argv[1] in ("internet", "satellite") else "invalid"),
+             {"status": "unavailable", "retrieved_at": NOW.isoformat(), "error_type": type(e).__name__, "error": str(e)[:400]})
         sys.exit(1)
     sys.exit(0 if ok else 1)
