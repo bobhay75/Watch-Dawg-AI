@@ -20,7 +20,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
-      SENTINEL_EVIDENCE_DIR: ${{ runner.temp }}/evidence
       PROJ_NETWORK: "OFF"
     steps:
       - name: Checkout isolated branch
@@ -59,7 +58,7 @@ jobs:
         run: python3 scripts/gods_eye_nasa_eonet.py --output-dir "$RUNNER_TEMP/gods-eye"
       - name: Independent RIPE Atlas and Cloudflare evidence
         if: always() && steps.checkout.outcome == 'success'
-        run: python3 scripts/sentinel_live_evidence_diagnostic.py internet
+        run: SENTINEL_EVIDENCE_DIR="$RUNNER_TEMP/evidence" python3 scripts/sentinel_live_evidence_diagnostic.py internet
       - name: Install isolated scientific dependencies
         id: scientific
         if: always() && steps.checkout.outcome == 'success'
@@ -71,7 +70,8 @@ jobs:
           "$RUNNER_TEMP/science/bin/python" -c "import numpy, netCDF4, pyproj; print(numpy.__version__, netCDF4.__version__, pyproj.__version__, pyproj.proj_version_str)"
       - name: Analyze two actual NOAA GOES-19 infrared scenes
         if: always() && steps.scientific.outcome == 'success'
-        run: '"$RUNNER_TEMP/science/bin/python" scripts/sentinel_live_evidence_diagnostic.py satellite'
+        run: |
+          SENTINEL_EVIDENCE_DIR="$RUNNER_TEMP/evidence" "$RUNNER_TEMP/science/bin/python" scripts/sentinel_live_evidence_diagnostic.py satellite
       - name: Assemble aggregate execution receipts (no private records)
         if: always() && steps.checkout.outcome == 'success'
         env:
