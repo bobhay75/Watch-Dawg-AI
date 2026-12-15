@@ -10,6 +10,7 @@ on:
       - scripts/gods_eye_surface_catalog.py
       - scripts/gods_eye_terrain_diagnostic.py
       - tests/test_gods_eye_terrain_diagnostic.py
+      - tests/test_gods_eye_surface_catalog.py
       - sentinel/public_feeds.py
       - tests/test_public_feeds.py
 concurrency:
@@ -41,6 +42,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/evidence"
           python3 -m unittest discover -s tests -p test_public_feeds.py -v
           python3 -m unittest discover -s tests -p test_gods_eye_terrain_diagnostic.py -v
+          python3 -m unittest discover -s tests -p test_gods_eye_surface_catalog.py -v
           python3 -m sentinel.public_feeds --state MO --output "$RUNNER_TEMP/evidence/watch-dawg.json"
           python3 - <<'PY'
           import json,os
