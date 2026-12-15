@@ -1,5 +1,6 @@
 name: Isolated Sentinel live evidence and GOES pixels
 on:
+  workflow_dispatch:
   push:
     branches:
       - diagnostic/live-sentinel-20261214
