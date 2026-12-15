@@ -119,6 +119,30 @@ def satellite():
               "median_change_K": round(float(np.median(change)), 2),
               "absolute_change_5K_or_more_percent": round(float((np.abs(change) >= 5).mean() * 100), 2),
               "limits": "Cloud-top/surface brightness temperature, not terrain elevation or direct outage detection. No causal or hazard inference from pixel differences alone."}
+    # Export actual masked pixels, not a synthetic illustration. Portable SVG
+    # requires no additional scientific or plotting dependencies.
+    folder = os.environ.get("SENTINEL_EVIDENCE_DIR")
+    if folder:
+        import html
+        rows, cols = np.where(aq | bq)
+        r0, r1, c0, c1 = rows.min(), rows.max(), cols.min(), cols.max()
+        w, h = int(c1-c0+1), int(r1-r0+1)
+        scale = 6
+        for name, values, mask, label, lo, hi in (
+            ("prior", av, aq, a["acquisition_utc"], 240, 290),
+            ("latest", bv, bq, b["acquisition_utc"], 240, 290),
+            ("change", bv-av, common, "Latest minus prior", -15, 15),
+        ):
+            parts = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{max(w*scale,440)}" height="{h*scale+80}">',
+                     '<rect width="100%" height="100%" fill="#202020"/>',
+                     f'<text x="8" y="18" fill="white" font-size="13">{html.escape(label)}</text>',
+                     f'<text x="8" y="36" fill="white" font-size="12">GOES-19 C13 | {lo} to {hi} K | dark to light</text>']
+            for rr, cc in zip(*np.where(mask)):
+                shade = int(np.clip((values[rr,cc]-lo)/(hi-lo),0,1)*255)
+                parts.append(f'<rect x="{(cc-c0)*scale}" y="{(rr-r0)*scale+44}" width="{scale}" height="{scale}" fill="rgb({shade},{shade},{shade})"/>')
+            parts.append('</svg>')
+            path = Path(folder) / ("goes-" + name + ".svg")
+            path.write_text("".join(parts), encoding="utf-8")
     emit("satellite_pixel", result)
     return True
 
