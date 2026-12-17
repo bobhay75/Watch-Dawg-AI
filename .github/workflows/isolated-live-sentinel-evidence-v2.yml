@@ -24,6 +24,7 @@ on:
       - tests/test_trustworthy_public_review.py
       - tests/test_prosper_public_opportunity_diagnostic.py
       - tests/test_compare_retained_snapshots.py
+      - tests/test_legacy_internet_retry.py
       - sentinel/public_feeds.py
       - tests/test_public_feeds.py
 concurrency:
@@ -53,7 +54,7 @@ jobs:
         if: steps.checkout.outcome == 'success'
         run: |
           set -euo pipefail
-          for suite in public_feeds gods_eye_terrain_diagnostic gods_eye_eonet_retry gods_eye_surface_catalog regional_internet_evidence watch_dawg_utility_aggregate trustworthy_public_review prosper_public_opportunity_diagnostic compare_retained_snapshots; do
+          for suite in public_feeds gods_eye_terrain_diagnostic gods_eye_eonet_retry gods_eye_surface_catalog regional_internet_evidence legacy_internet_retry watch_dawg_utility_aggregate trustworthy_public_review prosper_public_opportunity_diagnostic compare_retained_snapshots; do
             bash scripts/run_evidence_step.sh "tests-$suite" python3 -m unittest discover -s tests -p "test_$suite.py" -v
           done
       - name: Execute standalone Watch-Dawg and validate public coverage

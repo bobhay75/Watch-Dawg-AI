@@ -94,6 +94,21 @@ def populate(root, power_count=0):
 
 
 class PublicReviewTests(unittest.TestCase):
+    def test_sema_explicit_lower_bound_is_not_upgraded_to_exact_count(self):
+        replay = json.loads((Path(__file__).parent / "fixtures/trustworthy_live_receipt_50004917067.json").read_text())
+        utility = copy.deepcopy(replay["utility"])
+        target = utility["sources"]["sema"]["tables"]["systems"]["aggregates"]
+        target["City of Springfield"] = {"status": "aggregate_retrieved", "customers_minimum": 120000, "customer_count_qualifier": "at_least", "outages": 2, "customers_affected": 30}
+        def review():
+            row = next(r for r in tw.review_utility(utility, tw.utc(replay["review_at_utc"])) if r["source_id"] == "sema")
+            return row["summary"]["published_sections"]["systems"]["documented_aggregates"]
+        row = review()["City of Springfield"]
+        self.assertEqual(row["customers_minimum"], 120000)
+        self.assertEqual(row["customer_count_qualifier"], "at_least")
+        self.assertNotIn("customers", row)
+        target["City of Springfield"]["customers"] = 120000
+        self.assertNotIn("City of Springfield", review())
+
     def test_actual_retained_archive_and_partial_sema_replay(self):
         replay = json.loads((Path(__file__).parent / "fixtures/trustworthy_live_receipt_50004917067.json").read_text())
         now = tw.utc(replay["review_at_utc"])

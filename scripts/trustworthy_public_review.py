@@ -469,12 +469,19 @@ def sema_sections(item, stamp):
             row_data = rows.get(label)
             if not isinstance(row_data, dict) or row_data.get("status") != "aggregate_retrieved":
                 continue
-            keys = ("reported_outage_value",) if key == "cooperatives" else ("customers", "outages", "customers_affected")
+            # A published "120,000+" is a lower bound, never an exact count.
+            lower_bound = key == "systems" and row_data.get("customer_count_qualifier") == "at_least"
+            if lower_bound and "customers" in row_data:
+                continue  # contradictory count conventions
+            customer_field = "customers_minimum" if lower_bound else "customers"
+            keys = ("reported_outage_value",) if key == "cooperatives" else (customer_field, "outages", "customers_affected")
             if not all(valid_count(row_data.get(k)) for k in keys):
                 continue
-            if key == "systems" and not 0 <= row_data["customers_affected"] <= row_data["customers"] or key == "systems" and row_data["customers"] <= 0:
+            if key == "systems" and (not 0 <= row_data["customers_affected"] <= row_data[customer_field] or row_data[customer_field] <= 0):
                 continue
             accepted[label] = {k: row_data[k] for k in keys}
+            if lower_bound:
+                accepted[label]["customer_count_qualifier"] = "at_least"
         if accepted:
             sections[key] = {"conditions_as_of_utc": iso(event_stamp), "age_hours_at_collection": age, "freshness": freshness,
                              "documented_aggregates": accepted, "unavailable_aggregate_labels": sorted(set(labels) - set(accepted))}

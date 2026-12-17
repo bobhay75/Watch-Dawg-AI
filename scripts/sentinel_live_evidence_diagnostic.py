@@ -1,14 +1,17 @@
 """Read-only, bounded public-data diagnostic. No deployment or attribution."""
 import datetime as dt
+import errno
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import sys
+import time
 import xml.etree.ElementTree as ET
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
+from urllib.error import HTTPError, URLError
 
 NOW = dt.datetime.now(dt.timezone.utc)
 
@@ -29,6 +32,41 @@ def emit(kind, result):
             json.dumps(result, sort_keys=True, indent=2) + "\n", encoding="utf-8")
 
 
+def read_internet_with_retry(url, attempts):
+    # Only retry transient public GET transport errors, never denied or invalid data.
+    for n in range(1, 4):
+        row = {"attempt": n, "started_at": dt.datetime.now(dt.timezone.utc).isoformat()}
+        attempts.append(row)
+        try:
+            raw = read(url, 5_000_000)
+        except Exception as exc:
+            row.update(status="failed", error_type=type(exc).__name__, finished_at=dt.datetime.now(dt.timezone.utc).isoformat())
+            if isinstance(exc, HTTPError):
+                transient = exc.code in {429, 502, 503, 504}
+                row["http_status"] = exc.code
+            elif isinstance(exc, URLError):
+                reason = exc.reason
+                transient = isinstance(reason, TimeoutError) or (isinstance(reason, OSError) and reason.errno in {errno.ENETUNREACH, errno.ETIMEDOUT, errno.ECONNRESET, errno.EHOSTUNREACH})
+            else:
+                transient = isinstance(exc, TimeoutError)
+            delay = n
+            if isinstance(exc, HTTPError) and exc.headers and exc.headers.get("Retry-After"):
+                try:
+                    requested = int(exc.headers["Retry-After"])
+                    if not 0 <= requested <= 5:
+                        transient = False
+                    delay = max(delay, requested)
+                except (TypeError, ValueError):
+                    transient = False
+            row["retried"] = bool(transient and n < 3)
+            if not row["retried"]:
+                raise
+            time.sleep(delay)
+        else:
+            row.update(status="retrieved", finished_at=dt.datetime.now(dt.timezone.utc).isoformat())
+            return raw
+
+
 def internet():
     sources = {
         "atlas_connected": "https://atlas.ripe.net/api/v2/probes/?country_code=US&status=1&page_size=1",
@@ -37,8 +75,9 @@ def internet():
     }
     results = {}
     for name, url in sources.items():
+        attempts = []
         try:
-            raw = read(url, 5_000_000)
+            raw = read_internet_with_retry(url, attempts)
             p = json.loads(raw)
             if name.startswith("atlas"):
                 v = p["count"]
@@ -48,9 +87,9 @@ def internet():
                 v = {"overall": p["status"], "page_updated_at": p["page"].get("updated_at"),
                      "incidents": [{"name": i.get("name"), "status": i.get("status")}
                                    for i in p["incidents"] if i.get("status") not in ("resolved", "postmortem")]}
-            results[name] = {"status": "retrieved", "url": url, "value": v, "sha256": hashlib.sha256(raw).hexdigest()}
+            results[name] = {"status": "retrieved", "url": url, "value": v, "sha256": hashlib.sha256(raw).hexdigest(), "transport_attempts": attempts}
         except Exception as e:
-            results[name] = {"status": "unavailable", "url": url, "error": str(e)[:250]}
+            results[name] = {"status": "unavailable", "url": url, "error": str(e)[:250], "transport_attempts": attempts}
     emit("internet", {"retrieved_at": NOW.isoformat(), "sources": results,
           "limits": "US Atlas probe counts are sampled status, not local or population outage rates. Cloudflare service status is not national connectivity. No regional all-clear."})
     return all(v["status"] == "retrieved" for v in results.values())
@@ -119,30 +158,6 @@ def satellite():
               "median_change_K": round(float(np.median(change)), 2),
               "absolute_change_5K_or_more_percent": round(float((np.abs(change) >= 5).mean() * 100), 2),
               "limits": "Cloud-top/surface brightness temperature, not terrain elevation or direct outage detection. No causal or hazard inference from pixel differences alone."}
-    # Export actual masked pixels, not a synthetic illustration. Portable SVG
-    # requires no additional scientific or plotting dependencies.
-    folder = os.environ.get("SENTINEL_EVIDENCE_DIR")
-    if folder:
-        import html
-        rows, cols = np.where(aq | bq)
-        r0, r1, c0, c1 = rows.min(), rows.max(), cols.min(), cols.max()
-        w, h = int(c1-c0+1), int(r1-r0+1)
-        scale = 6
-        for name, values, mask, label, lo, hi in (
-            ("prior", av, aq, a["acquisition_utc"], 240, 290),
-            ("latest", bv, bq, b["acquisition_utc"], 240, 290),
-            ("change", bv-av, common, "Latest minus prior", -15, 15),
-        ):
-            parts = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{max(w*scale,440)}" height="{h*scale+80}">',
-                     '<rect width="100%" height="100%" fill="#202020"/>',
-                     f'<text x="8" y="18" fill="white" font-size="13">{html.escape(label)}</text>',
-                     f'<text x="8" y="36" fill="white" font-size="12">GOES-19 C13 | {lo} to {hi} K | dark to light</text>']
-            for rr, cc in zip(*np.where(mask)):
-                shade = int(np.clip((values[rr,cc]-lo)/(hi-lo),0,1)*255)
-                parts.append(f'<rect x="{(cc-c0)*scale}" y="{(rr-r0)*scale+44}" width="{scale}" height="{scale}" fill="rgb({shade},{shade},{shade})"/>')
-            parts.append('</svg>')
-            path = Path(folder) / ("goes-" + name + ".svg")
-            path.write_text("".join(parts), encoding="utf-8")
     emit("satellite_pixel", result)
     return True
 
