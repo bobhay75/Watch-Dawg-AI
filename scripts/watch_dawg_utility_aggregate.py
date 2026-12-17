@@ -1,0 +1,330 @@
+"""Public aggregate-only Missouri/Ozarks electric reliability evidence.
+
+This diagnostic reads an operator-published current-status page and an official
+statewide daily brief. It does not read infrastructure maps, customer addresses,
+facility lists, account portals, or undocumented map endpoints.
+"""
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timezone
+import hashlib
+import json
+from html.parser import HTMLParser
+import re
+from pathlib import Path
+import shutil
+import subprocess
+from urllib.parse import urlparse
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+from zoneinfo import ZoneInfo
+
+
+SPP_URL = "https://www.spp.org/grid-conditions"
+SEMA_URL = "https://sema.dps.mo.gov/newspubs/docs/dailybriefs.pdf"
+WRVEC_PUBLIC_URL = "https://www.whiteriver.org/outages/"
+AMEC_PUBLIC_URL = "https://outages.amec.org/outages/maps?embedded"
+SPRINGFIELD_PUBLIC_URL = "https://www.cityutilities.net/outagemap"
+MAX_HTML_BYTES = 2_000_000
+MAX_PDF_BYTES = 24_000_000
+MAX_PDF_TEXT = 4_000_000
+SNAPSHOT_MAX_AGE_HOURS = 36
+LOCAL_TZ = ZoneInfo("America/Chicago")
+COOPS = ("White River Valley", "Ozark Electric", "Southwest", "Barry County", "Webster County", "New-Mac Electric")
+SYSTEMS = ("City of Springfield", "Liberty Utilities")
+_SPACE = re.compile(r"\s+")
+_INTEGER = r"(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)"
+_DATE_TIME = re.compile(
+    r"Conditions\s+as\s+of\s*:\s*(\d{1,2}/\d{1,2}/\d{4})\s+(\d{1,2}:\d{2})\s*(AM|PM)\b",
+    re.IGNORECASE,
+)
+
+
+def _clean(text):
+    return _SPACE.sub(" ", text).strip()
+
+
+def _is_https_host(url, host):
+    parsed = urlparse(url)
+    return (
+        parsed.scheme == "https"
+        and parsed.hostname == host
+        and parsed.port is None
+        and parsed.username is None
+        and parsed.password is None
+    )
+
+
+class _SameHostRedirect(HTTPRedirectHandler):
+    def __init__(self, host):
+        self.host = host
+        self.remaining = 2
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if self.remaining <= 0 or not _is_https_host(newurl, self.host):
+            raise ValueError("refused redirect outside the source host or bound")
+        self.remaining -= 1
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def fetch(url, limit, expected_content):
+    """Single bounded public GET, never following a cross-host redirect."""
+    host = urlparse(url).hostname
+    if host not in {"www.spp.org", "sema.dps.mo.gov"} or not _is_https_host(url, host):
+        raise ValueError("unapproved source URL")
+    opener = build_opener(_SameHostRedirect(host))
+    request = Request(url, headers={
+        "User-Agent": "Watch-Dawg public aggregate evidence research",
+        "Accept": expected_content,
+    })
+    with opener.open(request, timeout=20) as response:
+        actual_type = response.headers.get_content_type()
+        if actual_type != expected_content:
+            raise ValueError("unexpected content type: " + actual_type)
+        raw = response.read(limit + 1)
+        if len(raw) > limit:
+            raise ValueError("source response exceeded bounded byte limit")
+        return raw, {
+            "final_url": response.geturl(),
+            "sha256": hashlib.sha256(raw).hexdigest(),
+            "bytes": len(raw),
+            "last_modified_header": response.headers.get("Last-Modified"),
+        }
+
+
+class _Headings(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts = []
+        self.headings = []
+        self.heading_tag = None
+
+    def handle_starttag(self, tag, attrs):
+        if re.fullmatch(r"h[1-6]", tag) and self.heading_tag is None:
+            self.heading_tag = tag
+            self.parts = []
+
+    def handle_endtag(self, tag):
+        if tag == self.heading_tag:
+            self.headings.append(_clean("".join(self.parts)))
+            self.heading_tag = None
+            self.parts = []
+
+    def handle_data(self, data):
+        if self.heading_tag is not None:
+            self.parts.append(data)
+
+
+def _classify_operator_status(status):
+    lower = status.casefold()
+    if lower.startswith(("baseline normal operating conditions", "normal operations", "normal operating conditions")):
+        return "normal_as_published"
+    if lower.startswith(("weather advisory", "resource advisory", "conservative operations advisory")):
+        return "advisory_as_published"
+    if lower.startswith("energy emergency alert"):
+        return "energy_emergency_as_published"
+    if lower.startswith("restoration event"):
+        return "restoration_as_published"
+    return "unknown_published_status"
+
+
+def parse_spp(html):
+    parser = _Headings()
+    parser.feed(html)
+    if not any(h.casefold() == "current grid conditions" for h in parser.headings):
+        raise ValueError("operator page did not have the expected current-conditions heading")
+    # Ignore old advisory text entirely; only current documented headings count.
+    matches = {"east": set(), "west": set()}
+    for heading in parser.headings:
+        match = re.fullmatch(r"(East|West)\s+BAA\s*:\s*(.{1,200})", heading, re.IGNORECASE)
+        if match:
+            matches[match[1].lower()].add(match[2])
+    if any(len(values) != 1 for values in matches.values()):
+        raise ValueError("operator status absent or conflicting")
+    result = {}
+    for area, values in matches.items():
+        status = next(iter(values))
+        classification = _classify_operator_status(status)
+        if classification == "unknown_published_status":
+            raise ValueError("unrecognized operator status; do not infer normal operation")
+        result[area] = {"status_text": status, "classification": classification}
+    return result
+
+
+def _pdf_to_text(raw):
+    if not raw.startswith(b"%PDF-"):
+        raise ValueError("official daily brief is not a PDF")
+    executable = shutil.which("pdftotext")
+    if not executable:
+        raise RuntimeError("pdftotext unavailable; PDF aggregate extraction not performed")
+    proc = subprocess.run(
+        [executable, "-f", "1", "-l", "60", "-layout", "-enc", "UTF-8", "-", "-"],
+        input=raw, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30, check=True,
+    )
+    if len(proc.stdout) > MAX_PDF_TEXT:
+        raise ValueError("bounded PDF extraction exceeded text size limit")
+    return proc.stdout.decode("utf-8", errors="strict")
+
+
+def _timestamp(page):
+    stamps = set()
+    for match in _DATE_TIME.finditer(page):
+        value = datetime.strptime(" ".join(match.groups()).upper(), "%m/%d/%Y %I:%M %p")
+        stamps.add(value.replace(tzinfo=LOCAL_TZ).astimezone(timezone.utc))
+    if len(stamps) != 1:
+        raise ValueError("daily brief page lacks an unambiguous conditions timestamp")
+    return next(iter(stamps))
+
+
+def _date_receipt(page, now):
+    stamp = _timestamp(page)
+    age = (now - stamp).total_seconds() / 3600
+    # Reject genuinely future-dated observations; small clock-skew allowance.
+    if age < -0.25:
+        raise ValueError("future conditions timestamp")
+    return {
+        "conditions_as_of_utc": stamp.isoformat(),
+        "age_hours": round(max(age, 0), 2),
+        "freshness": "recent_snapshot" if age <= SNAPSHOT_MAX_AGE_HOURS else "stale_snapshot",
+    }
+
+
+def _numeric(text):
+    return int(text.replace(",", ""))
+
+
+def _row_system(page, label):
+    row_pattern = re.compile(
+        r"^\s*" + re.escape(label) + r"\s{2,}(" + _INTEGER + r")\s{2,}(" + _INTEGER
+        + r")\s{2,}(" + _INTEGER + r")\s*$",
+        re.IGNORECASE,
+    )
+    matches = {_numeric_tuple(m.groups()) for line in page.splitlines() if (m := row_pattern.fullmatch(line))}
+    if len(matches) != 1:
+        return {"status": "not_unambiguously_extracted"}
+    customers, outages, affected = next(iter(matches))
+    if affected > customers or customers == 0:
+        return {"status": "invalid_published_aggregate"}
+    return {"status": "aggregate_retrieved", "customers": customers, "outages": outages, "customers_affected": affected}
+
+
+def _numeric_tuple(fields):
+    return tuple(_numeric(value) for value in fields)
+
+
+def _row_coop(page, label):
+    # Cooperatives can be in several side-by-side tables. Only the integer
+    # immediately following the exact coop label is used. Blank cells remain
+    # unknown, never translated to zero or a neighboring row/column value.
+    label_pattern = re.compile(r"(?<![A-Za-z\-])" + re.escape(label) + r"(?![A-Za-z\-])", re.IGNORECASE)
+    row_pattern = re.compile(r"^[ \t]{2,}(" + _INTEGER + r")(?=[ \t]{2,}|\s*$)")
+    values = set()
+    present = False
+    for line in page.splitlines():
+        for match in label_pattern.finditer(line):
+            present = True
+            number = row_pattern.match(line[match.end():])
+            if number:
+                values.add(_numeric(number[1]))
+    if len(values) == 1:
+        return {"status": "aggregate_retrieved", "reported_outage_value": next(iter(values))}
+    if len(values) > 1:
+        return {"status": "conflicting_values"}
+    return {"status": "no_numeric_value_displayed" if present else "not_unambiguously_extracted"}
+
+
+def _find_page(pages, title):
+    # In the PowerPoint-exported PDF the slide title may share its rendered
+    # line with a date/timestamp in an adjacent text box. Only consider the
+    # first 12 nonempty lines and a whole title field, not a mention lower in
+    # a table, footnote, or unrelated narrative.
+    title_re = re.compile(r"(?:^|\s{2,})" + re.escape(title) + r"(?:\s{2,}|$)", re.IGNORECASE)
+    matches = [
+        p for p in pages
+        if any(title_re.search(line.strip()) for line in [row for row in p.splitlines() if row.strip()][:12])
+    ]
+    if len(matches) != 1:
+        raise ValueError("expected one daily brief page headed " + title)
+    return matches[0]
+
+
+def parse_sema(text, now):
+    if now.tzinfo is None:
+        raise ValueError("observation time must be timezone-aware")
+    pages = text.split("\f")
+    result = {}
+    for key, title, labels, reader in (
+        ("cooperatives", "Electric Cooperative Outages", COOPS, _row_coop),
+        ("systems", "Electrical System Outages", SYSTEMS, _row_system),
+    ):
+        try:
+            page = _find_page(pages, title)
+            receipt = _date_receipt(page, now)
+            rows = {label: reader(page, label) for label in labels}
+            result[key] = {**receipt, "status": "published_snapshot", "aggregates": rows}
+        except ValueError as exc:
+            result[key] = {"status": "unavailable", "reason": str(exc)}
+    return result
+
+
+def collect(now, get=fetch, to_text=_pdf_to_text):
+    if now.tzinfo is None:
+        raise ValueError("observation time must be timezone-aware")
+    sources = {}
+    try:
+        raw, receipt = get(SPP_URL, MAX_HTML_BYTES, "text/html")
+        conditions = parse_spp(raw.decode("utf-8", errors="strict"))
+        sources["spp"] = {
+            "status": "retrieved",
+            "url": SPP_URL,
+            **receipt,
+            "conditions": conditions,
+            "limits": "Operator's published East/West balancing-authority status, not local customer outage counts. No independent operator update time is asserted; HTTP Last-Modified is only a retrieval header.",
+        }
+    except Exception as exc:
+        sources["spp"] = {"status": "unavailable", "url": SPP_URL, "reason": f"{type(exc).__name__}: {exc}"[:240]}
+    try:
+        raw, receipt = get(SEMA_URL, MAX_PDF_BYTES, "application/pdf")
+        tables = parse_sema(to_text(raw), now)
+        is_complete = all(table["status"] == "published_snapshot" for table in tables.values())
+        any_extracted = any(
+            row["status"] == "aggregate_retrieved"
+            for table in tables.values() for row in table.get("aggregates", {}).values()
+        )
+        sources["sema"] = {
+            "status": "retrieved" if is_complete and any_extracted else "incomplete",
+            "url": SEMA_URL,
+            **receipt,
+            "tables": tables,
+            "limits": "Official weekday state snapshot of published utility/co-op data; blank and unparseable cells are not zero, and stale snapshots are not current observations.",
+        }
+    except Exception as exc:
+        sources["sema"] = {"status": "unavailable", "url": SEMA_URL, "reason": f"{type(exc).__name__}: {exc}"[:240]}
+    return {
+        "schema": "watch-dawg-utility-aggregate/v1",
+        "observed_at_utc": now.astimezone(timezone.utc).isoformat(),
+        "sources": sources,
+        "direct_utility_coverage": {
+            "status": "not_performed",
+            "official_public_maps": {
+                "White River Valley Electric Cooperative": WRVEC_PUBLIC_URL,
+                "Association of Missouri Electric Cooperatives": AMEC_PUBLIC_URL,
+                "City Utilities of Springfield": SPRINGFIELD_PUBLIC_URL,
+            },
+            "reason": "Interactive maps provide direct utility information, but no documented aggregate machine feed was verified. SEMA is an official secondary snapshot, not a direct live utility reading.",
+        },
+        "limits": "Aggregate-only public records. No individual outages, addresses, facility data, network probing, or inference of local all-clear. Operator and utility scope are distinct.",
+    }
+
+
+if __name__ == "__main__":
+    argument_parser = argparse.ArgumentParser()
+    argument_parser.add_argument("--output", type=Path, required=True)
+    args = argument_parser.parse_args()
+    evidence = collect(datetime.now(timezone.utc))
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(json.dumps(evidence, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+    print("UTILITY_AGGREGATE_EVIDENCE " + json.dumps(evidence, sort_keys=True))
+    # A run may successfully preserve truthful failed-coverage receipts. Nonzero
+    # exit specifically means no source produced an accepted source snapshot.
+    raise SystemExit(0 if any(row["status"] == "retrieved" for row in evidence["sources"].values()) else 1)

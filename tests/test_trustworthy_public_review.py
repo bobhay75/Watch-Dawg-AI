@@ -1,0 +1,169 @@
+"""Offline regression fixtures for the standalone public-evidence review."""
+from datetime import datetime, timedelta, timezone
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from urllib.parse import parse_qs, urlsplit
+
+from scripts import trustworthy_public_review as tw
+
+
+NOW = datetime(2026, 12, 17, 8, 0, tzinfo=timezone.utc)
+STAMP = NOW.isoformat()
+HASH = "a" * 64
+
+
+def save(path, obj):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(obj), encoding="utf-8")
+
+
+def snapshot(root, doc):
+    root.mkdir(parents=True, exist_ok=True)
+    raw = b'{"collector":"fixture"}'
+    (root / "latest-raw.json").write_bytes(raw)
+    save(root / "latest-observations.json", {**doc, "raw_file": "latest-raw.json", "raw_sha256": hashlib.sha256(raw).hexdigest()})
+
+
+def post(key, author, text, stamp=STAMP, embed=None, reply=None):
+    record = {"text": text, "createdAt": stamp}
+    if embed:
+        record["embed"] = embed
+    if reply:
+        record["reply"] = reply
+    return {"uri": f"at://did:plc:{author}/app.bsky.feed.post/{key}",
+            "author": {"did": "did:plc:" + author, "handle": author + ".example"},
+            "record": record, "indexedAt": STAMP}
+
+
+def populate(root, power_count=0):
+    evidence, noaa, eonet = root / "evidence", root / "noaa", root / "eonet"
+    save(evidence / "watch-dawg.json", {
+        "schema": "watch-dawg-public-feed-report-v1", "region": "MO", "collected_at_utc": STAMP,
+        "queried_urls": {"power": ["https://poweroutmap.com/api/v1/outages/states/MO"],
+                         "internet": ["https://api.ioda.inetintel.cc.gatech.edu/v2/outages/alerts"]},
+        "source_failures": {}, "verification": {"feed_checks": {
+            "power": {"status": "response_validated", "matching_observations": power_count},
+            "internet": {"status": "response_validated", "matching_observations": 0},
+        }},
+    })
+    save(evidence / "internet.json", {"retrieved_at": STAMP, "sources": {
+        "atlas_connected": {"status": "retrieved", "url": "https://atlas.ripe.net/api/v2/probes/", "sha256": HASH, "value": 12},
+        "atlas_disconnected": {"status": "retrieved", "url": "https://atlas.ripe.net/api/v2/probes/", "sha256": HASH, "value": 2},
+        "cloudflare_services": {"status": "retrieved", "url": "https://www.cloudflarestatus.com/api/v2/summary.json", "sha256": HASH, "value": {"overall": {}}},
+    }})
+    save(evidence / "satellite_pixel.json", {"retrieved_at": STAMP, "common_pixels": 12, "scenes": [
+        {"url": "https://noaa-goes19.s3.amazonaws.com/ABI-L2-CMIPC/a.nc", "sha256": HASH, "acquisition_utc": (NOW - timedelta(minutes=30)).isoformat()},
+        {"url": "https://noaa-goes19.s3.amazonaws.com/ABI-L2-CMIPC/b.nc", "sha256": HASH, "acquisition_utc": (NOW - timedelta(minutes=5)).isoformat()},
+    ]})
+    save(evidence / "surface_catalog.json", {"retrieved_at": STAMP, "sources": {
+        name: {"status": "catalog_retrieved", "url": "https://earth-search.aws.element84.com/v1/search", "scenes": [], "more_pages": True}
+        for name in ("sentinel-1-grd", "sentinel-2-l2a")
+    }})
+    save(evidence / "terrain.json", {"retrieved_at": STAMP, "catalog_url": "https://tnmaccess.nationalmap.gov/api/v1/products",
+        "catalog_status": "retrieved", "returned_products": 10, "comparison": {"status": "unavailable"}})
+    spp = "https://www.spp.org/grid-conditions"
+    sema = "https://sema.dps.mo.gov/newspubs/docs/dailybriefs.pdf"
+    save(evidence / "utility_aggregate.json", {"schema": "watch-dawg-utility-aggregate/v1", "observed_at_utc": STAMP, "sources": {
+        "spp": {"status": "retrieved", "url": spp, "final_url": spp, "sha256": HASH, "conditions": {"east": {}}},
+        "sema": {"status": "retrieved", "url": sema, "final_url": sema, "sha256": HASH, "tables": {"systems": {}}},
+    }})
+    ioda_url = "https://api.ioda.inetintel.cc.gatech.edu/v2/signals/raw/region/4426"
+    save(evidence / "regional-internet.json", {"schema": "watch-dawg-regional-internet-evidence/1", "retrieved_at_utc": STAMP, "sources": {
+        "ioda_scope": {"status": "validated", "region": "Missouri", "region_code": "4426", "url": ioda_url, "sha256": HASH},
+        "ioda_bgp": {"status": "comparison_available", "url": ioda_url, "sha256": HASH, "region_code": "4426", "baseline_window_count": 5},
+        "ioda_ping-slash24": {"status": "incomplete_baseline", "url": ioda_url, "sha256": HASH, "region_code": "4426", "baseline_window_count": 1},
+    }})
+    opp = "https://joinhandshake.com/ai/opportunities/everyday-tasks-video-contributor/"
+    save(evidence / "prosper.json", {"schema": "prosper-public-opportunity-evidence-v1", "collected_at_utc": STAMP, "sources": [
+        {"id": "handshake-video-tasks", "source_url": opp, "final_url": opp, "response_sha256": HASH, "guaranteed_placement": False,
+         "status": "live_public_terms_observed", "cost_gate": "hold_required_equipment_reimbursement_may_require_upfront_purchase"},
+    ]})
+    alert_url = "https://api.weather.gov/alerts/urn:oid:test"
+    snapshot(noaa, {"retrieved_at": STAMP, "source": "https://api.weather.gov/alerts/active?area=MO",
+        "observations": [{"id": "alert1", "source": {"name": "NOAA National Weather Service", "url": alert_url},
+                          "observed_at": STAMP, "evidence": [{"kind": "primary", "url": alert_url}]}]})
+    snapshot(eonet, {"retrieved_at": STAMP, "source": "https://eonet.gsfc.nasa.gov/api/v3/events",
+        "events": [{"id": "event1", "source": {"name": "NASA EONET", "url": "https://eonet.gsfc.nasa.gov/api/v3/events/EONET1"},
+            "missouri_point_match": False, "ozarks_point_match": False}]})
+    return evidence, noaa, eonet
+
+
+class PublicReviewTests(unittest.TestCase):
+    def test_reviews_multiple_actual_collector_schemas_without_claim_promotion(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = populate(Path(tmp))
+            report = tw.review(*paths, now=NOW)
+        by_id = {r["source_id"]: r for r in report["source_reviews"]}
+        self.assertEqual(len(by_id), 26)
+        self.assertEqual(by_id["nasa_eonet"]["evidence_kind"], "curated_event_catalog")
+        self.assertEqual(by_id["cloudflare_services"]["evidence_kind"], "provider_service_status")
+        self.assertEqual(by_id["noaa_goes19"]["coverage_status"], "analysis_receipt_documented")
+        self.assertEqual(by_id["usgs_3dep"]["coverage_status"], "bounded_catalog_documented")
+        self.assertEqual(by_id["usgs_historical_archive"]["coverage_status"], "unavailable_or_incomplete")
+        self.assertEqual(by_id["spp"]["coverage_status"], "source_documented")
+        self.assertEqual(by_id["direct_local_utility"]["coverage_status"], "unavailable_or_incomplete")
+        self.assertEqual(by_id["ioda_bgp"]["coverage_status"], "analysis_receipt_documented")
+        self.assertEqual(by_id["ioda_ping-slash24"]["coverage_status"], "unavailable_or_incomplete")
+        self.assertEqual(by_id["handshake-video-tasks"]["summary"]["upfront_cost_gate"], "hold_or_manual_cost_confirmation_required")
+        self.assertEqual(by_id["poweroutmap_aggregator"]["summary"]["matching_observations"], 0)
+        self.assertEqual(report["file_receipts"]["noaa_snapshot"]["retained_raw_sha256"], hashlib.sha256(b'{"collector":"fixture"}').hexdigest())
+        self.assertEqual(report["coverage_status"], "incomplete")
+        self.assertEqual(report["verified_incident_claims"], 0)
+        self.assertFalse(report["public_release_approved"])
+
+    def test_social_dedup_shared_dependencies_and_publication_time(self):
+        text = "Missouri power outage https://example.org/story?utm_source=a"
+        posts = [post("a", "alice", text), post("b", "bob", "Ozarks power outage https://example.org/story?utm_source=b"),
+                 post("c", "alice", "Missouri power outage update"),
+                 post("d", "carol", "Branson outage"),  # ambiguous regional keyword rejected
+                 post("e", "dave", "Missouri power outage", (NOW - timedelta(days=2)).isoformat()),
+                 post("f", "eve", "90-day blackout rumor")]
+        seen_urls = []
+        def fetch(url):
+            seen_urls.append(url)
+            return {"posts": posts, "cursor": "bounded-more"}, HASH
+        result = tw.collect_social(NOW, fetch)
+        self.assertEqual(len(seen_urls), len(tw.SOCIAL_QUERIES))
+        self.assertTrue(all(parse_qs(urlsplit(u).query)["limit"] == ["20"] for u in seen_urls))
+        self.assertEqual(result["unique_candidates"], 4)
+        self.assertEqual(sorted(x["unique_posts"] for x in result["dependency_clusters"]), [1, 3])
+        self.assertEqual(result["independent_witness_count"], None)
+        self.assertEqual(result["verified_claims"], 0)
+        self.assertTrue(all(x["event_time_utc"] is None for x in result["candidates"]))
+        rendered = json.dumps(result)
+        self.assertNotIn("did:plc:", rendered)
+        self.assertNotIn("alice.example", rendered)
+        self.assertNotIn("example.org/story", rendered)
+        self.assertNotIn("power outage update", rendered)
+
+    def test_topic_overlap_is_not_corroboration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = populate(Path(tmp), power_count=1)
+            report = tw.review(*paths, now=NOW, collect_public_social=True,
+                               social_fetcher=lambda url: ({"posts": [post("a", "alice", "Missouri power outage")]}, HASH))
+        self.assertEqual(len(report["thematic_overlap_review_candidates"]), 1)
+        self.assertEqual(report["thematic_overlap_review_candidates"][0]["classification"], "thematic_overlap_review_required")
+        self.assertEqual(report["independently_corroborated_claims"], 0)
+
+    def test_failed_social_or_missing_snapshot_remains_incomplete(self):
+        def fail(url):
+            raise OSError("unavailable")
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = populate(Path(tmp))
+            (paths[1] / "latest-raw.json").write_bytes(b"tampered")
+            report = tw.review(*paths, now=NOW, collect_public_social=True, social_fetcher=fail)
+        self.assertEqual(report["public_social"]["status"], "unavailable_or_incomplete")
+        self.assertEqual(report["coverage_status"], "incomplete")
+        self.assertIn("noaa_snapshot", {r["source_id"] for r in report["source_reviews"] if r["coverage_status"] == "unavailable_or_incomplete"})
+
+    def test_rejects_lookalike_hosts_and_stale_receipts(self):
+        self.assertFalse(tw.source_url("https://api.weather.gov.example.org/alerts/fake", "noaa"))
+        self.assertFalse(tw.source_url("https://evil.example/?https://api.weather.gov/alerts/fake", "noaa"))
+        self.assertFalse(tw.fresh((NOW - timedelta(days=1)).isoformat(), NOW))
+
+
+if __name__ == "__main__":
+    unittest.main()

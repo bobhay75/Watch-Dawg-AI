@@ -1,0 +1,658 @@
+#!/usr/bin/env python3
+"""Standalone public-evidence review; conservative evidence classes, no LLM.
+
+Reads only named local collector outputs and, when explicitly requested, bounded
+public Bluesky search results. No active measurements, logins, posts, or private
+data. Source-document validation and thematic overlap do not verify an incident.
+"""
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timedelta, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+from urllib.parse import urlencode, urlsplit, urlunsplit, parse_qsl
+from urllib.request import Request, build_opener, HTTPRedirectHandler
+
+
+MAX_BYTES = 20 * 1024 * 1024
+SOCIAL_MAX_BYTES = 2_000_000
+SOCIAL_LIMIT = 20
+PUBLIC_SEARCH = "https://public.api.bsky.app/xrpc/app.bsky.feed.searchPosts"
+SOCIAL_QUERIES = ("Missouri outage", "Ozarks outage", "Branson outage", "90 day blackout")
+SOURCE_RULES = {
+    "poweroutmap": ("poweroutmap.com", "/api/v1/outages/states/"),
+    "ioda": ("api.ioda.inetintel.cc.gatech.edu", "/v2/"),
+    "noaa": ("api.weather.gov", "/alerts/"),
+    "eonet": ("eonet.gsfc.nasa.gov", "/api/v3/events"),
+    "ripe": ("atlas.ripe.net", "/api/v2/probes/"),
+    "cloudflare": ("www.cloudflarestatus.com", "/api/v2/summary.json"),
+    "goes19": ("noaa-goes19.s3.amazonaws.com", "/ABI-L2-CMIPC/"),
+    "sentinel_stac": ("earth-search.aws.element84.com", "/v1/search"),
+    "usgs_3dep": ("tnmaccess.nationalmap.gov", "/api/v1/products"),
+    "spp": ("www.spp.org", "/grid-conditions"),
+    "sema": ("sema.dps.mo.gov", "/newspubs/docs/dailybriefs.pdf"),
+    "radar": ("radar.cloudflare.com", "/outage-center"),
+    "usgs_archive": ("rockyweb.usgs.gov", "/vdelivery/Datasets/Staged/Elevation/1/TIFF/historical/"),
+    "usgs_archive_mirror": ("prd-tnm.s3.amazonaws.com", "/StagedProducts/Elevation/1/TIFF/historical/"),
+    "prosper_osborne": ("osborneconstruction.discovered.ai", "/job-details/"),
+    "prosper_handshake": ("joinhandshake.com", "/ai/opportunities/"),
+}
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def digest_text(value):
+    return digest(value.encode("utf-8"))
+
+
+def utc(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        result = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return result.astimezone(timezone.utc) if result.tzinfo else None
+    except (ValueError, OverflowError):
+        return None
+
+
+def iso(value):
+    return value.astimezone(timezone.utc).isoformat()
+
+
+def source_url(url, key):
+    if not isinstance(url, str) or any(c.isspace() or ord(c) < 32 for c in url):
+        return False
+    try:
+        host, prefix = SOURCE_RULES[key]
+        parsed = urlsplit(url)
+        return (parsed.scheme == "https" and parsed.hostname == host
+                and parsed.port in (None, 443) and not parsed.username and not parsed.password
+                and not parsed.fragment and parsed.path.startswith(prefix)
+                and not any(c in url for c in '<>"\\'))
+    except (ValueError, KeyError):
+        return False
+
+
+def read_local(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise ValueError("evidence must be a regular file")
+        raw = stream.read(MAX_BYTES + 1)
+    if len(raw) > MAX_BYTES:
+        raise ValueError("evidence exceeds safe size")
+    return raw
+
+
+def load_document(path):
+    raw = read_local(path)
+    doc = json.loads(raw)
+    if not isinstance(doc, dict):
+        raise ValueError("evidence must be a JSON object")
+    return doc, digest(raw)
+
+
+def load_snapshot(directory):
+    files = sorted(Path(directory).glob("*-observations.json"))
+    if not files:
+        raise ValueError("no retained snapshot manifest")
+    path = files[-1]
+    doc, receipt = load_document(path)
+    raw_name, raw_digest = doc.get("raw_file"), doc.get("raw_sha256")
+    if (not isinstance(raw_name, str) or Path(raw_name).name != raw_name
+            or not raw_name.endswith("-raw.json") or not isinstance(raw_digest, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", raw_digest)):
+        raise ValueError("missing or invalid raw snapshot receipt")
+    if digest(read_local(path.parent / raw_name)) != raw_digest:
+        raise ValueError("retained snapshot digest mismatch")
+    return doc, receipt, raw_digest
+
+
+def valid_count(value):
+    return type(value) is int and value >= 0
+
+
+def raw_hash(value):
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+
+def fresh(stamp, now):
+    result = utc(stamp)
+    return result is not None and -300 <= (now - result).total_seconds() <= 6 * 3600
+
+
+def row(source, kind, status, urls, stamp, summary, limits):
+    return {"source_id": source, "evidence_kind": kind, "coverage_status": status,
+            "source_urls": sorted(set(urls)), "retrieved_at_utc": stamp,
+            "summary": summary, "limits": limits,
+            "incident_claim_status": "unresolved",
+            "independently_corroborated": False, "publication_approved": False}
+
+
+def review_watchdawg(doc, now):
+    if doc.get("schema") != "watch-dawg-public-feed-report-v1" or doc.get("region") != "MO":
+        raise ValueError("unexpected Watch-Dawg region/schema")
+    stamp = doc.get("collected_at_utc")
+    if not fresh(stamp, now):
+        raise ValueError("missing/stale Watch-Dawg collection timestamp")
+    checks = doc.get("verification", {}).get("feed_checks", {})
+    failures = doc.get("source_failures", {})
+    queries = doc.get("queried_urls", {})
+    if not all(isinstance(x, dict) for x in (checks, failures, queries)):
+        raise ValueError("missing Watch-Dawg coverage metadata")
+    output = []
+    for name, key, source in (("power", "poweroutmap", "poweroutmap_aggregator"),
+                               ("internet", "ioda", "ioda_regional")):
+        check = checks.get(name, {})
+        urls = queries.get(name, [])
+        if not isinstance(check, dict) or not isinstance(urls, list):
+            raise ValueError("invalid public-feed coverage")
+        urls_ok = bool(urls) and all(source_url(u, key) for u in urls)
+        count = check.get("matching_observations")
+        valid = urls_ok and check.get("status") == "response_validated" and name not in failures and valid_count(count)
+        output.append(row(source, "state_feed", "source_documented" if valid else "unavailable_or_incomplete",
+            urls if urls_ok else [], stamp, {"matching_observations": count if valid_count(count) else None},
+            "Thresholded aggregate report; a validated response or zero matches does not verify safety, population-wide coverage, or cause."))
+    return output
+
+
+def review_internet(doc, now):
+    stamp = doc.get("retrieved_at")
+    if not fresh(stamp, now) or not isinstance(doc.get("sources"), dict):
+        raise ValueError("invalid/stale internet fallback report")
+    result = []
+    for name, key, kind, description in (
+        ("atlas_connected", "ripe", "sampled_probe_status", "US probe counts, not Missouri connectivity or subscriber coverage."),
+        ("atlas_disconnected", "ripe", "sampled_probe_status", "US probe counts, not Missouri connectivity or subscriber coverage."),
+        ("cloudflare_services", "cloudflare", "provider_service_status", "Cloudflare service-component status, not regional internet connectivity."),
+    ):
+        item = doc["sources"].get(name, {})
+        if not isinstance(item, dict):
+            item = {}
+        url, value, raw_hash = item.get("url"), item.get("value"), item.get("sha256")
+        hashed = isinstance(raw_hash, str) and re.fullmatch(r"[0-9a-f]{64}", raw_hash) is not None
+        well_formed = (valid_count(value) if key == "ripe" else isinstance(value, dict))
+        ok = source_url(url, key) and item.get("status") == "retrieved" and hashed and well_formed
+        # Never copy arbitrary incident text or source response contents.
+        summary = {"count": value} if ok and key == "ripe" else {"service_status_received": bool(ok)}
+        result.append(row(name, kind, "source_documented" if ok else "unavailable_or_incomplete",
+            [url] if source_url(url, key) else [], stamp, summary, description))
+    return result
+
+
+def review_noaa(doc, now):
+    stamp = doc.get("retrieved_at")
+    if not fresh(stamp, now) or not isinstance(doc.get("observations"), list):
+        raise ValueError("invalid/stale NOAA observations")
+    if doc.get("source") != "https://api.weather.gov/alerts/active?area=MO":
+        raise ValueError("unexpected NOAA snapshot query")
+    seen, urls, malformed = set(), set(), 0
+    for item in doc["observations"]:
+        if not isinstance(item, dict):
+            malformed += 1
+            continue
+        ident, source, evidence = item.get("id"), item.get("source"), item.get("evidence")
+        if isinstance(ident, str) and ident in seen:
+            continue
+        url = source.get("url") if isinstance(source, dict) else None
+        if (not isinstance(ident, str) or not ident or not source_url(url, "noaa")
+                or source.get("name") != "NOAA National Weather Service" or utc(item.get("observed_at")) is None
+                or not isinstance(evidence, list) or not any(isinstance(x, dict) and x.get("kind") == "primary" and x.get("url") == url for x in evidence)):
+            malformed += 1
+            continue
+        seen.add(ident)
+        urls.add(url)
+    return [row("noaa_nws_missouri", "official_alert_records", "source_documented" if not malformed else "unavailable_or_incomplete",
+        [doc["source"], *urls], stamp, {"unique_valid_records": len(seen), "malformed_records": malformed},
+        "NWS alerts document official notices, not independently observed local impacts; no active alerts is not all-clear.")]
+
+
+def review_eonet(doc, now):
+    stamp = doc.get("retrieved_at")
+    if not fresh(stamp, now) or doc.get("source") != "https://eonet.gsfc.nasa.gov/api/v3/events" or not isinstance(doc.get("events"), list):
+        raise ValueError("invalid/stale EONET observations")
+    seen, invalid, mo, ozarks = set(), 0, 0, 0
+    for event in doc["events"]:
+        if not isinstance(event, dict):
+            invalid += 1
+            continue
+        ident = event.get("id")
+        if isinstance(ident, str) and ident in seen:
+            continue
+        src = event.get("source")
+        url = src.get("url") if isinstance(src, dict) else None
+        if (not isinstance(ident, str) or not ident or not isinstance(src, dict)
+                or src.get("name") != "NASA EONET" or not source_url(url, "eonet")
+                or type(event.get("missouri_point_match")) is not bool or type(event.get("ozarks_point_match")) is not bool):
+            invalid += 1
+            continue
+        seen.add(ident)
+        mo += event["missouri_point_match"]
+        ozarks += event["ozarks_point_match"]
+    return [row("nasa_eonet", "curated_event_catalog", "bounded_catalog_documented" if not invalid else "unavailable_or_incomplete",
+        [doc["source"]], stamp, {"unique_valid_catalog_records": len(seen), "invalid_records": invalid,
+        "missouri_point_matches": mo, "ozarks_point_matches": ozarks},
+        "Bounded catalog entries and approximate point matches, not a comprehensive hazard feed or satellite-pixel analysis.")]
+
+
+def review_goes(doc, now):
+    stamp = doc.get("retrieved_at")
+    scenes = doc.get("scenes")
+    count = doc.get("common_pixels")
+    ok = (fresh(stamp, now) and valid_count(count) and count > 0 and isinstance(scenes, list) and len(scenes) == 2
+          and all(isinstance(s, dict) and source_url(s.get("url"), "goes19") and utc(s.get("acquisition_utc")) is not None
+                  and isinstance(s.get("sha256"), str) and re.fullmatch(r"[0-9a-f]{64}", s["sha256"]) for s in scenes))
+    if not ok:
+        raise ValueError("invalid/stale GOES pixel report")
+    acquisitions = [utc(s["acquisition_utc"]) for s in scenes]
+    if acquisitions[0] >= acquisitions[1] or not fresh(scenes[1]["acquisition_utc"], now):
+        raise ValueError("missing comparable GOES acquisition times")
+    return [row("noaa_goes19", "collector_reported_pixel_analysis", "analysis_receipt_documented", [s["url"] for s in scenes], stamp,
+        {"reported_common_pixels": count, "acquisition_utc": [iso(v) for v in acquisitions]},
+        "Downstream review validates the collector receipt, not raw imagery independently; brightness temperature cannot establish outage or terrain change.")]
+
+
+def review_catalog(doc, now):
+    stamp = doc.get("retrieved_at")
+    sources = doc.get("sources")
+    if not fresh(stamp, now) or not isinstance(sources, dict):
+        raise ValueError("invalid/stale satellite catalog")
+    result = []
+    for name in ("sentinel-2-l2a", "sentinel-1-grd"):
+        item = sources.get(name, {})
+        if not isinstance(item, dict):
+            item = {}
+        url, scenes = item.get("url"), item.get("scenes")
+        ok = source_url(url, "sentinel_stac") and item.get("status") == "catalog_retrieved" and isinstance(scenes, list)
+        result.append(row(name, "satellite_scene_catalog", "bounded_catalog_documented" if ok else "unavailable_or_incomplete",
+            [url] if source_url(url, "sentinel_stac") else [], stamp,
+            {"catalog_records": len(scenes) if ok else None, "more_pages": item.get("more_pages") is True},
+            "Scene metadata only, never raster/pixel analysis; bounded search can omit scenes."))
+    return result
+
+
+def review_terrain(doc, now):
+    stamp = doc.get("retrieved_at")
+    comparison = doc.get("comparison")
+    url = doc.get("catalog_url")
+    ok = fresh(stamp, now) and source_url(url, "usgs_3dep") and isinstance(comparison, dict)
+    if not ok:
+        raise ValueError("invalid/stale 3DEP report")
+    # Do not promote a collector's success to independent confirmation; if no compatible
+    # pair was compared, retain that gap even when metadata retrieval succeeded.
+    rows = [row("usgs_3dep", "elevation_catalog", "bounded_catalog_documented" if doc.get("catalog_status") == "retrieved" and valid_count(doc.get("returned_products")) else "unavailable_or_incomplete",
+        [url], stamp, {"catalog_records": doc.get("returned_products") if valid_count(doc.get("returned_products")) else None},
+        "Catalog records are not terrain pixel analysis.")]
+    archive = doc.get("archive")
+    rows.extend(review_archive(archive if isinstance(archive, dict) else {"comparison": comparison}, now, stamp=stamp))
+    return rows
+
+
+def review_archive(doc, now, *, stamp=None):
+    stamp = stamp or doc.get("retrieved_at") or doc.get("retrieved_at_utc")
+    if not fresh(stamp, now):
+        raise ValueError("invalid/stale terrain archive receipt")
+    comparison, products = doc.get("comparison"), doc.get("products")
+    urls, dates = [], set()
+    if isinstance(products, list) and len(products) == 2:
+        for product in products:
+            if not isinstance(product, dict) or not isinstance(product.get("raster"), dict):
+                continue
+            raster = product["raster"]
+            url, date = raster.get("url"), product.get("product_production_date")
+            if ((source_url(url, "usgs_archive") or source_url(url, "usgs_archive_mirror"))
+                    and raw_hash(raster.get("sha256")) and valid_count(raster.get("bytes")) and raster["bytes"] > 0
+                    and isinstance(date, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", date)):
+                urls.append(url)
+                dates.add(date)
+    common = comparison.get("common_valid_cells") if isinstance(comparison, dict) else None
+    compared = (isinstance(comparison, dict) and comparison.get("status") == "completed" and len(urls) == 2
+                and len(dates) == 2 and valid_count(common) and common > 0
+                and isinstance(comparison.get("method"), str) and "same-grid" in comparison["method"])
+    return [row("usgs_historical_archive", "elevation_comparison_receipt",
+        "analysis_receipt_documented" if compared else "unavailable_or_incomplete", urls, stamp,
+        {"collector_comparison_status": "completed" if compared else "unavailable", "reported_common_valid_cells": common if compared else None,
+         "production_dates": sorted(dates)},
+        "Downstream review validates two dated product receipts; production dates are not survey acquisition dates. Product-version differences may reflect processing or source data revisions, not confirmed physical change.")]
+
+
+def review_utility(doc, now):
+    stamp = doc.get("observed_at_utc")
+    sources = doc.get("sources")
+    if (doc.get("schema") != "watch-dawg-utility-aggregate/v1" or not fresh(stamp, now) or not isinstance(sources, dict)):
+        raise ValueError("invalid/stale utility aggregate receipt")
+    result = []
+    for name, kind, detail in (("spp", "operator_published_status", "conditions"), ("sema", "official_secondary_utility_snapshot", "tables")):
+        item = sources.get(name, {})
+        if not isinstance(item, dict):
+            item = {}
+        url, endpoint = item.get("url"), item.get("final_url")
+        values = item.get(detail)
+        ok = source_url(url, name) and source_url(endpoint, name) and raw_hash(item.get("sha256")) and item.get("status") == "retrieved" and isinstance(values, dict) and bool(values)
+        result.append(row(name, kind, "source_documented" if ok else "unavailable_or_incomplete", [url] if source_url(url, name) else [], stamp,
+            {"documented_aggregate_sections": len(values) if ok else None},
+            "Operator balancing-area status is not customer outage data; SEMA is a published secondary snapshot, not direct current utility coverage or regional all-clear."))
+    result.append(row("direct_local_utility", "direct_utility_coverage", "unavailable_or_incomplete", [], stamp,
+        {"direct_utility_collection_performed": False}, "No verified documented aggregate machine feed for local direct utility maps; no all-clear."))
+    return result
+
+
+def review_regional_internet(doc, now):
+    stamp, sources = doc.get("retrieved_at_utc"), doc.get("sources")
+    if doc.get("schema") != "watch-dawg-regional-internet-evidence/1" or not fresh(stamp, now) or not isinstance(sources, dict):
+        raise ValueError("invalid/stale regional internet receipt")
+    result = []
+    for name in ("ioda_bgp", "ioda_ping-slash24"):
+        item = sources.get(name, {})
+        if not isinstance(item, dict):
+            item = {}
+        url, baseline = item.get("url"), item.get("baseline_window_count")
+        scope = sources.get("ioda_scope", {})
+        ok = (isinstance(scope, dict) and scope.get("status") == "validated" and scope.get("region") == "Missouri"
+              and source_url(scope.get("url"), "ioda") and raw_hash(scope.get("sha256"))
+              and source_url(url, "ioda") and raw_hash(item.get("sha256")) and item.get("status") == "comparison_available"
+              and scope.get("region_code") == item.get("region_code") and valid_count(baseline) and baseline >= 4)
+        result.append(row(name, "regional_provider_historical_baseline", "analysis_receipt_documented" if ok else "unavailable_or_incomplete",
+            [url] if source_url(url, "ioda") else [], stamp, {"baseline_window_count": baseline if valid_count(baseline) else None},
+            "Lagged matched historical provider signal windows, not incident verification or direct subscriber outage measurement."))
+    for name in ("atlas_ozarks", "atlas_missouri_rect"):
+        item = sources.get(name, {})
+        nested = item.get("sources") if isinstance(item, dict) else None
+        urls = []
+        if isinstance(nested, dict):
+            for key in ("connected", "disconnected"):
+                s = nested.get(key, {})
+                if isinstance(s, dict) and source_url(s.get("url"), "ripe") and raw_hash(s.get("sha256")) and s.get("status") == "retrieved" and valid_count(s.get("count")):
+                    urls.append(s["url"])
+        ok = len(urls) == 2 and item.get("status") == "retrieved_sample" and valid_count(item.get("sample_size")) and item["sample_size"] >= 10
+        result.append(row(name, "regional_probe_status_sample", "source_documented" if ok else "unavailable_or_incomplete", urls, stamp,
+            {"sample_size": item.get("sample_size") if isinstance(item, dict) and valid_count(item.get("sample_size")) else None},
+            "Sparse public approximate-rectangle probe sample; not representative of residents, providers, or local Internet access."))
+    cf = sources.get("cloudflare_service_status", {})
+    cf = cf if isinstance(cf, dict) else {}
+    cf_url = cf.get("url")
+    cf_ok = source_url(cf_url, "cloudflare") and raw_hash(cf.get("sha256")) and cf.get("status") == "retrieved"
+    result.append(row("regional_cloudflare_service_status", "provider_service_status", "source_documented" if cf_ok else "unavailable_or_incomplete",
+        [cf_url] if source_url(cf_url, "cloudflare") else [], stamp, {"service_status_received": bool(cf_ok)},
+        "Service status does not measure regional connectivity."))
+    radar = sources.get("cloudflare_radar_outages", {})
+    radar_url = radar.get("url") if isinstance(radar, dict) else None
+    result.append(row("cloudflare_radar_outages", "regional_connectivity_feed", "unavailable_or_incomplete",
+        [radar_url] if source_url(radar_url, "radar") else [], stamp, {"auth_required_not_queried": True},
+        "Machine-readable regional outage endpoint not queried: token-required source, no authenticated or paid request."))
+    return result
+
+
+def review_prosper(doc, now):
+    stamp, sources = doc.get("collected_at_utc"), doc.get("sources")
+    if doc.get("schema") != "prosper-public-opportunity-evidence-v1" or not fresh(stamp, now) or not isinstance(sources, list):
+        raise ValueError("invalid/stale Prosper public opportunity receipt")
+    result, seen = [], set()
+    allowed_ids = {"osborne-construction-pm", "osborne-traveling-superintendent", "handshake-construction-pm", "handshake-generalist", "handshake-video-tasks"}
+    for item in sources:
+        if not isinstance(item, dict) or item.get("id") not in allowed_ids or item["id"] in seen:
+            continue
+        ident = item["id"]
+        seen.add(ident)
+        key = "prosper_osborne" if ident.startswith("osborne-") else "prosper_handshake"
+        url = item.get("source_url")
+        terms = (source_url(url, key) and source_url(item.get("final_url"), key) and raw_hash(item.get("response_sha256"))
+                 and item.get("status") == "live_public_terms_observed" and item.get("guaranteed_placement") is False)
+        cost = item.get("cost_gate")
+        cost_gate = ("employer_support_documented_no_expense_stated" if cost == "employer_support_documented_no_mandatory_applicant_expense_stated"
+                     else "hold_or_manual_cost_confirmation_required")
+        result.append(row(ident, "original_public_opportunity_terms", "source_documented" if terms else "unavailable_or_incomplete",
+            [url] if source_url(url, key) else [], stamp, {"public_terms_documented": bool(terms), "upfront_cost_gate": cost_gate,
+                "guaranteed_placement": False}, "Public employer/sponsor terms are not a job offer, applicant fit, verified zero costs, or income guarantee; no application performed."))
+    for ident in sorted(allowed_ids - seen):
+        result.append(row(ident, "original_public_opportunity_terms", "unavailable_or_incomplete", [], stamp,
+            {"public_terms_documented": False}, "Expected opportunity source receipt missing."))
+    return result
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise ValueError("public search redirect refused")
+
+
+def fetch_social(url):
+    if not url.startswith(PUBLIC_SEARCH + "?"):
+        raise ValueError("unapproved public search endpoint")
+    req = Request(url, headers={"Accept": "application/json", "User-Agent": "Watch-Dawg Trust-Worthy bounded public evidence review"})
+    with build_opener(NoRedirect).open(req, timeout=15) as response:
+        if response.status != 200 or response.geturl() != url:
+            raise ValueError("unexpected public search response")
+        raw = response.read(SOCIAL_MAX_BYTES + 1)
+    if len(raw) > SOCIAL_MAX_BYTES:
+        raise ValueError("public search exceeded byte limit")
+    return json.loads(raw), digest(raw)
+
+
+def normalize_link(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        p = urlsplit(value)
+        if p.scheme not in ("https", "http") or not p.hostname or p.username or p.password:
+            return None
+        query = urlencode(sorted((k, v) for k, v in parse_qsl(p.query) if not k.casefold().startswith("utm_") and k.casefold() not in {"fbclid", "gclid"}))
+        # Normalize only for dependency clustering; never fetch the link.
+        return urlunsplit(("https", p.hostname.casefold(), p.path.rstrip("/") or "/", query, ""))
+    except ValueError:
+        return None
+
+
+def post_dependencies(record):
+    dependencies = set()
+    reply = record.get("reply")
+    if isinstance(reply, dict):
+        for key in ("root", "parent"):
+            node = reply.get(key)
+            if isinstance(node, dict) and isinstance(node.get("uri"), str):
+                dependencies.add("at:" + node["uri"])
+    # Embedded copies/quotes are one dependency chain, not independent sources.
+    def walk(embed, depth=0):
+        if not isinstance(embed, dict) or depth > 3:
+            return
+        uri = embed.get("uri")
+        if isinstance(uri, str):
+            link = normalize_link(uri)
+            if link:
+                dependencies.add("link:" + link)
+            elif uri.startswith("at://"):
+                dependencies.add("at:" + uri)
+        for key in ("record", "external", "media"):
+            walk(embed.get(key), depth + 1)
+    walk(record.get("embed"))
+    for facet in record.get("facets", []) if isinstance(record.get("facets"), list) else []:
+        if not isinstance(facet, dict) or not isinstance(facet.get("features"), list):
+            continue
+        for feature in facet["features"]:
+            link = normalize_link(feature.get("uri")) if isinstance(feature, dict) else None
+            if link:
+                dependencies.add("link:" + link)
+    for value in re.findall(r"https?://[^\s<>]+", record.get("text", "")):
+        link = normalize_link(value.rstrip(".,);!?"))
+        if link:
+            dependencies.add("link:" + link)
+    return dependencies
+
+
+def social_candidate(post, now):
+    if not isinstance(post, dict) or not isinstance(post.get("record"), dict) or not isinstance(post.get("author"), dict):
+        return None
+    record = post["record"]
+    uri, author, text = post.get("uri"), post["author"].get("did"), record.get("text")
+    if not all(isinstance(v, str) and v for v in (uri, author, text)) or not uri.startswith("at://") or not author.startswith("did:"):
+        return None
+    posted, indexed = utc(record.get("createdAt")), utc(post.get("indexedAt"))
+    # Publication time, not the actual event time. Search ranking timestamp may differ.
+    if posted is None or not now - timedelta(hours=24) <= posted <= now + timedelta(minutes=5):
+        return None
+    normalized = " ".join(text.casefold().split())
+    region = bool(re.search(r"\b(?:missouri|ozarks|branson\s*,?\s+mo)\b", normalized))
+    rumor = bool(re.search(r"\b90[\s-]+days?\b", normalized) and re.search(r"\bblackouts?\b", normalized))
+    outage = bool(re.search(r"\b(?:outages?|blackouts?|power\s+out|internet\s+down|no\s+power)\b", normalized))
+    if not ((region and outage) or rumor):
+        return None
+    signal = ("communications" if re.search(r"\b(?:internet|broadband|fiber|telecom|mobile|cellular)\b", normalized)
+              else "power" if re.search(r"\b(?:power|electric|electricity|grid)\b", normalized) else "unspecified")
+    keys = {"post:" + uri, "at:" + uri, "author:" + author, "text:" + normalized}
+    keys.update(post_dependencies(record))
+    return {"publication_utc": iso(posted), "indexed_utc": iso(indexed) if indexed else None,
+            "event_time_utc": None, "post_receipt_sha256": digest_text(uri), "content_sha256": digest_text(normalized),
+            "region_keyword": "MO_Ozarks" if region else "unspecified", "signal_topic": signal,
+            "ninety_day_blackout_phrase": rumor, "claim_status": "unresolved_rumor", "_keys": keys}
+
+
+def dependency_clusters(candidates):
+    # Conservatively union shared author, quoted/replied source, copied content, and links.
+    # Different remaining clusters still are NOT established independent witnesses.
+    parents = list(range(len(candidates)))
+    def find(i):
+        while parents[i] != i:
+            parents[i] = parents[parents[i]]
+            i = parents[i]
+        return i
+    owners = {}
+    for i, post in enumerate(candidates):
+        for key in post["_keys"]:
+            if key in owners:
+                parents[find(i)] = find(owners[key])
+            else:
+                owners[key] = i
+    groups = {}
+    for i, post in enumerate(candidates):
+        groups.setdefault(find(i), []).append(post["post_receipt_sha256"])
+    return [{"dependency_cluster_sha256": digest_text("|".join(sorted(v))), "unique_posts": len(v)}
+            for v in sorted(groups.values(), key=lambda v: sorted(v))]
+
+
+def collect_social(now, fetcher=fetch_social):
+    results, candidates = [], {}
+    for query in SOCIAL_QUERIES:
+        # Search only one bounded latest page; local createdAt filter verifies publication
+        # interval independently of service-specific ranking/index timestamps.
+        url = PUBLIC_SEARCH + "?" + urlencode({"q": query, "sort": "latest", "limit": SOCIAL_LIMIT})
+        try:
+            doc, raw_receipt = fetcher(url)
+            if (not isinstance(doc, dict) or not isinstance(doc.get("posts"), list)
+                    or len(doc["posts"]) > SOCIAL_LIMIT or not isinstance(raw_receipt, str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", raw_receipt)):
+                raise ValueError("unexpected public search schema")
+            matched = 0
+            for post in doc["posts"]:
+                item = social_candidate(post, now)
+                if item is not None:
+                    matched += 1
+                    candidates[item["post_receipt_sha256"]] = item
+            results.append({"query": query, "url": url, "status": "retrieved", "returned": len(doc["posts"]),
+                            "candidate_matches": matched, "more_pages": bool(doc.get("cursor")), "response_sha256": raw_receipt})
+        except Exception as exc:
+            # Preserve failure (HTTP status class) without copying response or user data.
+            results.append({"query": query, "url": url, "status": "unavailable", "error_type": type(exc).__name__,
+                            "http_code": getattr(exc, "code", None)})
+    posts = list(candidates.values())
+    groups = dependency_clusters(posts)
+    for post in posts:
+        del post["_keys"]
+    return {"status": "bounded_sample" if all(x["status"] == "retrieved" for x in results) else "unavailable_or_incomplete",
+            "retrieved_at_utc": iso(now), "query_receipts": results, "unique_candidates": len(posts),
+            "dependency_clusters": groups, "candidates": posts,
+            "independent_witness_count": None, "verified_claims": 0,
+            "limitations": "One lawful public platform, latest bounded pages only. No account identifiers, post text, or private coordinates retained. Keyword matches are unresolved public rumors; same-author/shared-link/quote copies are grouped. Distinct clusters do not prove independence. Event time and actual location remain unknown; empty search is not all-clear."}
+
+
+def review_files(evidence_dir, noaa_dir, eonet_dir, now):
+    sources, file_receipts = [], {}
+    def record(label, loader, reviewer):
+        try:
+            loaded = loader()
+            doc, file_hash = loaded[:2]
+            file_receipts[label] = {"sha256": file_hash}
+            if len(loaded) == 3:
+                file_receipts[label]["retained_raw_sha256"] = loaded[2]
+            sources.extend(reviewer(doc, now))
+        except Exception as exc:
+            sources.append(row(label, "missing_or_invalid_input", "unavailable_or_incomplete", [], None,
+                {"error_type": type(exc).__name__}, "Missing, malformed, or stale collector evidence; no incident inference."))
+    root = Path(evidence_dir)
+    for name, reviewer in (("watch-dawg.json", review_watchdawg), ("internet.json", review_internet),
+                           ("satellite_pixel.json", review_goes), ("surface_catalog.json", review_catalog),
+                           ("terrain.json", review_terrain), ("utility_aggregate.json", review_utility),
+                           ("regional-internet.json", review_regional_internet), ("prosper.json", review_prosper)):
+        record(name, lambda name=name: load_document(root / name), reviewer)
+    # The archive is usually embedded in terrain.json; a separate future receipt
+    # is accepted only when explicitly present and never counted as independent.
+    if (root / "terrain_archive.json").is_file():
+        record("terrain_archive.json", lambda: load_document(root / "terrain_archive.json"), review_archive)
+    record("noaa_snapshot", lambda: load_snapshot(noaa_dir), review_noaa)
+    record("eonet_snapshot", lambda: load_snapshot(eonet_dir), review_eonet)
+    return sources, file_receipts
+
+
+def review(evidence_dir, noaa_dir, eonet_dir, *, now=None, collect_public_social=False, social_fetcher=fetch_social):
+    now = now or datetime.now(timezone.utc)
+    sources, receipts = review_files(evidence_dir, noaa_dir, eonet_dir, now)
+    social = (collect_social(now, social_fetcher) if collect_public_social else
+              {"status": "not_attempted", "unique_candidates": None, "independent_witness_count": None,
+               "verified_claims": 0, "limitations": "Public-social search not requested."})
+    # Only analyst review candidates: a regional post with the same signal topic
+    # close to a nonzero state-feed reading is not proof of the same event. The
+    # post's event time and affected location are not established.
+    overlapping_topics = []
+    for candidate in social.get("candidates", []):
+        if candidate["region_keyword"] != "MO_Ozarks":
+            continue
+        for source in sources:
+            topic = {"poweroutmap_aggregator": "power", "ioda_regional": "communications"}.get(source["source_id"])
+            if topic != candidate["signal_topic"] or source["coverage_status"] != "source_documented":
+                continue
+            count = source["summary"].get("matching_observations")
+            publication, collection = utc(candidate["publication_utc"]), utc(source["retrieved_at_utc"])
+            if valid_count(count) and count > 0 and publication and collection and abs((publication - collection).total_seconds()) <= 7200:
+                overlapping_topics.append({"post_receipt_sha256": candidate["post_receipt_sha256"],
+                    "source_id": source["source_id"], "classification": "thematic_overlap_review_required",
+                    "reason": "Regional keyword and signal topic overlap, but posting time is not event time and same-incident identity is unproven."})
+    return {"schema": "trust-worthy-public-evidence-review-v1", "reviewed_at_utc": iso(now),
+            "execution_kind": "standalone_read_only_review", "file_receipts": receipts, "source_reviews": sources,
+            "public_social": social, "thematic_overlap_review_candidates": overlapping_topics,
+            "coverage_status": "incomplete" if any(r["coverage_status"] == "unavailable_or_incomplete" for r in sources)
+                               or social["status"] != "bounded_sample" else "bounded_collection_reviewed",
+            "independently_corroborated_claims": 0, "verified_incident_claims": 0,
+            "public_release_approved": False,
+            "limits": "This process reviews actual collector outputs and bounded public lead retrieval; it is not independent incident verification. Feed validation, catalog records, provider status, and image receipts have different scopes. No blackout, coordinated intent, causation, threat, or all-clear inference."}
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--evidence-dir", required=True, type=Path)
+    p.add_argument("--noaa-dir", required=True, type=Path)
+    p.add_argument("--eonet-dir", required=True, type=Path)
+    p.add_argument("--output", required=True, type=Path)
+    p.add_argument("--collect-public-social", action="store_true")
+    args = p.parse_args()
+    result = review(args.evidence_dir, args.noaa_dir, args.eonet_dir,
+                    collect_public_social=args.collect_public_social)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as stream:
+        json.dump(result, stream, indent=2, sort_keys=True)
+        stream.write("\n")
+    # An executed review can have incomplete coverage; explicitly report both.
+    print("TRUST_WORTHY_REVIEW", json.dumps({"execution_kind": result["execution_kind"],
+        "coverage_status": result["coverage_status"], "source_reviews": len(result["source_reviews"]),
+        "source_documented": sum(r["coverage_status"] != "unavailable_or_incomplete" for r in result["source_reviews"]),
+        "public_social_status": result["public_social"]["status"], "public_social_candidates": result["public_social"]["unique_candidates"],
+        "verified_incident_claims": 0, "public_release_approved": False}, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()
