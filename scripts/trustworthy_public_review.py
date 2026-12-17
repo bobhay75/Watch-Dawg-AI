@@ -2,14 +2,17 @@
 """Standalone public-evidence review; conservative evidence classes, no LLM.
 
 Reads only named local collector outputs and, when explicitly requested, bounded
-public Bluesky search results. No active measurements, logins, posts, or private
-data. Source-document validation and thematic overlap do not verify an incident.
+public Bluesky searches and publisher RSS feeds. No active measurements, logins,
+posts, or private data. Source-document validation and thematic overlap do not
+verify an incident.
 """
 from __future__ import annotations
 
 import argparse
 from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 import hashlib
+from html import unescape
 import json
 import os
 from pathlib import Path
@@ -17,6 +20,7 @@ import re
 import stat
 from urllib.parse import urlencode, urlsplit, urlunsplit, parse_qsl
 from urllib.request import Request, build_opener, HTTPRedirectHandler
+from xml.etree import ElementTree as ET
 
 
 MAX_BYTES = 20 * 1024 * 1024
@@ -24,6 +28,15 @@ SOCIAL_MAX_BYTES = 2_000_000
 SOCIAL_LIMIT = 20
 PUBLIC_SEARCH = "https://public.api.bsky.app/xrpc/app.bsky.feed.searchPosts"
 SOCIAL_QUERIES = ("Missouri outage", "Ozarks outage", "Branson outage", "90 day blackout")
+NEWS_MAX_BYTES = 3_000_000
+NEWS_ITEM_LIMIT = 100
+# Direct, publicly advertised publisher feed endpoints. No search proxy, login,
+# alternate access to a refused social service, or arbitrary article retrieval.
+LOCAL_NEWS_FEEDS = {
+    "springfield_daily_citizen": "https://sgfcitizen.org/feed/",
+    "missouri_independent": "https://missouriindependent.com/feed/",
+    "unite_news_springfield": "https://unitenewsonline.org/feed/",
+}
 SOURCE_RULES = {
     "poweroutmap": ("poweroutmap.com", "/api/v1/outages/states/"),
     "ioda": ("api.ioda.inetintel.cc.gatech.edu", "/v2/"),
@@ -570,6 +583,144 @@ def collect_social(now, fetcher=fetch_social):
             "limitations": "One lawful public platform, latest bounded pages only. No account identifiers, post text, or private coordinates retained. Keyword matches are unresolved public rumors; same-author/shared-link/quote copies are grouped. Distinct clusters do not prove independence. Event time and actual location remain unknown; empty search is not all-clear."}
 
 
+def news_url(url, feed_url):
+    """Accept only HTTPS public URL at the configured publisher's exact domain."""
+    if not isinstance(url, str) or any(ch.isspace() or ch in '<>"\\' for ch in url):
+        return False
+    try:
+        p, f = urlsplit(url), urlsplit(feed_url)
+        hosts = {f.hostname, "www." + f.hostname.removeprefix("www.")}
+        return (p.scheme == "https" and p.hostname in hosts and p.port in (None, 443)
+                and p.path.startswith("/") and not p.username and not p.password
+                and not p.fragment)
+    except (ValueError, AttributeError):
+        return False
+
+
+def fetch_news(url):
+    if url not in LOCAL_NEWS_FEEDS.values():
+        raise ValueError("unapproved local publisher feed")
+    # Never redirect a disallowed request or access a social platform indirectly.
+    req = Request(url, headers={"Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml",
+                                "User-Agent": "Watch-Dawg Trust-Worthy bounded public evidence review"})
+    with build_opener(NoRedirect).open(req, timeout=12) as response:
+        if response.status != 200 or response.geturl() != url:
+            raise ValueError("unexpected local publisher feed response")
+        if response.headers.get_content_type() not in {"application/rss+xml", "application/atom+xml", "application/xml", "text/xml"}:
+            raise ValueError("publisher did not return XML feed")
+        raw = response.read(NEWS_MAX_BYTES + 1)
+    if len(raw) > NEWS_MAX_BYTES:
+        raise ValueError("local publisher feed exceeded byte limit")
+    return raw
+
+
+def feed_text(node, *names):
+    for child in node:
+        if child.tag.rsplit("}", 1)[-1] in names:
+            return "".join(child.itertext()).strip()
+    return ""
+
+
+def publication_stamp(value):
+    date = utc(value)
+    if date is not None:
+        return date
+    try:
+        date = parsedate_to_datetime(value)
+        return date.astimezone(timezone.utc) if date.tzinfo else None
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
+def feed_items(raw):
+    # Reject DTD/entities and unsafe encodings; never accept HTML error pages as feeds.
+    if not isinstance(raw, bytes) or len(raw) > NEWS_MAX_BYTES or b"\x00" in raw or re.search(br"<!\s*(?:doctype|entity)", raw, re.I):
+        raise ValueError("invalid or unsafe local feed XML")
+    root = ET.fromstring(raw)
+    if root.tag == "rss":
+        channel = root.find("channel")
+        if channel is None:
+            raise ValueError("RSS channel missing")
+        nodes = channel.findall("item")
+        items = [(feed_text(n, "title"), feed_text(n, "description"), feed_text(n, "link"), feed_text(n, "pubDate"), feed_text(n, "creator", "author"))
+                 for n in nodes[:NEWS_ITEM_LIMIT]]
+    elif root.tag == "{http://www.w3.org/2005/Atom}feed":
+        nodes = root.findall("{http://www.w3.org/2005/Atom}entry")
+        items = []
+        for n in nodes[:NEWS_ITEM_LIMIT]:
+            link = next((a.get("href", "") for a in n.findall("{http://www.w3.org/2005/Atom}link")
+                         if a.get("rel", "alternate") == "alternate"), "")
+            # An Atom updated timestamp is not necessarily article publication.
+            items.append((feed_text(n, "title"), feed_text(n, "summary"), link, feed_text(n, "published"), feed_text(n, "author")))
+    else:
+        raise ValueError("response is not recognized RSS or Atom")
+    return items, len(nodes)
+
+
+def collect_local_news(now, fetcher=fetch_news):
+    receipts, candidates = [], {}
+    for publisher, feed_url in LOCAL_NEWS_FEEDS.items():
+        try:
+            raw = fetcher(feed_url)
+            items, returned = feed_items(raw)
+            recent, matched, missing_publication, rejected_links = 0, 0, 0, 0
+            for title, description, link, date, byline in items:
+                published = publication_stamp(date)
+                if published is None:
+                    missing_publication += 1
+                    continue
+                if not now - timedelta(hours=24) <= published <= now + timedelta(minutes=5):
+                    continue
+                recent += 1
+                if not news_url(link, feed_url):
+                    rejected_links += 1
+                    continue
+                title_normalized = " ".join(unescape(title).casefold().split())
+                content = " ".join(re.sub(r"<[^>]*>", " ", unescape(title + " " + description)).casefold().split())
+                # No claim that a bare Springfield/Branson mention alone is Missouri.
+                region = bool(re.search(r"\b(?:missouri|ozarks|branson\s*,?\s+mo|springfield\s*,?\s+mo|taney county|stone county|greene county)\b", content))
+                if publisher in {"springfield_daily_citizen", "unite_news_springfield"}:
+                    region = region or bool(re.search(r"\b(?:springfield|branson)\b", content))
+                rumor = bool(re.search(r"\b90[\s-]+days?\b", content) and re.search(r"\bblackouts?\b", content))
+                outage = bool(re.search(r"\b(?:outages?|blackouts?|power\s+out|internet\s+down|no\s+power|grid emergency|boil advisory|water main break)\b", content))
+                emergency = bool(re.search(r"\b(?:evacuations?|emergency order|tornado warning|flood warning|wildfire|cyberattack|road closure)\b", content))
+                if not ((region and (outage or emergency)) or rumor):
+                    continue
+                topic = ("communications" if re.search(r"\b(?:internet|broadband|fiber|telecom|mobile|cellular)\b", content)
+                         else "power" if re.search(r"\b(?:power|electric|electricity|grid)\b", content)
+                         else "public_emergency" if emergency else "unspecified")
+                canonical = normalize_link(link)
+                if canonical is None:
+                    rejected_links += 1
+                    continue
+                matched += 1
+                key = digest_text(canonical)
+                # Keep public publisher URL and hashes, never raw headline/body/byline.
+                candidates[key] = {"publisher": publisher, "article_url": canonical,
+                    "article_receipt_sha256": key, "headline_sha256": digest_text(title_normalized),
+                    "publication_utc": iso(published), "event_time_utc": None,
+                    "signal_topic": topic, "region_keyword": "MO_Ozarks" if region else "unspecified",
+                    "ninety_day_blackout_phrase": rumor, "claim_status": "unresolved_public_report",
+                    "_keys": {"title:" + title_normalized, "article:" + canonical} | ({"syndicated:" + digest_text(byline.casefold().strip())} if re.search(r"\bassociated press\b|\breuters\b|\bap news\b", byline, re.I) else set())}
+            receipts.append({"publisher": publisher, "url": feed_url, "status": "retrieved", "response_sha256": digest(raw),
+                             "returned": returned, "examined": len(items), "recent_publications": recent,
+                             "candidate_matches": matched, "missing_publication": missing_publication, "rejected_links": rejected_links,
+                             "truncated": returned > NEWS_ITEM_LIMIT})
+        except Exception as exc:
+            receipts.append({"publisher": publisher, "url": feed_url, "status": "unavailable", "error_type": type(exc).__name__,
+                             "http_code": getattr(exc, "code", None)})
+    records = list(candidates.values())
+    # Reuse conservative dependency grouping, with article receipts instead of IDs.
+    groups = dependency_clusters([{"post_receipt_sha256": r["article_receipt_sha256"], "_keys": r["_keys"]} for r in records])
+    for record in records:
+        del record["_keys"]
+    return {"status": "bounded_sample" if all(x["status"] == "retrieved" for x in receipts) else "unavailable_or_incomplete",
+            "retrieved_at_utc": iso(now), "publisher_receipts": receipts, "unique_candidates": len(records),
+            "dependency_clusters": [{"dependency_cluster_sha256": g["dependency_cluster_sha256"], "unique_articles": g["unique_posts"]} for g in groups],
+            "candidates": records, "independent_witness_count": None, "verified_claims": 0,
+            "limitations": "Direct local journalism feed sampling, not social coverage or independent incident corroboration. Publisher publication is not event time. RSS excerpts may omit locations; matching titles and known syndicated bylines are grouped. Other copying or shared primary sources remain possible. No article bodies or bylines retained. Empty sample is not all-clear."}
+
+
 def review_files(evidence_dir, noaa_dir, eonet_dir, now):
     sources, file_receipts = [], {}
     def record(label, loader, reviewer):
@@ -598,12 +749,15 @@ def review_files(evidence_dir, noaa_dir, eonet_dir, now):
     return sources, file_receipts
 
 
-def review(evidence_dir, noaa_dir, eonet_dir, *, now=None, collect_public_social=False, social_fetcher=fetch_social):
+def review(evidence_dir, noaa_dir, eonet_dir, *, now=None, collect_public_social=False, social_fetcher=fetch_social, news_fetcher=fetch_news):
     now = now or datetime.now(timezone.utc)
     sources, receipts = review_files(evidence_dir, noaa_dir, eonet_dir, now)
     social = (collect_social(now, social_fetcher) if collect_public_social else
               {"status": "not_attempted", "unique_candidates": None, "independent_witness_count": None,
                "verified_claims": 0, "limitations": "Public-social search not requested."})
+    local_news = (collect_local_news(now, news_fetcher) if collect_public_social else
+                  {"status": "not_attempted", "unique_candidates": None, "independent_witness_count": None,
+                   "verified_claims": 0, "limitations": "Public local-news retrieval not requested."})
     # Only analyst review candidates: a regional post with the same signal topic
     # close to a nonzero state-feed reading is not proof of the same event. The
     # post's event time and affected location are not established.
@@ -623,9 +777,9 @@ def review(evidence_dir, noaa_dir, eonet_dir, *, now=None, collect_public_social
                     "reason": "Regional keyword and signal topic overlap, but posting time is not event time and same-incident identity is unproven."})
     return {"schema": "trust-worthy-public-evidence-review-v1", "reviewed_at_utc": iso(now),
             "execution_kind": "standalone_read_only_review", "file_receipts": receipts, "source_reviews": sources,
-            "public_social": social, "thematic_overlap_review_candidates": overlapping_topics,
+            "public_social": social, "local_news": local_news, "thematic_overlap_review_candidates": overlapping_topics,
             "coverage_status": "incomplete" if any(r["coverage_status"] == "unavailable_or_incomplete" for r in sources)
-                               or social["status"] != "bounded_sample" else "bounded_collection_reviewed",
+                               or social["status"] != "bounded_sample" or local_news["status"] != "bounded_sample" else "bounded_collection_reviewed",
             "independently_corroborated_claims": 0, "verified_incident_claims": 0,
             "public_release_approved": False,
             "limits": "This process reviews actual collector outputs and bounded public lead retrieval; it is not independent incident verification. Feed validation, catalog records, provider status, and image receipts have different scopes. No blackout, coordinated intent, causation, threat, or all-clear inference."}
@@ -651,6 +805,7 @@ def main():
         "coverage_status": result["coverage_status"], "source_reviews": len(result["source_reviews"]),
         "source_documented": sum(r["coverage_status"] != "unavailable_or_incomplete" for r in result["source_reviews"]),
         "public_social_status": result["public_social"]["status"], "public_social_candidates": result["public_social"]["unique_candidates"],
+        "local_news_status": result["local_news"]["status"], "local_news_candidates": result["local_news"]["unique_candidates"],
         "verified_incident_claims": 0, "public_release_approved": False}, sort_keys=True))
 
 

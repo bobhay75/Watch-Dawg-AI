@@ -14,12 +14,14 @@ on:
       - scripts/watch_dawg_utility_aggregate.py
       - scripts/trustworthy_public_review.py
       - scripts/prosper_public_opportunity_diagnostic.py
+      - scripts/compare_retained_snapshots.py
       - tests/test_gods_eye_terrain_diagnostic.py
       - tests/test_gods_eye_surface_catalog.py
       - tests/test_regional_internet_evidence.py
       - tests/test_watch_dawg_utility_aggregate.py
       - tests/test_trustworthy_public_review.py
       - tests/test_prosper_public_opportunity_diagnostic.py
+      - tests/test_compare_retained_snapshots.py
       - sentinel/public_feeds.py
       - tests/test_public_feeds.py
 concurrency:
@@ -27,6 +29,7 @@ concurrency:
   cancel-in-progress: false
 permissions:
   contents: read
+  actions: read
 jobs:
   evidence:
     if: github.ref == 'refs/heads/diagnostic/live-sentinel-20261214'
@@ -48,7 +51,7 @@ jobs:
         if: steps.checkout.outcome == 'success'
         run: |
           set -euo pipefail
-          for suite in public_feeds gods_eye_terrain_diagnostic gods_eye_surface_catalog regional_internet_evidence watch_dawg_utility_aggregate trustworthy_public_review prosper_public_opportunity_diagnostic; do
+          for suite in public_feeds gods_eye_terrain_diagnostic gods_eye_surface_catalog regional_internet_evidence watch_dawg_utility_aggregate trustworthy_public_review prosper_public_opportunity_diagnostic compare_retained_snapshots; do
             bash scripts/run_evidence_step.sh "tests-$suite" python3 -m unittest discover -s tests -p "test_$suite.py" -v
           done
       - name: Execute standalone Watch-Dawg and validate public coverage
@@ -75,12 +78,39 @@ jobs:
       - name: Regional connectivity samples and matched historical windows
         if: always() && steps.checkout.outcome == 'success'
         run: bash scripts/run_evidence_step.sh regional-internet python3 -m scripts.regional_internet_evidence --output "$RUNNER_TEMP/evidence/regional-internet.json"
+      - name: Install free bounded PDF parser dependency
+        if: always() && steps.checkout.outcome == 'success'
+        run: |
+          if command -v pdftotext >/dev/null; then
+            bash scripts/run_evidence_step.sh pdf-extractor command -v pdftotext
+          else
+            bash scripts/run_evidence_step.sh pdf-extractor python3 -m pip install --disable-pip-version-check --only-binary=:all: pypdf==5.4.0
+          fi
       - name: Official utility and grid operator aggregate evidence
         if: always() && steps.checkout.outcome == 'success'
         run: bash scripts/run_evidence_step.sh utility python3 scripts/watch_dawg_utility_aggregate.py --output "$RUNNER_TEMP/evidence/utility_aggregate.json"
+      - name: Retrieve and verify last completed retained diagnostic receipts
+        if: always() && steps.checkout.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bash scripts/run_evidence_step.sh prior-receipt bash -c '
+            set -euo pipefail
+            prior=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow isolated-live-sentinel-evidence-v2.yml --branch diagnostic/live-sentinel-20261214 --status success --limit 5 --json databaseId,headSha --jq "[.[] | select(.databaseId != ($GITHUB_RUN_ID|tonumber))][0] | [.databaseId,.headSha] | @tsv")
+            read -r prior_id prior_sha <<< "$prior"
+            [[ "$prior_id" =~ ^[0-9]+$ && "$prior_sha" =~ ^[a-f0-9]{40}$ ]]
+            gh run download "$prior_id" --repo "$GITHUB_REPOSITORY" --name "sentinel-aggregate-evidence-$prior_id" --dir "$RUNNER_TEMP/prior"
+            python3 scripts/compare_retained_snapshots.py --prior-dir "$RUNNER_TEMP/prior" --prior-run-id "$prior_id" --prior-commit "$prior_sha" --current-watch-dawg "$RUNNER_TEMP/evidence/watch-dawg.json" --output "$RUNNER_TEMP/evidence/snapshot-comparison.json" --verified-prosper-baseline "$RUNNER_TEMP/verified-prosper-baseline.json"
+          '
       - name: Validate current public income opportunity terms
         if: always() && steps.checkout.outcome == 'success'
-        run: bash scripts/run_evidence_step.sh prosper python3 scripts/prosper_public_opportunity_diagnostic.py --output "$RUNNER_TEMP/evidence/prosper.json"
+        run: |
+          args=()
+          if [[ -f "$RUNNER_TEMP/verified-prosper-baseline.json" ]]; then
+            args+=(--baseline "$RUNNER_TEMP/verified-prosper-baseline.json")
+          fi
+          bash scripts/run_evidence_step.sh prosper python3 scripts/prosper_public_opportunity_diagnostic.py --output "$RUNNER_TEMP/evidence/prosper.json" "${args[@]}"
       - name: Install isolated scientific dependencies
         id: scientific
         if: always() && steps.checkout.outcome == 'success'
@@ -94,6 +124,9 @@ jobs:
       - name: Analyze two actual NOAA GOES-19 infrared scenes
         if: always() && steps.scientific.outcome == 'success'
         run: bash scripts/run_evidence_step.sh goes-pixels "$RUNNER_TEMP/science/bin/python" scripts/sentinel_live_evidence_diagnostic.py satellite
+      - name: Execute raster alignment regression with scientific dependencies
+        if: always() && steps.scientific.outcome == 'success'
+        run: bash scripts/run_evidence_step.sh tests-terrain-science "$RUNNER_TEMP/science/bin/python" -m unittest discover -s tests -p test_gods_eye_terrain_diagnostic.py -v
       - name: Query USGS 3DEP and compare compatible archived DEM versions
         if: always() && steps.scientific.outcome == 'success'
         run: bash scripts/run_evidence_step.sh terrain "$RUNNER_TEMP/science/bin/python" scripts/gods_eye_terrain_diagnostic.py
@@ -114,7 +147,7 @@ jobs:
           safe = root / 'aggregate-receipts'
           safe.mkdir(exist_ok=True)
           files, coverage = {}, {}
-          names = ('watch-dawg.json','internet.json','regional-internet.json','utility_aggregate.json','prosper.json','satellite_pixel.json','surface_catalog.json','terrain.json','trustworthy.json','diagnostic_failure_satellite.json','diagnostic_failure_internet.json','goes-prior.svg','goes-latest.svg','goes-change.svg','exit-codes.tsv')
+          names = ('watch-dawg.json','internet.json','regional-internet.json','utility_aggregate.json','prosper.json','snapshot-comparison.json','satellite_pixel.json','surface_catalog.json','terrain.json','trustworthy.json','diagnostic_failure_satellite.json','diagnostic_failure_internet.json','goes-prior.svg','goes-latest.svg','goes-change.svg','exit-codes.tsv')
           for name in names:
               path = evidence / name
               if not path.is_file():

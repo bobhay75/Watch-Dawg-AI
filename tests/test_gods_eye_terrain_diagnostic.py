@@ -51,10 +51,11 @@ class TerrainDiagnosticTests(unittest.TestCase):
             if url.endswith(".xml"):
                 return b"<metadata><idinfo><pubdate>20231226</pubdate></idinfo><spref><vertdef><altsys><altdatum>NAVD88</altdatum><altunits>meters</altunits></altsys></vertdef></spref><dataqual><lineage><srcinfo><srctime><timeinfo><sngdate><caldate>20170804</caldate></sngdate></timeinfo></srctime></srcinfo></lineage></dataqual></metadata>"
             return url.encode()
-        def compare(old, new, *, archive):
+        def compare(old, new, *, archive, metadata):
             self.assertTrue(archive)
             self.assertIn(b"20191004", old)
             self.assertIn(b"20231226", new)
+            self.assertEqual(len(metadata), 2)
             return {"status": "completed", "method": "synthetic test only"}
         one = {"sourceId": "one", "downloadURL": "https://prd-tnm.s3.amazonaws.com/a.tif", "publicationDate": "2025-01-02T00:00:00Z"}
         result = terrain.collect(lambda _: {"items": [one]}, read=read, compare=compare)
@@ -89,6 +90,46 @@ class TerrainDiagnosticTests(unittest.TestCase):
         self.assertTrue(terrain._exact_grid(a, b))
         b.transform = (1, 0, 0.2, 0, -1, 0)
         self.assertFalse(terrain._exact_grid(a, b))
+
+    def test_alignment_requires_matched_explicit_archive_metadata(self):
+        valid = {"horizontal_datum": ["North American Datum of 1983"],
+                 "vertical_datum": ["North American Vertical Datum of 1988"],
+                 "vertical_units": ["meters"]}
+        self.assertTrue(terrain._archive_metadata_compatible([valid, valid]))
+        self.assertFalse(terrain._archive_metadata_compatible([valid, {}]))
+        self.assertFalse(terrain._archive_metadata_compatible([valid, {**valid, "vertical_datum": ["NGVD29"]}]))
+
+    def test_offset_raster_regression_when_scientific_dependencies_exist(self):
+        try:
+            import numpy as np
+            from rasterio.io import MemoryFile
+            from rasterio.transform import from_origin
+        except ImportError:
+            self.skipTest("scientific dependencies unavailable; run after isolated wheel installation")
+        # Synthetic overlapping 30x30 grids with a quarter-cell origin offset.
+        # Constant +2 elevation and a nodata cell make alignment and masking explicit.
+        def tif(origin, elevation, nodata_cell=None, resolution=0.001):
+            data = np.full((30, 30), elevation, dtype=np.float32)
+            if nodata_cell is not None:
+                data[nodata_cell] = -9999.
+            with MemoryFile() as memory:
+                with memory.open(driver="GTiff", width=30, height=30, count=1, dtype="float32",
+                                 crs="EPSG:4269", transform=from_origin(origin, 37, resolution, resolution), nodata=-9999.) as raster:
+                    raster.write(data, 1)
+                return memory.read()
+        metadata = {"horizontal_datum": ["NAD83"], "vertical_datum": ["NAVD88"], "vertical_units": ["meters"]}
+        old = tif(-93.5, 100., (10, 10))
+        new = tif(-93.49975, 102., (11, 11))
+        result = terrain._compare_bytes(old, new, archive=True, metadata=[metadata, metadata])
+        self.assertEqual(result["status"], "completed", result)
+        self.assertIn("nearest-neighbor", result["alignment"])
+        self.assertEqual(result["median_new_minus_old"], 2.)
+        self.assertEqual(result["rmse_change"], 2.)
+        self.assertLess(result["common_valid_cells"], result["region_grid_cells"])
+        self.assertEqual(len(result["raster_headers"]), 2)
+        incompatible = terrain._compare_bytes(old, tif(-93.49975, 102., resolution=0.00105), archive=True, metadata=[metadata, metadata])
+        self.assertEqual(incompatible["status"], "unavailable")
+        self.assertIn("1 percent", incompatible["reason"])
 
 
 if __name__ == "__main__":

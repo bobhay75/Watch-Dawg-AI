@@ -23,6 +23,9 @@ MAX_RASTER_BYTES = 50_000_000
 MAX_ARCHIVE_BYTES = 65_000_000
 MAX_XML_BYTES = 200_000
 MAX_COMPARE_CELLS = 16_000_000
+MAX_RESOLUTION_RELATIVE_DIFFERENCE = 0.01
+MIN_GEOMETRIC_OVERLAP = 0.8
+MIN_COMMON_VALID_FRACTION = 0.5
 ARCHIVE_DIRECTORY = "https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/1/TIFF/historical/n37w094/"
 ARCHIVE_MIRROR = "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1/TIFF/historical/n37w094/"
 ARCHIVE_DOC = "https://data.usgs.gov/datacatalog/data/USGS%3A35f9c4d4-b113-4c8d-8691-47c428c29a5b"
@@ -132,59 +135,147 @@ def _exact_grid(a, b) -> bool:
                 a.scales == b.scales == (1.0,) and a.offsets == b.offsets == (0.0,))
 
 
-def _compare_bytes(raw_a: bytes, raw_b: bytes, *, archive: bool) -> dict:
+def _archive_metadata_compatible(metadata: list[dict] | None) -> bool:
+    if not metadata or len(metadata) != 2:
+        return False
+    def normalized(values):
+        return {"".join(ch for ch in str(value).lower() if ch.isalnum()) for value in values}
+    for record in metadata:
+        if not isinstance(record, dict):
+            return False
+        horizontal = normalized(record.get("horizontal_datum", []))
+        vertical = normalized(record.get("vertical_datum", []))
+        units = normalized(record.get("vertical_units", []))
+        if not horizontal or not horizontal <= {"nad83", "northamericandatumof1983"}:
+            return False
+        if not vertical or not vertical <= {"navd88", "northamericanverticaldatumof1988"}:
+            return False
+        if not units or not units <= {"meter", "meters", "metre", "metres", "m"}:
+            return False
+    return True
+
+
+def _headers(dataset) -> dict:
+    def finite_or_none(value):
+        return value if value is not None and math.isfinite(value) else None
+    return {"crs": str(dataset.crs) if dataset.crs else None,
+            "transform": list(dataset.transform)[:6], "bounds": list(dataset.bounds),
+            "resolution": list(dataset.res), "grid_size": [dataset.width, dataset.height],
+            "bands": dataset.count, "dtype": list(dataset.dtypes),
+            "nodata": [finite_or_none(value) for value in dataset.nodatavals],
+            "units": list(dataset.units), "scale": list(dataset.scales), "offset": list(dataset.offsets)}
+
+
+def _compare_datasets(a, b, *, archive: bool, metadata: list[dict] | None) -> dict:
     import numpy as np
-    from rasterio.io import MemoryFile
-    from rasterio.warp import transform_bounds
+    from rasterio.warp import Resampling, reproject, transform_bounds
     from rasterio.windows import Window, from_bounds
 
+    if not a.crs or a.crs != b.crs or a.count != 1 or b.count != 1:
+        raise ValueError("raster horizontal CRS or band compatibility not established")
+    for source in (a, b):
+        t = source.transform
+        if not all(math.isfinite(v) for v in list(t)[:6]) or t.a <= 0 or t.e >= 0 or abs(t.b) > 1e-12 or abs(t.d) > 1e-12:
+            raise ValueError("only finite north-up, unrotated raster grids are accepted")
+        if source.scales != (1.0,) or source.offsets != (0.0,) or np.dtype(source.dtypes[0]).kind not in "iuf":
+            raise ValueError("unsupported raster dtype, scale or offset")
+    relative_resolution_difference = [abs(x-y) / max(abs(x), abs(y)) for x, y in zip(a.res, b.res)]
+    if any(not math.isfinite(value) or value > MAX_RESOLUTION_RELATIVE_DIFFERENCE for value in relative_resolution_difference):
+        raise ValueError("raster pixel resolutions differ by over 1 percent")
+    unit_a = a.units[0] if a.units else None
+    unit_b = b.units[0] if b.units else None
+    if unit_a and unit_b and unit_a != unit_b:
+        raise ValueError("raster vertical units differ in headers")
+    if archive:
+        if not _archive_metadata_compatible(metadata):
+            raise ValueError("both archived products must have compatible explicit NAD83/NAVD88/meters XML metadata")
+        if any(unit and unit.lower() not in {"m", "meter", "meters", "metre", "metres"} for unit in (unit_a, unit_b)):
+            raise ValueError("raster header units contradict known archive metadata")
+    else:
+        # The catalog alone cannot establish a common vertical datum. Never
+        # align data of unknown vertical reference merely from spatial overlap.
+        raise ValueError("non-archive vertical datum compatibility is not established")
+
+    # Both datasets share an explicitly compatible CRS, so their axis-aligned
+    # bounds can be intersected directly in native units with the same public ROI.
+    native_roi = transform_bounds("EPSG:4326", a.crs, *ROI, densify_pts=21)
+    def intersect(*boxes):
+        return (max(box[0] for box in boxes), max(box[1] for box in boxes),
+                min(box[2] for box in boxes), min(box[3] for box in boxes))
+    def area(box):
+        return max(0., box[2]-box[0]) * max(0., box[3]-box[1])
+    overlap = intersect(a.bounds, b.bounds, native_roi)
+    area_a, area_b = area(intersect(a.bounds, native_roi)), area(intersect(b.bounds, native_roi))
+    overlap_fraction = area(overlap) / max(area_a, area_b) if max(area_a, area_b) else 0.
+    if area(overlap) <= 0 or overlap_fraction < MIN_GEOMETRIC_OVERLAP:
+        raise ValueError("raster regional geometric overlap is insufficient")
+    fractional = from_bounds(*overlap, transform=a.transform)
+    # Destination uses OLD native-grid interior cells only; partial border cells are omitted.
+    x0, y0 = math.ceil(fractional.col_off), math.ceil(fractional.row_off)
+    x1 = math.floor(fractional.col_off + fractional.width)
+    y1 = math.floor(fractional.row_off + fractional.height)
+    if x1 <= x0 or y1 <= y0:
+        raise ValueError("no complete destination grid cells in the common region")
+    window = Window(x0, y0, x1-x0, y1-y0).intersection(Window(0, 0, a.width, a.height))
+    cells = int(window.width) * int(window.height)
+    if not 100 <= cells <= MAX_COMPARE_CELLS:
+        raise ValueError("comparison cell count outside fixed bound")
+    arr_a = a.read(1, window=window, masked=True)
+    old = arr_a.astype(np.float64).filled(np.nan)
+    old[~np.isfinite(old)] = np.nan
+    if _exact_grid(a, b):
+        arr_b = b.read(1, window=window, masked=True)
+        new = arr_b.astype(np.float64).filled(np.nan)
+        alignment = "exact native grid; no resampling"
+    else:
+        # Limit the second source to its bounded intersecting window plus one
+        # cell around each edge for nearest-neighbor center selection.
+        source = from_bounds(*overlap, transform=b.transform)
+        sx0 = max(0, math.floor(source.col_off)-1)
+        sy0 = max(0, math.floor(source.row_off)-1)
+        sx1 = min(b.width, math.ceil(source.col_off + source.width)+1)
+        sy1 = min(b.height, math.ceil(source.row_off + source.height)+1)
+        if sx1 <= sx0 or sy1 <= sy0 or (sx1-sx0)*(sy1-sy0) > MAX_COMPARE_CELLS:
+            raise ValueError("alignment source window outside fixed cell bound")
+        source_window = Window(sx0, sy0, sx1-sx0, sy1-sy0)
+        source_cells = b.read(1, window=source_window, masked=True).astype(np.float64).filled(np.nan)
+        source_cells[~np.isfinite(source_cells)] = np.nan
+        new = np.full(old.shape, np.nan, dtype=np.float64)
+        reproject(source=source_cells, destination=new, src_transform=b.window_transform(source_window),
+                  src_crs=b.crs, src_nodata=np.nan, dst_transform=a.window_transform(window),
+                  dst_crs=a.crs, dst_nodata=np.nan, resampling=Resampling.nearest,
+                  num_threads=1, warp_mem_limit=64)
+        alignment = "new product nearest-neighbor aligned to old native grid; no interpolation"
+    valid = np.isfinite(old) & np.isfinite(new)
+    common = int(valid.sum())
+    if common < 100 or common / cells < MIN_COMMON_VALID_FRACTION:
+        raise ValueError("insufficient common valid aligned raster cells")
+    change = new[valid] - old[valid]
+    return {"status": "completed", "method": "direct quality-masked GeoTIFF archive version comparison; " + alignment,
+            "alignment": alignment, "crs": str(a.crs), "vertical_unit": "meters",
+            "vertical_datum_basis": "both official FGDC XML files explicitly state NAD83/NAVD88/meters",
+            "resolution": list(a.res), "grid_size": [a.width, a.height],
+            "resolution_relative_difference": [round(value, 9) for value in relative_resolution_difference],
+            "geometric_overlap_fraction": round(overlap_fraction, 6),
+            "region_grid_cells": cells, "common_valid_cells": common,
+            "common_valid_fraction": round(common / cells, 6),
+            "median_new_minus_old": round(float(np.median(change)), 4),
+            "rmse_change": round(float(np.sqrt(np.mean(change * change))), 4),
+            "interpretation_limit": "Versions differ in production date, not verified survey acquisition; offsets, source updates or processing can cause differences."}
+
+
+def _compare_bytes(raw_a: bytes, raw_b: bytes, *, archive: bool, metadata: list[dict] | None = None) -> dict:
+    from rasterio.io import MemoryFile
     if hashlib.sha256(raw_a).digest() == hashlib.sha256(raw_b).digest():
         raise ValueError("byte-identical products are not distinct archived versions")
     with MemoryFile(raw_a) as mem_a, MemoryFile(raw_b) as mem_b:
         with mem_a.open() as a, mem_b.open() as b:
-            if not _exact_grid(a, b):
-                raise ValueError("rasters are not exactly compatible native grids")
-            unit_a = a.units[0] if a.units else None
-            unit_b = b.units[0] if b.units else None
-            if unit_a and unit_b and unit_a != unit_b:
-                raise ValueError("raster vertical units differ")
-            if not archive and not (unit_a and unit_b):
-                raise ValueError("TNM product vertical units are not established by headers")
-            a_wgs = transform_bounds(a.crs, "EPSG:4326", *a.bounds, densify_pts=21)
-            overlap = (
-                max(a_wgs[0], ROI[0]), max(a_wgs[1], ROI[1]),
-                min(a_wgs[2], ROI[2]), min(a_wgs[3], ROI[3]),
-            )
-            if overlap[0] >= overlap[2] or overlap[1] >= overlap[3]:
-                raise ValueError("rasters have no overlap inside the broad region")
-            native = transform_bounds("EPSG:4326", a.crs, *overlap, densify_pts=21)
-            window = from_bounds(*native, transform=a.transform).round_offsets().round_lengths()
-            window = window.intersection(Window(0, 0, a.width, a.height))
-            cells = int(window.width) * int(window.height)
-            if not 100 <= cells <= MAX_COMPARE_CELLS:
-                raise ValueError("comparison cell count outside fixed bound")
-            # Both reads select the same integer native-grid window. No interpolation.
-            arr_a = a.read(1, window=window, masked=True)
-            arr_b = b.read(1, window=window, masked=True)
-            valid = (~np.ma.getmaskarray(arr_a) & ~np.ma.getmaskarray(arr_b) &
-                     np.isfinite(arr_a.data) & np.isfinite(arr_b.data))
-            if int(valid.sum()) < 100:
-                raise ValueError("fewer than 100 common valid raster cells")
-            change = arr_b.data[valid].astype(np.float64) - arr_a.data[valid].astype(np.float64)
-            return {
-                "status": "completed",
-                "method": "direct same-grid quality-masked native GeoTIFF cell comparison; no resampling",
-                "crs": str(a.crs),
-                "vertical_unit": unit_a or unit_b or "meters per official USGS 1 arc-second product specification",
-                "vertical_datum_basis": "NAVD88, CONUS 1 arc-second USGS 3DEP collection specification" if archive else "not established as identical by catalog dates",
-                "resolution": list(a.res),
-                "grid_size": [a.width, a.height],
-                "region_grid_cells": cells,
-                "common_valid_cells": int(valid.sum()),
-                "common_valid_fraction": round(float(valid.sum() / cells), 6),
-                "median_new_minus_old": round(float(np.median(change)), 4),
-                "rmse_change": round(float(np.sqrt(np.mean(change * change))), 4),
-            }
+            headers = [_headers(a), _headers(b)]
+            try:
+                result = _compare_datasets(a, b, archive=archive, metadata=metadata)
+            except Exception as exc:
+                result = {"status": "unavailable", "reason": f"{type(exc).__name__}: {exc}"[:600]}
+            return {**result, "raster_headers": headers}
 
 
 def _receipt(url: str, raw: bytes) -> dict:
@@ -245,7 +336,7 @@ def _archive_compare(read, compare) -> dict:
                 product["metadata"] = {**receipt, **_metadata_xml(xml)}
             except Exception as exc:
                 product["metadata"] = {"status": "unavailable", "reason": f"{type(exc).__name__}: {exc}"[:400]}
-        result["comparison"] = compare(*rasters, archive=True)
+        result["comparison"] = compare(*rasters, archive=True, metadata=[product.get("metadata", {}) for product in products])
     except Exception as exc:
         result["comparison"] = {"status": "unavailable", "reason": f"{type(exc).__name__}: {exc}"[:600]}
     return result

@@ -13,6 +13,7 @@ from scripts import trustworthy_public_review as tw
 NOW = datetime(2026, 12, 17, 8, 0, tzinfo=timezone.utc)
 STAMP = NOW.isoformat()
 HASH = "a" * 64
+EMPTY_RSS = b'<?xml version="1.0"?><rss version="2.0"><channel></channel></rss>'
 
 
 def save(path, obj):
@@ -143,7 +144,8 @@ class PublicReviewTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             paths = populate(Path(tmp), power_count=1)
             report = tw.review(*paths, now=NOW, collect_public_social=True,
-                               social_fetcher=lambda url: ({"posts": [post("a", "alice", "Missouri power outage")]}, HASH))
+                               social_fetcher=lambda url: ({"posts": [post("a", "alice", "Missouri power outage")]}, HASH),
+                               news_fetcher=lambda url: EMPTY_RSS)
         self.assertEqual(len(report["thematic_overlap_review_candidates"]), 1)
         self.assertEqual(report["thematic_overlap_review_candidates"][0]["classification"], "thematic_overlap_review_required")
         self.assertEqual(report["independently_corroborated_claims"], 0)
@@ -154,10 +156,46 @@ class PublicReviewTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             paths = populate(Path(tmp))
             (paths[1] / "latest-raw.json").write_bytes(b"tampered")
-            report = tw.review(*paths, now=NOW, collect_public_social=True, social_fetcher=fail)
+            report = tw.review(*paths, now=NOW, collect_public_social=True, social_fetcher=fail,
+                               news_fetcher=lambda url: EMPTY_RSS)
         self.assertEqual(report["public_social"]["status"], "unavailable_or_incomplete")
+        self.assertEqual(report["local_news"]["status"], "bounded_sample")
         self.assertEqual(report["coverage_status"], "incomplete")
         self.assertIn("noaa_snapshot", {r["source_id"] for r in report["source_reviews"] if r["coverage_status"] == "unavailable_or_incomplete"})
+
+    def test_news_receipts_publication_not_event_and_duplicate_headlines(self):
+        def rss(url):
+            base = url.removesuffix("feed/")
+            return f'''<rss version="2.0"><channel>
+              <item><title>Missouri power outage fixture</title><description>Private-to-fixture excerpt</description>
+                <link>{base}fixture/?utm_source=test</link><pubDate>Thu, 17 Dec 2026 07:00:00 GMT</pubDate></item>
+              <item><title>Missouri power outage fixture</title><link>{base}stale/</link><pubDate>Tue, 15 Dec 2026 07:00:00 GMT</pubDate></item>
+              <item><title>Missouri power outage fixture</title><link>https://unapproved.example/story</link><pubDate>Thu, 17 Dec 2026 07:00:00 GMT</pubDate></item>
+              <item><title>Missouri power outage fixture</title><link>{base}unknown-time/</link></item>
+            </channel></rss>'''.encode()
+        result = tw.collect_local_news(NOW, rss)
+        self.assertEqual(result["status"], "bounded_sample")
+        self.assertEqual(result["unique_candidates"], len(tw.LOCAL_NEWS_FEEDS))
+        self.assertEqual(len(result["dependency_clusters"]), 1)
+        self.assertTrue(all(x["event_time_utc"] is None and x["claim_status"] == "unresolved_public_report" for x in result["candidates"]))
+        self.assertTrue(all(x["rejected_links"] == 1 and x["missing_publication"] == 1 for x in result["publisher_receipts"]))
+        self.assertTrue(all(x["response_sha256"] == tw.digest(rss(x["url"])) for x in result["publisher_receipts"]))
+        self.assertNotIn("Private-to-fixture", json.dumps(result))
+        self.assertNotIn("Missouri power outage fixture", json.dumps(result))
+        self.assertNotIn("utm_source", json.dumps(result))
+        self.assertEqual(result["verified_claims"], 0)
+        self.assertIsNone(result["independent_witness_count"])
+
+    def test_news_rejects_html_dtd_and_atom_updated_not_publication(self):
+        for raw in (b"<html><body>not feed</body></html>", b'<!DOCTYPE rss [<!ENTITY x "e">]><rss><channel/></rss>'):
+            with self.assertRaises(ValueError):
+                tw.feed_items(raw)
+        atom = b'''<feed xmlns="http://www.w3.org/2005/Atom"><entry>
+          <title>Missouri power outage</title><link href="https://sgfcitizen.org/article/"/>
+          <updated>2026-12-17T07:00:00Z</updated></entry></feed>'''
+        result = tw.collect_local_news(NOW, lambda url: atom)
+        self.assertEqual(result["unique_candidates"], 0)
+        self.assertTrue(all(x["missing_publication"] == 1 for x in result["publisher_receipts"]))
 
     def test_rejects_lookalike_hosts_and_stale_receipts(self):
         self.assertFalse(tw.source_url("https://api.weather.gov.example.org/alerts/fake", "noaa"))

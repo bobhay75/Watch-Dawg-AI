@@ -9,12 +9,14 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 import hashlib
+import importlib.util
 import json
 from html.parser import HTMLParser
 import re
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 from urllib.parse import urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from zoneinfo import ZoneInfo
@@ -154,16 +156,51 @@ def parse_spp(html):
 def _pdf_to_text(raw):
     if not raw.startswith(b"%PDF-"):
         raise ValueError("official daily brief is not a PDF")
+    if len(raw) > MAX_PDF_BYTES:
+        raise ValueError("bounded PDF input exceeded byte limit")
     executable = shutil.which("pdftotext")
-    if not executable:
-        raise RuntimeError("pdftotext unavailable; PDF aggregate extraction not performed")
+    primary_error = None
+    if executable:
+        try:
+            proc = subprocess.run(
+                [executable, "-f", "1", "-l", "60", "-layout", "-enc", "UTF-8", "-", "-"],
+                input=raw, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30, check=True,
+            )
+            if len(proc.stdout) > MAX_PDF_TEXT:
+                raise ValueError("bounded PDF extraction exceeded text size limit")
+            return proc.stdout.decode("utf-8", errors="strict"), "pdftotext-layout"
+        except (OSError, subprocess.SubprocessError) as exc:
+            primary_error = type(exc).__name__
+    if not importlib.util.find_spec("pypdf"):
+        reason = ("pdftotext failed: " + primary_error) if primary_error else "pdftotext unavailable"
+        raise RuntimeError(reason + "; optional pypdf layout extraction unavailable")
+    # Optional installed fallback only. Isolate the parser in a subprocess for
+    # the same timeout/page cap and enforce output size incrementally. Layout
+    # extraction is required: plain-text mode can misassociate table columns.
+    program = r"""
+import io
+import sys
+from pypdf import PdfReader
+pdf = PdfReader(io.BytesIO(sys.stdin.buffer.read()), strict=True)
+if pdf.is_encrypted:
+    raise ValueError("encrypted daily brief")
+limit = int(sys.argv[1])
+used = 0
+for index in range(min(len(pdf.pages), 60)):
+    value = pdf.pages[index].extract_text(extraction_mode="layout")
+    raw = ((value or "") + "\f").encode("utf-8")
+    used += len(raw)
+    if used > limit:
+        raise ValueError("bounded PDF extraction exceeded text size limit")
+    sys.stdout.buffer.write(raw)
+"""
     proc = subprocess.run(
-        [executable, "-f", "1", "-l", "60", "-layout", "-enc", "UTF-8", "-", "-"],
-        input=raw, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30, check=True,
+        [sys.executable, "-c", program, str(MAX_PDF_TEXT)], input=raw,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30, check=True,
     )
     if len(proc.stdout) > MAX_PDF_TEXT:
         raise ValueError("bounded PDF extraction exceeded text size limit")
-    return proc.stdout.decode("utf-8", errors="strict")
+    return proc.stdout.decode("utf-8", errors="strict"), "pypdf-layout"
 
 
 def _timestamp(page):
@@ -285,24 +322,47 @@ def collect(now, get=fetch, to_text=_pdf_to_text):
         sources["spp"] = {"status": "unavailable", "url": SPP_URL, "reason": f"{type(exc).__name__}: {exc}"[:240]}
     try:
         raw, receipt = get(SEMA_URL, MAX_PDF_BYTES, "application/pdf")
-        tables = parse_sema(to_text(raw), now)
-        is_complete = all(table["status"] == "published_snapshot" for table in tables.values())
-        any_extracted = any(
-            row["status"] == "aggregate_retrieved"
-            for table in tables.values() for row in table.get("aggregates", {}).values()
-        )
-        sources["sema"] = {
-            "status": "retrieved" if is_complete and any_extracted else "incomplete",
-            "url": SEMA_URL,
-            **receipt,
-            "tables": tables,
-            "limits": "Official weekday state snapshot of published utility/co-op data; blank and unparseable cells are not zero, and stale snapshots are not current observations.",
-        }
     except Exception as exc:
         sources["sema"] = {"status": "unavailable", "url": SEMA_URL, "reason": f"{type(exc).__name__}: {exc}"[:240]}
+    else:
+        try:
+            extracted = to_text(raw)
+            if isinstance(extracted, tuple):
+                extracted, engine = extracted
+            else:
+                engine = "provided_text"
+            tables = parse_sema(extracted, now)
+            is_complete = all(table["status"] == "published_snapshot" for table in tables.values())
+            any_extracted = any(
+                row["status"] == "aggregate_retrieved"
+                for table in tables.values() for row in table.get("aggregates", {}).values()
+            )
+            all_recent = all(table.get("freshness") == "recent_snapshot" for table in tables.values())
+            sources["sema"] = {
+                "status": "retrieved" if is_complete and any_extracted and all_recent else "incomplete",
+                "retrieval_status": "retrieved",
+                "url": SEMA_URL,
+                **receipt,
+                "extraction_engine": engine,
+                "tables": tables,
+                "limits": "Official weekday state snapshot of published utility/co-op data; blank and unparseable cells are not zero, and stale snapshots are not current observations.",
+            }
+        except Exception as exc:
+            sources["sema"] = {
+                "status": "incomplete", "retrieval_status": "retrieved", "url": SEMA_URL, **receipt,
+                "reason": f"{type(exc).__name__}: {exc}"[:240],
+            }
+    source_states = {source["status"] for source in sources.values()}
+    source_execution_status = (
+        "retrieved" if source_states == {"retrieved"}
+        else "unavailable" if source_states == {"unavailable"}
+        else "incomplete"
+    )
     return {
         "schema": "watch-dawg-utility-aggregate/v1",
         "observed_at_utc": now.astimezone(timezone.utc).isoformat(),
+        "status": "unavailable" if source_execution_status == "unavailable" else "incomplete",
+        "source_execution_status": source_execution_status,
         "sources": sources,
         "direct_utility_coverage": {
             "status": "not_performed",
