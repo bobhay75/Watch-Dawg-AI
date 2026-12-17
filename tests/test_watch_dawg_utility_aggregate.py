@@ -134,6 +134,62 @@ class UtilityAggregateTests(unittest.TestCase):
         self.assertEqual(data["systems"]["aggregates"]["City of Springfield"]["status"], "invalid_published_aggregate")
         self.assertEqual(data["cooperatives"]["aggregates"]["Webster County"]["status"], "conflicting_values")
 
+    def test_springfield_plus_qualifier_remains_a_minimum_not_exact_count(self):
+        data = utility.parse_sema(SEMA_TEXT.replace("110,000        1            9", "120,000+        2            30"),
+                                  datetime(2026, 12, 17, 8, tzinfo=timezone.utc))
+        row = data["systems"]["aggregates"]["City of Springfield"]
+        self.assertEqual(row["customers_minimum"], 120000)
+        self.assertEqual(row["customer_count_qualifier"], "at_least")
+        self.assertEqual((row["outages"], row["customers_affected"]), (2, 30))
+        self.assertNotIn("customers", row)
+
+    def test_same_page_plain_timestamp_fallback_does_not_supply_coop_counts(self):
+        now = datetime(2026, 12, 17, 8, tzinfo=timezone.utc)
+        layout = SEMA_TEXT.replace("Conditions as of: 12/16/2026 7:56 AM", "Conditions as of   Unrelated side column\n12/16/2026 7:56 AM", 1)
+        plain = SEMA_TEXT.replace("Southwest                        0      White River Valley", "Southwest\n0\nWhite River Valley 52")
+        table = utility.parse_sema(layout, now, fallback_text=plain)["cooperatives"]
+        self.assertEqual(table["timestamp_extraction"], "plain_same_titled_page")
+        self.assertEqual(table["conditions_as_of_utc"], "2026-12-16T13:56:00+00:00")
+        self.assertEqual(table["aggregates"]["White River Valley"]["status"], "no_numeric_value_displayed")
+
+    def test_plain_conditions_timestamp_must_be_same_titled_page(self):
+        now = datetime(2026, 12, 17, 8, tzinfo=timezone.utc)
+        layout = SEMA_TEXT.replace("Conditions as of: 12/16/2026 7:56 AM", "Last Update: 08:26 12/16/2026", 1)
+        plain = "Elsewhere\f" + SEMA_TEXT
+        self.assertEqual(utility.parse_sema(layout, now, fallback_text=plain)["cooperatives"]["status"], "unavailable")
+        conflicting = layout.replace("Last Update: 08:26 12/16/2026", "Conditions as of 12/16/2026 7:56 AM\nConditions as of 12/16/2026 8:26 AM")
+        self.assertEqual(utility.parse_sema(conflicting, now, fallback_text=SEMA_TEXT)["cooperatives"]["status"], "unavailable")
+
+    def test_plain_system_row_requires_complete_exact_record_and_matching_timestamp(self):
+        now = datetime(2026, 12, 17, 8, tzinfo=timezone.utc)
+        layout = SEMA_TEXT.replace("City of Springfield       110,000        1            9", "City of Springfield        120,000+     2")
+        plain = SEMA_TEXT.replace("City of Springfield       110,000        1            9\nSource: https://outagemap.cityutilities.net/", "City of Springfield\nSource: https://outagemap.cityutilities.net/\n120,000+ 2 30")
+        row = utility.parse_sema(layout, now, fallback_text=plain)["systems"]["aggregates"]["City of Springfield"]
+        self.assertEqual((row["customers_minimum"], row["outages"], row["customers_affected"]), (120000, 2, 30))
+        self.assertEqual(row["row_extraction"], "plain_same_page_explicit_source_record")
+        for bad in (plain.replace("120,000+ 2 30", "120,000+ 2"),
+                    plain.replace("120,000+ 2 30", "City of Columbia\n120,000+ 2 30"),
+                    plain.replace("7:56 AM", "8:26 AM"),
+                    plain.replace("Source: https://outagemap.cityutilities.net/", "Source: https://libertyutilities.com/")):
+            row = utility.parse_sema(layout, now, fallback_text=bad)["systems"]["aggregates"]["City of Springfield"]
+            self.assertEqual(row["status"], "not_unambiguously_extracted")
+
+    def test_plain_fallback_is_bounded_and_receipted(self):
+        now = datetime(2026, 12, 17, 8, tzinfo=timezone.utc)
+        def fake(url, *_args):
+            return (SPP_HTML.encode(), {}) if url == utility.SPP_URL else (b"%PDF-", {})
+        layout = SEMA_TEXT.replace("Conditions as of: 12/16/2026 7:56 AM", "Conditions as of    side column\n12/16/2026 7:56 AM", 1)
+        data = utility.collect(now, get=fake, to_text=lambda _: (layout, "test-layout"), to_plain_text=lambda _: (SEMA_TEXT, "test-plain"))
+        source = data["sources"]["sema"]
+        self.assertEqual(source["fallback_extraction_engine"], "test-plain")
+        self.assertEqual(source["tables"]["cooperatives"]["timestamp_extraction"], "plain_same_titled_page")
+        with patch.object(utility.shutil, "which", return_value="/usr/bin/pdftotext"), patch.object(
+            utility.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout=b"fixture\f", stderr=b"")
+        ) as run:
+            self.assertEqual(utility._pdf_to_text(b"%PDF-", layout=False), ("fixture\f", "pdftotext-raw"))
+            self.assertIn("-raw", run.call_args.args[0])
+            self.assertEqual(run.call_args.kwargs["timeout"], 30)
+
     def test_source_failure_and_direct_coverage_not_disguised(self):
         now = datetime(2026, 12, 17, 8, tzinfo=timezone.utc)
         def fake(url, limit, expected):

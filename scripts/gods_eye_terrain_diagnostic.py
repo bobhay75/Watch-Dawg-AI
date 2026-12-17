@@ -7,13 +7,16 @@ overlap, nodata, and unit checks and their raster cells are actually read.
 from __future__ import annotations
 
 import datetime as dt
+import errno
 import hashlib
 import json
 import math
 import os
+import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from urllib.parse import urlencode, urlparse
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 API = "https://tnmaccess.nationalmap.gov/api/v1/products"
@@ -72,6 +75,41 @@ def _json(url: str) -> dict:
     if not isinstance(value, dict):
         raise ValueError("USGS response is not an object")
     return value
+
+
+def _catalog_with_retry(url, fetch_json, attempts):
+    """Retry only bounded transient read-only catalog transport failures."""
+    for attempt in range(1, 4):
+        receipt = {"attempt": attempt, "started_at": dt.datetime.now(dt.timezone.utc).isoformat()}
+        attempts.append(receipt)
+        try:
+            payload = fetch_json(url)
+        except Exception as exc:
+            receipt.update(status="failed", error_type=type(exc).__name__, finished_at=dt.datetime.now(dt.timezone.utc).isoformat())
+            if isinstance(exc, HTTPError):
+                receipt["http_status"] = exc.code
+                transient = exc.code in {429, 502, 503, 504}
+            elif isinstance(exc, URLError):
+                why = exc.reason
+                transient = isinstance(why, TimeoutError) or (isinstance(why, OSError) and why.errno in {errno.ENETUNREACH, errno.ETIMEDOUT, errno.ECONNRESET, errno.EHOSTUNREACH})
+            else:
+                transient = isinstance(exc, TimeoutError)
+            delay = attempt
+            if isinstance(exc, HTTPError) and exc.headers and exc.headers.get("Retry-After"):
+                try:
+                    requested = int(exc.headers["Retry-After"])
+                    if not 0 <= requested <= 5:
+                        transient = False
+                    delay = max(delay, requested)
+                except (TypeError, ValueError):
+                    transient = False
+            receipt["retried"] = bool(transient and attempt < 3)
+            if not receipt["retried"]:
+                raise
+            time.sleep(delay)
+        else:
+            receipt.update(status="retrieved", finished_at=dt.datetime.now(dt.timezone.utc).isoformat())
+            return payload
 
 
 def _date(item: dict) -> tuple[dt.datetime, str] | None:
@@ -348,8 +386,9 @@ def collect(fetch_json=_json, read=_read, compare=_compare_bytes) -> dict:
     returned = 0
     catalog_status = "unavailable"
     catalog_error = None
+    catalog_attempts = []
     try:
-        payload = fetch_json(url)
+        payload = _catalog_with_retry(url, fetch_json, catalog_attempts)
         rows = candidates(payload)
         returned = len(payload.get("items", []))
         catalog_status = "retrieved"
@@ -362,9 +401,11 @@ def collect(fetch_json=_json, read=_read, compare=_compare_bytes) -> dict:
     archive = _archive_compare(read, compare)
     return {
         "retrieved_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "status": ("comparison_completed" if catalog_status == "retrieved" else "comparison_completed_with_catalog_gap") if archive["comparison"].get("status") == "completed" else "coverage_incomplete",
         "source": "USGS TNMAccess 3DEP and historical 1 arc-second archive",
         "catalog_status": catalog_status,
         "catalog_error": catalog_error,
+        "catalog_attempts": catalog_attempts,
         "catalog_url": url,
         "broad_region": ROI,
         "returned_products": returned,

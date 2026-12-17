@@ -153,7 +153,7 @@ def parse_spp(html):
     return result
 
 
-def _pdf_to_text(raw):
+def _pdf_to_text(raw, *, layout=True):
     if not raw.startswith(b"%PDF-"):
         raise ValueError("official daily brief is not a PDF")
     if len(raw) > MAX_PDF_BYTES:
@@ -163,20 +163,21 @@ def _pdf_to_text(raw):
     if executable:
         try:
             proc = subprocess.run(
-                [executable, "-f", "1", "-l", "60", "-layout", "-enc", "UTF-8", "-", "-"],
+                [executable, "-f", "1", "-l", "60"] + (["-layout"] if layout else ["-raw"]) + ["-enc", "UTF-8", "-", "-"],
                 input=raw, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30, check=True,
             )
             if len(proc.stdout) > MAX_PDF_TEXT:
                 raise ValueError("bounded PDF extraction exceeded text size limit")
-            return proc.stdout.decode("utf-8", errors="strict"), "pdftotext-layout"
+            return proc.stdout.decode("utf-8", errors="strict"), "pdftotext-layout" if layout else "pdftotext-raw"
         except (OSError, subprocess.SubprocessError) as exc:
             primary_error = type(exc).__name__
     if not importlib.util.find_spec("pypdf"):
         reason = ("pdftotext failed: " + primary_error) if primary_error else "pdftotext unavailable"
-        raise RuntimeError(reason + "; optional pypdf layout extraction unavailable")
+        raise RuntimeError(reason + "; optional pypdf " + ("layout" if layout else "plain") + " extraction unavailable")
     # Optional installed fallback only. Isolate the parser in a subprocess for
     # the same timeout/page cap and enforce output size incrementally. Layout
-    # extraction is required: plain-text mode can misassociate table columns.
+    # remains the primary extraction; plain-text mode is used only by the
+    # restrictive same-page fallback that never parses cooperative counts.
     program = r"""
 import io
 import sys
@@ -185,9 +186,10 @@ pdf = PdfReader(io.BytesIO(sys.stdin.buffer.read()), strict=True)
 if pdf.is_encrypted:
     raise ValueError("encrypted daily brief")
 limit = int(sys.argv[1])
+mode = sys.argv[2]
 used = 0
 for index in range(min(len(pdf.pages), 60)):
-    value = pdf.pages[index].extract_text(extraction_mode="layout")
+    value = pdf.pages[index].extract_text(extraction_mode=mode)
     raw = ((value or "") + "\f").encode("utf-8")
     used += len(raw)
     if used > limit:
@@ -195,19 +197,24 @@ for index in range(min(len(pdf.pages), 60)):
     sys.stdout.buffer.write(raw)
 """
     proc = subprocess.run(
-        [sys.executable, "-c", program, str(MAX_PDF_TEXT)], input=raw,
+        [sys.executable, "-c", program, str(MAX_PDF_TEXT), "layout" if layout else "plain"], input=raw,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30, check=True,
     )
     if len(proc.stdout) > MAX_PDF_TEXT:
         raise ValueError("bounded PDF extraction exceeded text size limit")
-    return proc.stdout.decode("utf-8", errors="strict"), "pypdf-layout"
+    return proc.stdout.decode("utf-8", errors="strict"), "pypdf-layout" if layout else "pypdf-plain"
 
 
-def _timestamp(page):
+def _timestamps(page):
     stamps = set()
     for match in _DATE_TIME.finditer(page):
         value = datetime.strptime(" ".join(match.groups()).upper(), "%m/%d/%Y %I:%M %p")
         stamps.add(value.replace(tzinfo=LOCAL_TZ).astimezone(timezone.utc))
+    return stamps
+
+
+def _timestamp(page):
+    stamps = _timestamps(page)
     if len(stamps) != 1:
         raise ValueError("daily brief page lacks an unambiguous conditions timestamp")
     return next(iter(stamps))
@@ -232,21 +239,53 @@ def _numeric(text):
 
 def _row_system(page, label):
     row_pattern = re.compile(
-        r"^\s*" + re.escape(label) + r"\s{2,}(" + _INTEGER + r")\s{2,}(" + _INTEGER
+        r"^\s*" + re.escape(label) + r"\s{2,}(" + _INTEGER + r"\+?)\s{2,}(" + _INTEGER
         + r")\s{2,}(" + _INTEGER + r")\s*$",
         re.IGNORECASE,
     )
-    matches = {_numeric_tuple(m.groups()) for line in page.splitlines() if (m := row_pattern.fullmatch(line))}
+    matches = {m.groups() for line in page.splitlines() if (m := row_pattern.fullmatch(line))}
     if len(matches) != 1:
-        return {"status": "not_unambiguously_extracted"}
-    customers, outages, affected = next(iter(matches))
-    if affected > customers or customers == 0:
+        return {"status": "conflicting_values" if len(matches) > 1 else "not_unambiguously_extracted"}
+    return _system_counts(next(iter(matches)))
+
+
+def _system_counts(fields):
+    customer_text, outage_text, affected_text = fields
+    minimum = customer_text.endswith("+")
+    customers, outages, affected = _numeric(customer_text.rstrip("+")), _numeric(outage_text), _numeric(affected_text)
+    if (not minimum and affected > customers) or customers == 0:
         return {"status": "invalid_published_aggregate"}
-    return {"status": "aggregate_retrieved", "customers": customers, "outages": outages, "customers_affected": affected}
+    customer_value = {"customers_minimum": customers, "customer_count_qualifier": "at_least"} if minimum else {"customers": customers}
+    return {"status": "aggregate_retrieved", **customer_value, "outages": outages, "customers_affected": affected}
 
 
-def _numeric_tuple(fields):
-    return tuple(_numeric(value) for value in fields)
+def _row_system_plain(page, label):
+    # Exact named record followed by its known official source attribution
+    # and a complete three-value line. No positional guesses, no blanks, no
+    # matching a different utility's counts, and no cross-page extraction.
+    sources = {
+        "City of Springfield": "https://outagemap.cityutilities.net/",
+        "Liberty Utilities": "https://libertyutilities.com/",
+    }
+    source = sources.get(label)
+    if not source:
+        return {"status": "not_unambiguously_extracted"}
+    lines = [line.strip() for line in page.splitlines() if line.strip()]
+    numbers = re.compile(r"(" + _INTEGER + r"\+?)\s+(" + _INTEGER + r")\s+(" + _INTEGER + r")")
+    matches = set()
+    name_occurrences = 0
+    for index, line in enumerate(lines):
+        if line.casefold() == label.casefold():
+            name_occurrences += 1
+            if index + 2 < len(lines) and lines[index + 1].casefold() == ("Source: " + source).casefold():
+                if match := numbers.fullmatch(lines[index + 2]):
+                    matches.add(match.groups())
+    if len(matches) != 1 or name_occurrences != 1:
+        return {"status": "not_unambiguously_extracted"}
+    result = _system_counts(next(iter(matches)))
+    if result["status"] == "aggregate_retrieved":
+        result["row_extraction"] = "plain_same_page_explicit_source_record"
+    return result
 
 
 def _row_coop(page, label):
@@ -270,14 +309,14 @@ def _row_coop(page, label):
     return {"status": "no_numeric_value_displayed" if present else "not_unambiguously_extracted"}
 
 
-def _find_page(pages, title):
+def _find_page_index(pages, title):
     # In the PowerPoint-exported PDF the slide title may share its rendered
     # line with a date/timestamp in an adjacent text box. Only consider the
     # first 12 nonempty lines and a whole title field, not a mention lower in
     # a table, footnote, or unrelated narrative.
     title_re = re.compile(r"(?:^|\s{2,})" + re.escape(title) + r"(?:\s{2,}|$)", re.IGNORECASE)
     matches = [
-        p for p in pages
+        index for index, p in enumerate(pages)
         if any(title_re.search(line.strip()) for line in [row for row in p.splitlines() if row.strip()][:12])
     ]
     if len(matches) != 1:
@@ -285,26 +324,49 @@ def _find_page(pages, title):
     return matches[0]
 
 
-def parse_sema(text, now):
+def parse_sema(text, now, *, fallback_text=None):
     if now.tzinfo is None:
         raise ValueError("observation time must be timezone-aware")
     pages = text.split("\f")
+    fallback_pages = fallback_text.split("\f") if fallback_text is not None else []
     result = {}
     for key, title, labels, reader in (
         ("cooperatives", "Electric Cooperative Outages", COOPS, _row_coop),
         ("systems", "Electrical System Outages", SYSTEMS, _row_system),
     ):
         try:
-            page = _find_page(pages, title)
-            receipt = _date_receipt(page, now)
+            index = _find_page_index(pages, title)
+            page = pages[index]
+            plain = None
+            if fallback_pages:
+                try:
+                    if _find_page_index(fallback_pages, title) == index:
+                        plain = fallback_pages[index]
+                except ValueError:
+                    pass
+            explicit_stamps = _timestamps(page)
+            stamp_page = page
+            # A conflicting or future explicit layout timestamp is never
+            # overwritten. For a missing match, use only the same titled page
+            # with its own unambiguous explicit Conditions as of timestamp.
+            if not explicit_stamps and plain is not None:
+                stamp_page = plain
+            receipt = _date_receipt(stamp_page, now)
+            receipt["timestamp_extraction"] = "layout" if stamp_page is page else "plain_same_titled_page"
             rows = {label: reader(page, label) for label in labels}
+            if key == "systems" and plain is not None and _timestamps(plain) == {_timestamp(stamp_page)}:
+                for label, row in rows.items():
+                    if row["status"] == "not_unambiguously_extracted":
+                        candidate = _row_system_plain(plain, label)
+                        if candidate["status"] == "aggregate_retrieved":
+                            rows[label] = candidate
             result[key] = {**receipt, "status": "published_snapshot", "aggregates": rows}
         except ValueError as exc:
             result[key] = {"status": "unavailable", "reason": str(exc)}
     return result
 
 
-def collect(now, get=fetch, to_text=_pdf_to_text):
+def collect(now, get=fetch, to_text=_pdf_to_text, to_plain_text=None):
     if now.tzinfo is None:
         raise ValueError("observation time must be timezone-aware")
     sources = {}
@@ -332,6 +394,20 @@ def collect(now, get=fetch, to_text=_pdf_to_text):
             else:
                 engine = "provided_text"
             tables = parse_sema(extracted, now)
+            needs_fallback = any(
+                table.get("reason") == "daily brief page lacks an unambiguous conditions timestamp"
+                or (name == "systems" and any(row["status"] == "not_unambiguously_extracted" for row in table.get("aggregates", {}).values()))
+                for name, table in tables.items()
+            )
+            fallback_receipt = {}
+            if needs_fallback and (to_plain_text is not None or to_text is _pdf_to_text):
+                try:
+                    plain_result = to_plain_text(raw) if to_plain_text else _pdf_to_text(raw, layout=False)
+                    plain, plain_engine = plain_result if isinstance(plain_result, tuple) else (plain_result, "provided_plain_text")
+                    tables = parse_sema(extracted, now, fallback_text=plain)
+                    fallback_receipt = {"fallback_extraction_engine": plain_engine, "fallback_extraction_status": "retrieved"}
+                except Exception as exc:
+                    fallback_receipt = {"fallback_extraction_status": "unavailable", "fallback_extraction_reason": f"{type(exc).__name__}: {exc}"[:240]}
             is_complete = all(table["status"] == "published_snapshot" for table in tables.values())
             any_extracted = any(
                 row["status"] == "aggregate_retrieved"
@@ -344,6 +420,7 @@ def collect(now, get=fetch, to_text=_pdf_to_text):
                 "url": SEMA_URL,
                 **receipt,
                 "extraction_engine": engine,
+                **fallback_receipt,
                 "tables": tables,
                 "limits": "Official weekday state snapshot of published utility/co-op data; blank and unparseable cells are not zero, and stale snapshots are not current observations.",
             }

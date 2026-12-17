@@ -1,5 +1,6 @@
 """Offline regression fixtures for the standalone public-evidence review."""
 from datetime import datetime, timedelta, timezone
+import copy
 import hashlib
 import json
 from pathlib import Path
@@ -93,6 +94,58 @@ def populate(root, power_count=0):
 
 
 class PublicReviewTests(unittest.TestCase):
+    def test_actual_retained_archive_and_partial_sema_replay(self):
+        replay = json.loads((Path(__file__).parent / "fixtures/trustworthy_live_receipt_50004917067.json").read_text())
+        now = tw.utc(replay["review_at_utc"])
+        terrain = replay["terrain"]
+        archive = tw.review_archive(terrain["archive"], now, stamp=terrain["retrieved_at"])[0]
+        self.assertEqual(archive["coverage_status"], "analysis_receipt_documented")
+        self.assertEqual(archive["summary"]["reported_common_valid_cells"], 7804825)
+        self.assertEqual(archive["summary"]["reported_common_valid_fraction"], 1.0)
+        self.assertFalse(archive["independently_corroborated"])
+        self.assertEqual(archive["incident_claim_status"], "unresolved")
+        utility = {r["source_id"]: r for r in tw.review_utility(replay["utility"], now)}
+        sema = utility["sema"]
+        self.assertEqual(sema["coverage_status"], "unavailable_or_incomplete")
+        self.assertEqual(sema["summary"]["documented_aggregate_sections"], 1)
+        self.assertEqual(sema["summary"]["unavailable_sections"], ["cooperatives"])
+        self.assertEqual(sema["summary"]["published_sections"]["systems"]["documented_aggregates"]["Liberty Utilities"]["customers_affected"], 0)
+        self.assertEqual(sema["summary"]["published_sections"]["systems"]["unavailable_aggregate_labels"], ["City of Springfield"])
+        self.assertEqual(utility["direct_local_utility"]["coverage_status"], "unavailable_or_incomplete")
+
+    def test_archive_replay_rejects_bad_alignment_datum_hash_mask_and_bounds(self):
+        replay = json.loads((Path(__file__).parent / "fixtures/trustworthy_live_receipt_50004917067.json").read_text())
+        now, terrain = tw.utc(replay["review_at_utc"]), replay["terrain"]
+        original = terrain["archive"]
+        def assert_refused(change):
+            altered = copy.deepcopy(original)
+            change(altered)
+            reviewed = tw.review_archive(altered, now, stamp=terrain["retrieved_at"])[0]
+            self.assertEqual(reviewed["coverage_status"], "unavailable_or_incomplete")
+            self.assertIsNone(reviewed["summary"]["reported_common_valid_cells"])
+        assert_refused(lambda a: a["comparison"].update(method="same-grid synthetic comparison"))
+        assert_refused(lambda a: a["comparison"].update(common_valid_fraction=0.99))
+        assert_refused(lambda a: a["comparison"].update(geometric_overlap_fraction=0.7))
+        assert_refused(lambda a: a["comparison"].update(raster_headers=[]))
+        assert_refused(lambda a: a["comparison"]["raster_headers"][0].update(bounds=[-99.0, 35.99, -93.0, 37.0]))
+        assert_refused(lambda a: a["products"][0]["metadata"].update(vertical_datum=["unknown"]))
+        assert_refused(lambda a: a["products"][0]["metadata"].update(vertical_units=["feet"]))
+        assert_refused(lambda a: a["products"][1]["raster"].update(sha256=a["products"][0]["raster"]["sha256"]))
+        exact = copy.deepcopy(original)
+        exact["comparison"]["raster_headers"][1] = copy.deepcopy(exact["comparison"]["raster_headers"][0])
+        exact["comparison"].update(alignment="exact native grid; no resampling", method="direct quality-masked GeoTIFF archive version comparison; exact native grid; no resampling")
+        self.assertEqual(tw.review_archive(exact, now, stamp=terrain["retrieved_at"])[0]["coverage_status"], "analysis_receipt_documented")
+
+    def test_partial_sema_rejects_bad_timestamp_or_invalid_aggregate(self):
+        replay = json.loads((Path(__file__).parent / "fixtures/trustworthy_live_receipt_50004917067.json").read_text())
+        now = tw.utc(replay["review_at_utc"])
+        for change in (lambda t: t.update(age_hours=0), lambda t: t["aggregates"]["Liberty Utilities"].update(customers_affected=9999999)):
+            utility = copy.deepcopy(replay["utility"])
+            change(utility["sources"]["sema"]["tables"]["systems"])
+            sema = next(r for r in tw.review_utility(utility, now) if r["source_id"] == "sema")
+            self.assertEqual(sema["coverage_status"], "unavailable_or_incomplete")
+            self.assertEqual(sema["summary"]["documented_aggregate_sections"], 0)
+
     def test_reviews_multiple_actual_collector_schemas_without_claim_promotion(self):
         with tempfile.TemporaryDirectory() as tmp:
             paths = populate(Path(tmp))

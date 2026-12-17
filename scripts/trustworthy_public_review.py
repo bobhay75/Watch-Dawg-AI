@@ -9,11 +9,12 @@ verify an incident.
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 import hashlib
 from html import unescape
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -313,27 +314,171 @@ def review_archive(doc, now, *, stamp=None):
     if not fresh(stamp, now):
         raise ValueError("invalid/stale terrain archive receipt")
     comparison, products = doc.get("comparison"), doc.get("products")
-    urls, dates = [], set()
+    urls, dates, raster_hashes, metadata_hashes = [], set(), set(), set()
     if isinstance(products, list) and len(products) == 2:
         for product in products:
             if not isinstance(product, dict) or not isinstance(product.get("raster"), dict):
                 continue
-            raster = product["raster"]
-            url, date = raster.get("url"), product.get("product_production_date")
-            if ((source_url(url, "usgs_archive") or source_url(url, "usgs_archive_mirror"))
-                    and raw_hash(raster.get("sha256")) and valid_count(raster.get("bytes")) and raster["bytes"] > 0
-                    and isinstance(date, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", date)):
-                urls.append(url)
-                dates.add(date)
+            raster, metadata = product["raster"], product.get("metadata")
+            url, production_date, product_id = raster.get("url"), product.get("product_production_date"), product.get("id")
+            if not isinstance(production_date, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", production_date):
+                continue
+            try:
+                date.fromisoformat(production_date)
+            except ValueError:
+                continue
+            # The collector is fixed to a single public regional tile. Date and
+            # product identifier must agree with both official object URLs.
+            if product_id != "USGS_1_n37w094_" + production_date.replace("-", ""):
+                continue
+            if not archive_object(raster, product_id + ".tif", 65_000_000):
+                continue
+            urls.append(url)
+            dates.add(production_date)
+            raster_hashes.add(raster["sha256"])
+            if archive_object(metadata, product_id + ".xml", 200_000) and archive_metadata(metadata):
+                urls.append(metadata["url"])
+                metadata_hashes.add(metadata["sha256"])
     common = comparison.get("common_valid_cells") if isinstance(comparison, dict) else None
-    compared = (isinstance(comparison, dict) and comparison.get("status") == "completed" and len(urls) == 2
-                and len(dates) == 2 and valid_count(common) and common > 0
-                and isinstance(comparison.get("method"), str) and "same-grid" in comparison["method"])
+    compared = (len(set(urls)) == 4 and len(dates) == len(raster_hashes) == len(metadata_hashes) == 2
+                and valid_archive_comparison(comparison))
     return [row("usgs_historical_archive", "elevation_comparison_receipt",
         "analysis_receipt_documented" if compared else "unavailable_or_incomplete", urls, stamp,
         {"collector_comparison_status": "completed" if compared else "unavailable", "reported_common_valid_cells": common if compared else None,
+         "reported_common_valid_fraction": comparison["common_valid_fraction"] if compared else None,
+         "reported_geometric_overlap_fraction": comparison["geometric_overlap_fraction"] if compared else None,
+         "alignment": comparison["alignment"] if compared else None,
          "production_dates": sorted(dates)},
         "Downstream review validates two dated product receipts; production dates are not survey acquisition dates. Product-version differences may reflect processing or source data revisions, not confirmed physical change.")]
+
+
+def finite_number(value):
+    # Avoid bool-as-int and nonfinite JSON extension values.
+    return type(value) in (int, float) and abs(value) <= 1e15 and math.isfinite(value)
+
+
+def numeric_vector(value, size):
+    return isinstance(value, list) and len(value) == size and all(finite_number(v) for v in value)
+
+
+def archive_object(record, filename, limit):
+    if not isinstance(record, dict):
+        return False
+    url = record.get("url")
+    return ((source_url(url, "usgs_archive") or source_url(url, "usgs_archive_mirror"))
+            and urlsplit(url).path.endswith("/n37w094/" + filename) and not urlsplit(url).query
+            and raw_hash(record.get("sha256")) and valid_count(record.get("bytes")) and 0 < record["bytes"] <= limit)
+
+
+def archive_metadata(metadata):
+    for key, allowed in (("horizontal_datum", {"nad83", "northamericandatumof1983"}),
+                         ("vertical_datum", {"navd88", "northamericanverticaldatumof1988"}),
+                         ("vertical_units", {"m", "meter", "meters", "metre", "metres"})):
+        values = metadata.get(key)
+        if not isinstance(values, list) or not values or not all(isinstance(v, str) for v in values):
+            return False
+        if not {re.sub(r"[^a-z0-9]", "", v.casefold()) for v in values} <= allowed:
+            return False
+    return True
+
+
+def valid_archive_header(h):
+    if not isinstance(h, dict) or h.get("crs") != "EPSG:4269" or h.get("bands") != 1:
+        return False
+    transform, bounds, res, grid = (h.get(k) for k in ("transform", "bounds", "resolution", "grid_size"))
+    if not (numeric_vector(transform, 6) and numeric_vector(bounds, 4) and numeric_vector(res, 2)
+            and isinstance(grid, list) and len(grid) == 2 and all(valid_count(v) and v > 0 for v in grid)):
+        return False
+    a, b, c, d, e, f = transform
+    if a <= 0 or e >= 0 or abs(b) > 1e-12 or abs(d) > 1e-12 or not all(0 < v <= 0.001 for v in res):
+        return False
+    if not (math.isclose(res[0], a, abs_tol=1e-12) and math.isclose(res[1], -e, abs_tol=1e-12)):
+        return False
+    # The archived tile's full public bounds must be consistent with the affine
+    # transform and native grid, and remain within the known regional tile.
+    expected = (c, f + grid[1] * e, c + grid[0] * a, f)
+    if not all(math.isclose(x, y, abs_tol=1e-8, rel_tol=0) for x, y in zip(expected, bounds)):
+        return False
+    if not (-94.01 <= bounds[0] < bounds[2] <= -92.99 and 35.99 <= bounds[1] < bounds[3] <= 37.01):
+        return False
+    dtype, nodata, units = h.get("dtype"), h.get("nodata"), h.get("units")
+    return (isinstance(dtype, list) and len(dtype) == 1 and isinstance(dtype[0], str)
+            and bool(re.fullmatch(r"(?:u?int(?:8|16|32|64)|float(?:32|64))", dtype[0]))
+            and isinstance(nodata, list) and len(nodata) == 1 and (nodata[0] is None or finite_number(nodata[0]))
+            and isinstance(units, list) and len(units) == 1
+            and (units[0] is None or (isinstance(units[0], str) and units[0].casefold() in {"m", "meter", "meters", "metre", "metres"}))
+            and h.get("scale") == [1.0] and h.get("offset") == [0.0])
+
+
+def valid_archive_comparison(c):
+    if not isinstance(c, dict) or c.get("status") != "completed":
+        return False
+    alignment = c.get("alignment")
+    allowed = {"exact native grid; no resampling", "new product nearest-neighbor aligned to old native grid; no interpolation"}
+    if not isinstance(alignment, str) or alignment not in allowed or c.get("method") != "direct quality-masked GeoTIFF archive version comparison; " + alignment:
+        return False
+    headers = c.get("raster_headers")
+    if not isinstance(headers, list) or len(headers) != 2 or not all(valid_archive_header(h) for h in headers):
+        return False
+    old, new = headers
+    if (c.get("crs") != "EPSG:4269" or c.get("vertical_unit") != "meters"
+            or c.get("vertical_datum_basis") != "both official FGDC XML files explicitly state NAD83/NAVD88/meters"
+            or c.get("grid_size") != old["grid_size"] or c.get("resolution") != old["resolution"]):
+        return False
+    if alignment == "exact native grid; no resampling" and any(old[k] != new[k] for k in ("transform", "grid_size", "dtype")):
+        return False
+    rel = c.get("resolution_relative_difference")
+    expected = [abs(a-b)/max(a,b) for a,b in zip(old["resolution"], new["resolution"])]
+    if (not numeric_vector(rel, 2) or not all(0 <= v <= 0.01 and math.isclose(v, e, abs_tol=1e-9, rel_tol=0) for v,e in zip(rel, expected))):
+        return False
+    a,b = old["bounds"], new["bounds"]
+    if max(a[0],b[0]) >= min(a[2],b[2]) or max(a[1],b[1]) >= min(a[3],b[3]):
+        return False
+    cells, common, overlap, fraction = (c.get(k) for k in ("region_grid_cells", "common_valid_cells", "geometric_overlap_fraction", "common_valid_fraction"))
+    return (valid_count(cells) and 100 <= cells <= min(16_000_000, math.prod(old["grid_size"]))
+            and valid_count(common) and 100 <= common <= cells and finite_number(overlap) and 0.8 <= overlap <= 1
+            and finite_number(fraction) and 0.5 <= fraction <= 1 and math.isclose(fraction, common/cells, abs_tol=5.1e-7, rel_tol=0)
+            and finite_number(c.get("median_new_minus_old")) and finite_number(c.get("rmse_change")) and c["rmse_change"] >= 0)
+
+
+def sema_sections(item, stamp):
+    """Preserve defensible secondary snapshot sections even on partial extraction."""
+    tables = item.get("tables")
+    if not isinstance(tables, dict):
+        return {}
+    allowed = {"cooperatives": ("White River Valley", "Ozark Electric", "Southwest", "Barry County", "Webster County", "New-Mac Electric"),
+               "systems": ("City of Springfield", "Liberty Utilities")}
+    sections = {}
+    for key, labels in allowed.items():
+        table = tables.get(key)
+        if not isinstance(table, dict) or table.get("status") != "published_snapshot":
+            continue
+        event_stamp, age = utc(table.get("conditions_as_of_utc")), table.get("age_hours")
+        observed = utc(stamp)
+        if not observed or not event_stamp or not finite_number(age):
+            continue
+        elapsed = (observed - event_stamp).total_seconds()/3600
+        freshness = "recent_snapshot" if elapsed <= 36 else "stale_snapshot"
+        if elapsed < -0.25 or age < 0 or abs(age - max(0, elapsed)) > 0.02 or table.get("freshness") != freshness:
+            continue
+        rows = table.get("aggregates")
+        if not isinstance(rows, dict):
+            continue
+        accepted = {}
+        for label in labels:
+            row_data = rows.get(label)
+            if not isinstance(row_data, dict) or row_data.get("status") != "aggregate_retrieved":
+                continue
+            keys = ("reported_outage_value",) if key == "cooperatives" else ("customers", "outages", "customers_affected")
+            if not all(valid_count(row_data.get(k)) for k in keys):
+                continue
+            if key == "systems" and not 0 <= row_data["customers_affected"] <= row_data["customers"] or key == "systems" and row_data["customers"] <= 0:
+                continue
+            accepted[label] = {k: row_data[k] for k in keys}
+        if accepted:
+            sections[key] = {"conditions_as_of_utc": iso(event_stamp), "age_hours_at_collection": age, "freshness": freshness,
+                             "documented_aggregates": accepted, "unavailable_aggregate_labels": sorted(set(labels) - set(accepted))}
+    return sections
 
 
 def review_utility(doc, now):
@@ -348,9 +493,19 @@ def review_utility(doc, now):
             item = {}
         url, endpoint = item.get("url"), item.get("final_url")
         values = item.get(detail)
-        ok = source_url(url, name) and source_url(endpoint, name) and raw_hash(item.get("sha256")) and item.get("status") == "retrieved" and isinstance(values, dict) and bool(values)
+        receipt = source_url(url, name) and source_url(endpoint, name) and raw_hash(item.get("sha256"))
+        ok = receipt and item.get("status") == "retrieved" and isinstance(values, dict) and bool(values)
+        summary = {"documented_aggregate_sections": len(values) if ok else None}
+        if name == "sema":
+            retrieved = (receipt and item.get("retrieval_status") == "retrieved" and valid_count(item.get("bytes")) and item["bytes"] > 0)
+            sections = sema_sections(item, stamp) if retrieved else {}
+            ok = (retrieved and item.get("status") == "retrieved" and len(sections) == 2
+                  and all(s["freshness"] == "recent_snapshot" and not s["unavailable_aggregate_labels"] for s in sections.values()))
+            summary = {"documented_aggregate_sections": len(sections) if retrieved else None,
+                       "published_sections": sections, "unavailable_sections": sorted({"cooperatives", "systems"} - set(sections)),
+                       "published_snapshot_complete": bool(ok)}
         result.append(row(name, kind, "source_documented" if ok else "unavailable_or_incomplete", [url] if source_url(url, name) else [], stamp,
-            {"documented_aggregate_sections": len(values) if ok else None},
+            summary,
             "Operator balancing-area status is not customer outage data; SEMA is a published secondary snapshot, not direct current utility coverage or regional all-clear."))
     result.append(row("direct_local_utility", "direct_utility_coverage", "unavailable_or_incomplete", [], stamp,
         {"direct_utility_collection_performed": False}, "No verified documented aggregate machine feed for local direct utility maps; no all-clear."))

@@ -3,6 +3,8 @@ import hashlib
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
+from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlparse
 
 
@@ -14,6 +16,25 @@ SPEC.loader.exec_module(terrain)
 
 
 class TerrainDiagnosticTests(unittest.TestCase):
+    def test_catalog_504_retry_is_bounded_and_denial_is_not_retried(self):
+        attempts = []
+        with patch.object(terrain.time, "sleep") as sleep:
+            outcomes = iter([HTTPError(terrain.catalog_url(), 504, "temporary", {}, None), {"items": []}])
+            def fetch(_):
+                value = next(outcomes)
+                if isinstance(value, Exception):
+                    raise value
+                return value
+            self.assertEqual(terrain._catalog_with_retry(terrain.catalog_url(), fetch, attempts), {"items": []})
+            self.assertEqual([row["status"] for row in attempts], ["failed", "retrieved"])
+            sleep.assert_called_once_with(1)
+        attempts = []
+        with patch.object(terrain.time, "sleep") as sleep:
+            with self.assertRaises(HTTPError):
+                terrain._catalog_with_retry(terrain.catalog_url(), lambda _: (_ for _ in ()).throw(HTTPError(terrain.catalog_url(), 403, "denied", {}, None)), attempts)
+            self.assertEqual(len(attempts), 1)
+            sleep.assert_not_called()
+
     def test_catalog_query_is_bounded_and_public(self):
         parsed = urlparse(terrain.catalog_url())
         query = parse_qs(parsed.query)

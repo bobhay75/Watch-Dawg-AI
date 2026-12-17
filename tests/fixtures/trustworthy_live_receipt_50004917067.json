@@ -1,0 +1,261 @@
+{
+  "provenance": {
+    "commit": "457096ceadd94d4e0404824be721e57eb417dccd",
+    "note": "Exact selected JSON receipt fields from verified retained artifact; no raw data. Replay, not live execution.",
+    "retained_files_sha256": {
+      "terrain.json": "1416f3525be9ee984d76b9ad55bffdb09c17278b02418d1791c1e385043acd12",
+      "utility_aggregate.json": "d2a5b92167c78de75e658750e0a89de44a417f950794ba389688f616abb2d87a"
+    },
+    "run_id": "50004917067"
+  },
+  "review_at_utc": "2026-12-17T07:55:41.044352+00:00",
+  "terrain": {
+    "archive": {
+      "comparison": {
+        "alignment": "new product nearest-neighbor aligned to old native grid; no interpolation",
+        "common_valid_cells": 7804825,
+        "common_valid_fraction": 1.0,
+        "crs": "EPSG:4269",
+        "geometric_overlap_fraction": 1.0,
+        "grid_size": [
+          3612,
+          3612
+        ],
+        "interpretation_limit": "Versions differ in production date, not verified survey acquisition; offsets, source updates or processing can cause differences.",
+        "median_new_minus_old": 0.0,
+        "method": "direct quality-masked GeoTIFF archive version comparison; new product nearest-neighbor aligned to old native grid; no interpolation",
+        "raster_headers": [
+          {
+            "bands": 1,
+            "bounds": [
+              -94.0016666667826,
+              35.9983333333176,
+              -92.998333333416,
+              37.0016666666842
+            ],
+            "crs": "EPSG:4269",
+            "dtype": [
+              "float32"
+            ],
+            "grid_size": [
+              3612,
+              3612
+            ],
+            "nodata": [
+              -999999.0
+            ],
+            "offset": [
+              0.0
+            ],
+            "resolution": [
+              0.0002777777777869872,
+              0.0002777777777869872
+            ],
+            "scale": [
+              1.0
+            ],
+            "transform": [
+              0.0002777777777869872,
+              0.0,
+              -94.0016666667826,
+              0.0,
+              -0.0002777777777869872,
+              37.0016666666842
+            ],
+            "units": [
+              null
+            ]
+          },
+          {
+            "bands": 1,
+            "bounds": [
+              -94.00166666678263,
+              35.99833333331759,
+              -92.99833333341599,
+              37.00166666668423
+            ],
+            "crs": "EPSG:4269",
+            "dtype": [
+              "float32"
+            ],
+            "grid_size": [
+              3612,
+              3612
+            ],
+            "nodata": [
+              -999999.0
+            ],
+            "offset": [
+              0.0
+            ],
+            "resolution": [
+              0.000277777777786999,
+              0.000277777777786999
+            ],
+            "scale": [
+              1.0
+            ],
+            "transform": [
+              0.000277777777786999,
+              0.0,
+              -94.00166666678263,
+              0.0,
+              -0.000277777777786999,
+              37.00166666668423
+            ],
+            "units": [
+              null
+            ]
+          }
+        ],
+        "region_grid_cells": 7804825,
+        "resolution": [
+          0.0002777777777869872,
+          0.0002777777777869872
+        ],
+        "resolution_relative_difference": [
+          0.0,
+          0.0
+        ],
+        "rmse_change": 1.6015,
+        "status": "completed",
+        "vertical_datum_basis": "both official FGDC XML files explicitly state NAD83/NAVD88/meters",
+        "vertical_unit": "meters"
+      },
+      "date_semantics": "Filename YYYYMMDD is tile production date, not survey acquisition date.",
+      "directory": "https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/1/TIFF/historical/n37w094/",
+      "official_product_documentation": "https://data.usgs.gov/datacatalog/data/USGS%3A35f9c4d4-b113-4c8d-8691-47c428c29a5b",
+      "products": [
+        {
+          "id": "USGS_1_n37w094_20191004",
+          "metadata": {
+            "bytes": 11555,
+            "horizontal_datum": [
+              "North American Datum of 1983"
+            ],
+            "lineage_source_time_dates": [],
+            "publication_dates": [
+              "20191004"
+            ],
+            "sha256": "b23f83b0580200d1721227f705583f746d08d7363e3a454ea0df68c6383e69ba",
+            "source_time_note": "FGDC lineage dates do not establish acquisition date for every raster pixel.",
+            "url": "https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/1/TIFF/historical/n37w094/USGS_1_n37w094_20191004.xml",
+            "vertical_datum": [
+              "North American Vertical Datum of 1988"
+            ],
+            "vertical_units": [
+              "meters"
+            ]
+          },
+          "product_production_date": "2019-10-04",
+          "raster": {
+            "bytes": 57322986,
+            "sha256": "cdb9fa702e37647f4780a6877f3a6e7ac531848bad98dae0d63478c22a5fdb50",
+            "url": "https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/1/TIFF/historical/n37w094/USGS_1_n37w094_20191004.tif"
+          }
+        },
+        {
+          "id": "USGS_1_n37w094_20231226",
+          "metadata": {
+            "bytes": 11787,
+            "horizontal_datum": [
+              "North American Datum of 1983"
+            ],
+            "lineage_source_time_dates": [],
+            "publication_dates": [
+              "20231226"
+            ],
+            "sha256": "7628a410d87fdd3b1eb0a4f63c91007efa608531a7ccbf100593b77681a87eb3",
+            "source_time_note": "FGDC lineage dates do not establish acquisition date for every raster pixel.",
+            "url": "https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/1/TIFF/historical/n37w094/USGS_1_n37w094_20231226.xml",
+            "vertical_datum": [
+              "North American Vertical Datum of 1988"
+            ],
+            "vertical_units": [
+              "meters"
+            ]
+          },
+          "product_production_date": "2023-12-26",
+          "raster": {
+            "bytes": 56814028,
+            "sha256": "20d5da87d82effe540870dc6ba22590a4860b40dc4f478a4bd13b889aed83303",
+            "url": "https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/1/TIFF/historical/n37w094/USGS_1_n37w094_20231226.tif"
+          }
+        }
+      ],
+      "source": "USGS 3DEP seamless 1 arc-second historical product archive"
+    },
+    "retrieved_at": "2026-12-17T07:55:39.095538+00:00"
+  },
+  "utility": {
+    "direct_utility_coverage": {
+      "official_public_maps": {
+        "Association of Missouri Electric Cooperatives": "https://outages.amec.org/outages/maps?embedded",
+        "City Utilities of Springfield": "https://www.cityutilities.net/outagemap",
+        "White River Valley Electric Cooperative": "https://www.whiteriver.org/outages/"
+      },
+      "reason": "Interactive maps provide direct utility information, but no documented aggregate machine feed was verified. SEMA is an official secondary snapshot, not a direct live utility reading.",
+      "status": "not_performed"
+    },
+    "limits": "Aggregate-only public records. No individual outages, addresses, facility data, network probing, or inference of local all-clear. Operator and utility scope are distinct.",
+    "observed_at_utc": "2026-12-17T07:54:46.267116+00:00",
+    "schema": "watch-dawg-utility-aggregate/v1",
+    "source_execution_status": "incomplete",
+    "sources": {
+      "sema": {
+        "bytes": 6276155,
+        "extraction_engine": "pypdf-layout",
+        "final_url": "https://sema.dps.mo.gov/newspubs/docs/dailybriefs.pdf",
+        "last_modified_header": "Wed, 16 Dec 2026 15:22:01 GMT",
+        "limits": "Official weekday state snapshot of published utility/co-op data; blank and unparseable cells are not zero, and stale snapshots are not current observations.",
+        "retrieval_status": "retrieved",
+        "sha256": "25b10ef30242cc053618b83cf0eab39bda74363b4335f6bae82f2f4953a59e0e",
+        "status": "incomplete",
+        "tables": {
+          "cooperatives": {
+            "reason": "daily brief page lacks an unambiguous conditions timestamp",
+            "status": "unavailable"
+          },
+          "systems": {
+            "age_hours": 17.48,
+            "aggregates": {
+              "City of Springfield": {
+                "status": "not_unambiguously_extracted"
+              },
+              "Liberty Utilities": {
+                "customers": 173983,
+                "customers_affected": 0,
+                "outages": 0,
+                "status": "aggregate_retrieved"
+              }
+            },
+            "conditions_as_of_utc": "2026-12-16T14:26:00+00:00",
+            "freshness": "recent_snapshot",
+            "status": "published_snapshot"
+          }
+        },
+        "url": "https://sema.dps.mo.gov/newspubs/docs/dailybriefs.pdf"
+      },
+      "spp": {
+        "bytes": 96120,
+        "conditions": {
+          "east": {
+            "classification": "normal_as_published",
+            "status_text": "Baseline Normal Operating Conditions"
+          },
+          "west": {
+            "classification": "normal_as_published",
+            "status_text": "Baseline Normal Operating Conditions"
+          }
+        },
+        "final_url": "https://www.spp.org/grid-conditions",
+        "last_modified_header": null,
+        "limits": "Operator's published East/West balancing-authority status, not local customer outage counts. No independent operator update time is asserted; HTTP Last-Modified is only a retrieval header.",
+        "sha256": "5e4ef5c9a1e5de3f46b51aa12ea59446fe9a3575c57f6742c54ade0d759b236c",
+        "status": "retrieved",
+        "url": "https://www.spp.org/grid-conditions"
+      }
+    },
+    "status": "incomplete"
+  }
+}
