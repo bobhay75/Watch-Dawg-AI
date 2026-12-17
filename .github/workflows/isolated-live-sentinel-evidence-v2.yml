@@ -135,6 +135,10 @@ jobs:
       - name: Analyze two actual NOAA GOES-19 infrared scenes
         if: always() && steps.scientific.outcome == 'success'
         run: bash scripts/run_evidence_step.sh goes-pixels "$RUNNER_TEMP/science/bin/python" scripts/sentinel_live_evidence_diagnostic.py satellite
+      - name: Verify retained real GOES scene and change-map rendering
+        if: always() && steps.scientific.outcome == 'success'
+        run: |
+          bash scripts/run_evidence_step.sh goes-render-check python3 -c 'import json,sys,xml.etree.ElementTree as ET; from pathlib import Path; p=Path(sys.argv[1]); r=json.loads((p/"satellite_pixel.json").read_text()); assert r["common_pixels"]>0 and len(r["scenes"])==2; names=("goes-prior.svg","goes-latest.svg","goes-change.svg"); [(ET.parse(p/n).getroot().tag, (p/n).stat().st_size) for n in names]; assert all((p/n).stat().st_size>1000 for n in names); print("Verified three real-scene SVGs")' "$RUNNER_TEMP/evidence"
       - name: Execute raster alignment regression with scientific dependencies
         if: always() && steps.scientific.outcome == 'success'
         run: bash scripts/run_evidence_step.sh tests-terrain-science "$RUNNER_TEMP/science/bin/python" -m unittest discover -s tests -p test_gods_eye_terrain_diagnostic.py -v

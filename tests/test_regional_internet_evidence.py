@@ -2,6 +2,7 @@ import importlib.util
 from datetime import datetime, timezone
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 
 SPEC = importlib.util.spec_from_file_location("regional_internet_evidence", Path(__file__).parents[1] / "scripts" / "regional_internet_evidence.py")
@@ -41,7 +42,25 @@ class RegionalInternetTests(unittest.TestCase):
         result = regional.atlas_summary(regional.OZARKS_BOX, fetch)
         self.assertEqual(result["status"], "retrieved_sparse_sample")
         self.assertIsNone(result["disconnected_sample_percent"])
-        self.assertNotIn("123", str(result))
+        self.assertNotIn("'id': 123", str(result))
+
+    def test_missouri_disconnected_timeout_retries_without_publishing_probe_ids(self):
+        calls = {"Connected": 0, "Disconnected": 0}
+        def fetch(url):
+            status = parse_qs(urlparse(url).query)["status_name"][0]
+            calls[status] += 1
+            if status == "Disconnected" and calls[status] == 1:
+                raise TimeoutError("timed out")
+            count = 108 if status == "Connected" else 13
+            return {"count": count, "results": [{"id": 123, "status": {"name": status}}]}, HASH
+        with patch.object(regional.time, "sleep") as sleep:
+            result = regional.atlas_summary(regional.MISSOURI_BOX, fetch)
+        self.assertEqual(result["status"], "retrieved_sample")
+        self.assertEqual(result["sample_size"], 121)
+        self.assertEqual(calls, {"Connected": 1, "Disconnected": 2})
+        sleep.assert_called_once_with(1)
+        self.assertEqual([a["status"] for a in result["sources"]["disconnected"]["transport_attempts"]], ["failed", "retrieved"])
+        self.assertNotIn("'id': 123", str(result))
 
     def test_same_clock_history_actual_values(self):
         windows = regional.target_windows(NOW)

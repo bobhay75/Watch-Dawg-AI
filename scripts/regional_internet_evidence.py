@@ -7,14 +7,17 @@ the repository root with ``python -m scripts.regional_internet_evidence``.
 from __future__ import annotations
 
 import argparse
+import errno
 from datetime import datetime, timezone
 import hashlib
 import json
 import math
+import time
 from pathlib import Path
 from statistics import median
 from urllib.parse import urlencode, urlparse
 from urllib.request import Request, urlopen
+from urllib.error import HTTPError, URLError
 
 from sentinel.public_feeds import IODA_BASE, resolve_ioda_region
 
@@ -81,13 +84,14 @@ def atlas_summary(box, fetch):
     sources = {}
     for status in ("Connected", "Disconnected"):
         url = atlas_url(box, status)
+        attempts = []
         try:
-            payload, digest = fetch(url)
+            payload, digest = atlas_fetch_with_retry(url, fetch, attempts)
             sources[status.lower()] = {"status": "retrieved", "count": atlas_count(payload, status),
-                                       "url": url, "sha256": digest}
+                                       "url": url, "sha256": digest, "transport_attempts": attempts}
         except Exception as exc:
             sources[status.lower()] = {"status": "unavailable", "url": url,
-                                       "error": f"{type(exc).__name__}: {str(exc)[:240]}"}
+                                       "error": f"{type(exc).__name__}: {str(exc)[:240]}", "transport_attempts": attempts}
     complete = all(s["status"] == "retrieved" for s in sources.values())
     result = {"status": "incomplete", "scope_box": list(box), "country_filter": "US", "sources": sources,
               "limits": "Public RIPE Atlas probe status sample within broad rectangle; locations are approximate, statuses queried sequentially, not representative of residents or ISPs. No direct measurements initiated."}
@@ -101,6 +105,40 @@ def atlas_summary(box, fetch):
             result["status"] = "retrieved_sparse_sample"
             result["disconnected_sample_percent"] = None
     return result
+
+
+def atlas_fetch_with_retry(url, fetch, attempts):
+    for n in range(1, 4):
+        row = {"attempt": n, "started_at": datetime.now(timezone.utc).isoformat()}
+        attempts.append(row)
+        try:
+            result = fetch(url)
+        except Exception as exc:
+            row.update(status="failed", error_type=type(exc).__name__, finished_at=datetime.now(timezone.utc).isoformat())
+            if isinstance(exc, HTTPError):
+                transient = exc.code in {429, 502, 503, 504}
+                row["http_status"] = exc.code
+            elif isinstance(exc, URLError):
+                reason = exc.reason
+                transient = isinstance(reason, TimeoutError) or (isinstance(reason, OSError) and reason.errno in {errno.ENETUNREACH, errno.ETIMEDOUT, errno.ECONNRESET, errno.EHOSTUNREACH})
+            else:
+                transient = isinstance(exc, TimeoutError)
+            delay = n
+            if isinstance(exc, HTTPError) and exc.headers and exc.headers.get("Retry-After"):
+                try:
+                    requested = int(exc.headers["Retry-After"])
+                    if not 0 <= requested <= 5:
+                        transient = False
+                    delay = max(delay, requested)
+                except (TypeError, ValueError):
+                    transient = False
+            row["retried"] = bool(transient and n < 3)
+            if not row["retried"]:
+                raise
+            time.sleep(delay)
+        else:
+            row.update(status="retrieved", finished_at=datetime.now(timezone.utc).isoformat())
+            return result
 
 
 def epoch(value):
