@@ -10,12 +10,14 @@ on:
       - scripts/sentinel_live_evidence_diagnostic.py
       - scripts/gods_eye_surface_catalog.py
       - scripts/gods_eye_terrain_diagnostic.py
+      - scripts/gods_eye_nasa_eonet.py
       - scripts/regional_internet_evidence.py
       - scripts/watch_dawg_utility_aggregate.py
       - scripts/trustworthy_public_review.py
       - scripts/prosper_public_opportunity_diagnostic.py
       - scripts/compare_retained_snapshots.py
       - tests/test_gods_eye_terrain_diagnostic.py
+      - tests/test_gods_eye_eonet_retry.py
       - tests/test_gods_eye_surface_catalog.py
       - tests/test_regional_internet_evidence.py
       - tests/test_watch_dawg_utility_aggregate.py
@@ -51,7 +53,7 @@ jobs:
         if: steps.checkout.outcome == 'success'
         run: |
           set -euo pipefail
-          for suite in public_feeds gods_eye_terrain_diagnostic gods_eye_surface_catalog regional_internet_evidence watch_dawg_utility_aggregate trustworthy_public_review prosper_public_opportunity_diagnostic compare_retained_snapshots; do
+          for suite in public_feeds gods_eye_terrain_diagnostic gods_eye_eonet_retry gods_eye_surface_catalog regional_internet_evidence watch_dawg_utility_aggregate trustworthy_public_review prosper_public_opportunity_diagnostic compare_retained_snapshots; do
             bash scripts/run_evidence_step.sh "tests-$suite" python3 -m unittest discover -s tests -p "test_$suite.py" -v
           done
       - name: Execute standalone Watch-Dawg and validate public coverage
@@ -68,7 +70,15 @@ jobs:
         run: bash scripts/run_evidence_step.sh noaa-review python3 scripts/skywatch_evidence_review.py --input-dir "$RUNNER_TEMP/skywatch-mo" --output-dir "$RUNNER_TEMP/tw-review"
       - name: Execute actual NASA EONET collector
         if: always() && steps.checkout.outcome == 'success'
-        run: bash scripts/run_evidence_step.sh eonet python3 scripts/gods_eye_nasa_eonet.py --output-dir "$RUNNER_TEMP/gods-eye"
+        run: |
+          set -euo pipefail
+          if bash scripts/run_evidence_step.sh eonet python3 scripts/gods_eye_nasa_eonet.py --output-dir "$RUNNER_TEMP/gods-eye"; then rc=0; else rc=$?; fi
+          shopt -s nullglob
+          receipts=("$RUNNER_TEMP/gods-eye/"*-nasa-transport-receipt.json)
+          if [[ ${#receipts[@]} -eq 1 ]]; then
+            cp "${receipts[0]}" "$RUNNER_TEMP/evidence/eonet_transport.json"
+          fi
+          exit "$rc"
       - name: Discover bounded public Sentinel catalogs
         if: always() && steps.checkout.outcome == 'success'
         run: bash scripts/run_evidence_step.sh surface-catalog python3 scripts/gods_eye_surface_catalog.py --output "$RUNNER_TEMP/evidence/surface_catalog.json"
@@ -147,7 +157,7 @@ jobs:
           safe = root / 'aggregate-receipts'
           safe.mkdir(exist_ok=True)
           files, coverage = {}, {}
-          names = ('watch-dawg.json','internet.json','regional-internet.json','utility_aggregate.json','prosper.json','snapshot-comparison.json','satellite_pixel.json','surface_catalog.json','terrain.json','trustworthy.json','diagnostic_failure_satellite.json','diagnostic_failure_internet.json','goes-prior.svg','goes-latest.svg','goes-change.svg','exit-codes.tsv')
+          names = ('watch-dawg.json','internet.json','regional-internet.json','utility_aggregate.json','prosper.json','snapshot-comparison.json','eonet_transport.json','satellite_pixel.json','surface_catalog.json','terrain.json','trustworthy.json','diagnostic_failure_satellite.json','diagnostic_failure_internet.json','goes-prior.svg','goes-latest.svg','goes-change.svg','exit-codes.tsv')
           for name in names:
               path = evidence / name
               if not path.is_file():

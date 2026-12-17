@@ -81,6 +81,41 @@ class UtilityAggregateTests(unittest.TestCase):
         self.assertEqual(data["systems"]["status"], "unavailable")
         self.assertEqual(data["cooperatives"]["status"], "unavailable")
 
+    def test_sema_live_layout_timestamp_accepts_optional_colon_and_line_break(self):
+        now = datetime(2026, 12, 17, 8, tzinfo=timezone.utc)
+        actual_layout = SEMA_TEXT.replace(
+            "Conditions as of: 12/16/2026 7:56 AM",
+            "Conditions as of\n    12/16/2026 8:26 AM",
+            1,
+        ).replace(
+            "Conditions as of: 12/16/2026 7:56 AM",
+            "Conditions as of 12/16/2026 8:26 AM",
+            1,
+        )
+        data = utility.parse_sema(actual_layout, now)
+        for section in ("cooperatives", "systems"):
+            self.assertEqual(data[section]["status"], "published_snapshot")
+            self.assertEqual(data[section]["conditions_as_of_utc"], "2026-12-16T14:26:00+00:00")
+
+    def test_sema_document_header_timestamp_never_substitutes_for_conditions_stamp(self):
+        now = datetime(2026, 12, 17, 8, tzinfo=timezone.utc)
+        data = utility.parse_sema(
+            SEMA_TEXT.replace("Conditions as of: 12/16/2026 7:56 AM", "Last Update: 08:26 12/16/2026"),
+            now,
+        )
+        self.assertEqual(data["systems"]["status"], "unavailable")
+        self.assertEqual(data["cooperatives"]["status"], "unavailable")
+
+    def test_sema_conflicting_explicit_conditions_stamp_rejected(self):
+        now = datetime(2026, 12, 17, 8, tzinfo=timezone.utc)
+        data = utility.parse_sema(
+            SEMA_TEXT.replace("Conditions as of: 12/16/2026 7:56 AM",
+                              "Conditions as of 12/16/2026 7:56 AM\nConditions as of 12/16/2026 8:26 AM"),
+            now,
+        )
+        self.assertEqual(data["systems"]["status"], "unavailable")
+        self.assertEqual(data["cooperatives"]["status"], "unavailable")
+
     def test_sema_slide_title_may_share_line_with_date(self):
         now = datetime(2026, 12, 17, 8, tzinfo=timezone.utc)
         data = utility.parse_sema(

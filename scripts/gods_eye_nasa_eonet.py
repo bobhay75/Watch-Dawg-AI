@@ -2,10 +2,16 @@
 """God's Eye v0.1: NASA EONET natural-event catalog, not direct satellite detection."""
 import argparse
 import datetime as dt
+import errno
 import hashlib
+import json
 import re
 import html
+import os
+import time
+import uuid
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 
 try:
@@ -18,6 +24,85 @@ USER_AGENT="Watch-Dawg-Gods-Eye/0.1 (public-source research; bobsome1.com)"
 # Approximate geographic bounds, not private site coordinates.
 MISSOURI=(-95.8,35.9,-89.1,40.7)
 OZARKS=(-94.8,35.5,-91.0,38.5)
+MAX_ATTEMPTS=3
+RETRY_HTTP={429,502,503,504}
+RETRY_ERRNO={errno.ENETUNREACH,errno.ETIMEDOUT,errno.ECONNRESET,errno.EHOSTUNREACH}
+
+def utc_now():
+    return dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00","Z")
+
+def retryable(error):
+    # HTTPError is a subclass of URLError: test it first. Do not retry
+    # denials, redirects, malformed JSON, TLS or unknown transport errors.
+    if isinstance(error, HTTPError):
+        return error.code in RETRY_HTTP
+    if isinstance(error, URLError):
+        reason=error.reason
+        return isinstance(reason, TimeoutError) or (isinstance(reason, OSError) and reason.errno in RETRY_ERRNO)
+    return isinstance(error, TimeoutError)
+
+def error_details(error):
+    details={"error_type":type(error).__name__}
+    if isinstance(error, HTTPError):
+        details["http_status"]=error.code
+    elif isinstance(error, URLError):
+        details["reason_type"]=type(error.reason).__name__
+        if isinstance(error.reason, OSError):
+            details["errno"]=error.reason.errno
+    elif isinstance(error, OSError):
+        details["errno"]=error.errno
+    return details
+
+def retry_delay(error, attempt):
+    delay=float(attempt)
+    if isinstance(error, HTTPError) and error.headers is not None:
+        after=error.headers.get("Retry-After")
+        if after is not None:
+            # Honor a short numeric Retry-After. Leave longer/date-form
+            # provider delays for a subsequent scheduled collection.
+            try:
+                seconds=int(after)
+            except (TypeError, ValueError):
+                return None
+            if not 0<=seconds<=5:
+                return None
+            delay=max(delay,float(seconds))
+    return delay
+
+def read_with_retry(fixture, url, attempts):
+    cap=1 if fixture is not None else MAX_ATTEMPTS
+    for attempt in range(1,cap+1):
+        row={"attempt":attempt,"started_at":utc_now()}
+        attempts.append(row)
+        try:
+            data,raw=read_feed(fixture,url,USER_AGENT)
+        except Exception as exc:
+            row.update(status="failed",finished_at=utc_now(),**error_details(exc))
+            eligible=fixture is None and retryable(exc)
+            row["retryable"]=eligible
+            delay=retry_delay(exc,attempt) if eligible and attempt<cap else None
+            if delay is None:
+                row["retry_performed"]=False
+                raise
+            row.update(retry_performed=True,retry_delay_seconds=delay)
+            time.sleep(delay)
+        else:
+            row.update(status="retrieved",finished_at=utc_now())
+            return data,raw
+
+def retain_transport_receipt(folder, receipt):
+    # Separate from the paired observations/raw files; do not overwrite
+    # earlier receipts even when the same output directory is reused.
+    stamp=dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    folder.mkdir(parents=True,exist_ok=True,mode=0o700)
+    path=folder/(stamp+"-"+uuid.uuid4().hex+"-nasa-transport-receipt.json")
+    raw=(json.dumps(receipt,indent=2)+"\n").encode("utf-8")
+    fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+    with os.fdopen(fd,"wb") as stream:
+        stream.write(raw)
+        stream.flush()
+        os.fsync(stream.fileno())
+    return path
 
 def fetch(limit=100):
     url=BASE+"?"+urlencode({"status":"open","limit":limit})
@@ -97,13 +182,32 @@ def main():
     ap.add_argument("--fixture")
     ap.add_argument("--output-dir",default="local-data/gods-eye")
     args=ap.parse_args()
-    data, raw = read_feed(args.fixture, BASE+"?"+urlencode({"status":"open","limit":100}), USER_AGENT)
-    stamp=dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00","Z")
-    records=normalize(data,stamp)
     folder=Path(args.output_dir)
-    save_snapshot(folder, data, {"source":BASE,"retrieved_at":stamp,"events":records,
-        "coverage":"open events only; first 100 catalog records; not exhaustive"}, raw)
-    (folder/"nasa-dashboard.html").write_text(render(records,stamp),encoding="utf-8")
+    url=BASE+"?"+urlencode({"status":"open","limit":100})
+    receipt={"schema":"watch-dawg-nasa-eonet-transport/v1","source":url,
+        "mode":"fixture" if args.fixture is not None else "live", "started_at":utc_now(),
+        "attempts":[],"coverage":"catalog retrieval only; not direct satellite pixels"}
+    try:
+        data,raw=read_with_retry(args.fixture,url,receipt["attempts"])
+        stamp=utc_now()
+        records=normalize(data,stamp)
+        save_snapshot(folder, data, {"source":BASE,"retrieved_at":stamp,"events":records,
+            "coverage":"open events only; first 100 catalog records; not exhaustive"}, raw)
+        (folder/"nasa-dashboard.html").write_text(render(records,stamp),encoding="utf-8")
+    except Exception as exc:
+        receipt.update(status="failed",exit_code=1,**error_details(exc))
+        raise
+    else:
+        receipt.update(status="successful",exit_code=0)
+    finally:
+        receipt.update(finished_at=utc_now(),attempt_count=len(receipt["attempts"]))
+        try:
+            retain_transport_receipt(folder,receipt)
+        except Exception as exc:
+            receipt.update(status="failed",exit_code=1,receipt_write_failure=error_details(exc))
+            raise
+        finally:
+            print("NASA_EONET_TRANSPORT",json.dumps(receipt,sort_keys=True),flush=True)
     print("NASA EONET events:",len(records))
     print("Missouri point matches:",sum(r["missouri_point_match"] for r in records))
     print("Ozarks point matches:",sum(r["ozarks_point_match"] for r in records))

@@ -37,7 +37,7 @@ SYSTEMS = ("City of Springfield", "Liberty Utilities")
 _SPACE = re.compile(r"\s+")
 _INTEGER = r"(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)"
 _DATE_TIME = re.compile(
-    r"Conditions\s+as\s+of\s*:\s*(\d{1,2}/\d{1,2}/\d{4})\s+(\d{1,2}:\d{2})\s*(AM|PM)\b",
+    r"\bConditions\s+as\s+of\b\s*:?\s*(\d{1,2}/\d{1,2}/\d{4})\s+(\d{1,2}:\d{2})\s*(AM|PM)\b",
     re.IGNORECASE,
 )
 
