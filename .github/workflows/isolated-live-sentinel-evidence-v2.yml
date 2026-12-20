@@ -111,7 +111,20 @@ jobs:
             prior=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow isolated-live-sentinel-evidence-v2.yml --branch diagnostic/live-sentinel-20261214 --status success --limit 5 --json databaseId,headSha --jq "[.[] | select(.databaseId != ($GITHUB_RUN_ID|tonumber))][0] | [.databaseId,.headSha] | @tsv")
             read -r prior_id prior_sha <<< "$prior"
             [[ "$prior_id" =~ ^[0-9]+$ && "$prior_sha" =~ ^[a-f0-9]{40}$ ]]
-            gh run download "$prior_id" --repo "$GITHUB_REPOSITORY" --name "sentinel-aggregate-evidence-$prior_id" --dir "$RUNNER_TEMP/prior"
+            prior_attempt=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$prior_id" --jq ".run_attempt")
+            [[ "$prior_attempt" =~ ^[1-9][0-9]*$ ]]
+            prior_name="sentinel-aggregate-evidence-$prior_id-$prior_attempt"
+            matches=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$prior_id/artifacts?per_page=100" --jq "[.artifacts[] | select(.name == \"$prior_name\")] | length")
+            [[ "$matches" =~ ^[01]$ ]]
+            if [[ "$matches" == 0 ]]; then
+              # Old successful runs retained only a run-scoped artifact. Do not
+              # fall back after a download error on an attempt-scoped artifact.
+              prior_name="sentinel-aggregate-evidence-$prior_id"
+            fi
+            gh run download "$prior_id" --repo "$GITHUB_REPOSITORY" --name "$prior_name" --dir "$RUNNER_TEMP/prior"
+            if [[ "$matches" == 1 ]]; then
+              python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert str(d.get(\"run_attempt\")) == sys.argv[2], \"receipt attempt mismatch\"" "$RUNNER_TEMP/prior/manifest.json" "$prior_attempt"
+            fi
             python3 scripts/compare_retained_snapshots.py --prior-dir "$RUNNER_TEMP/prior" --prior-run-id "$prior_id" --prior-commit "$prior_sha" --current-watch-dawg "$RUNNER_TEMP/evidence/watch-dawg.json" --output "$RUNNER_TEMP/evidence/snapshot-comparison.json" --verified-prosper-baseline "$RUNNER_TEMP/verified-prosper-baseline.json"
           '
       - name: Validate current public income opportunity terms
@@ -192,15 +205,15 @@ jobs:
               for line in (safe/'exit-codes.tsv').read_text().splitlines():
                   label, code = line.split('\t')
                   exits[label] = int(code)
-          receipt = {'run_id':os.environ['GITHUB_RUN_ID'],'commit':os.environ['GITHUB_SHA'],'generated_at':datetime.now(timezone.utc).isoformat(),'scientific_dependency_step':os.environ['SCIENCE_OUTCOME'],'actual_process_exit_codes':exits,'coverage':coverage,'files':files,'limits':'Aggregate public-data diagnostic only; no private sources or production deployment. Missing receipts remain unavailable; zero findings are not an all-clear.'}
+          receipt = {'run_id':os.environ['GITHUB_RUN_ID'],'run_attempt':int(os.environ['GITHUB_RUN_ATTEMPT']),'commit':os.environ['GITHUB_SHA'],'generated_at':datetime.now(timezone.utc).isoformat(),'scientific_dependency_step':os.environ['SCIENCE_OUTCOME'],'actual_process_exit_codes':exits,'coverage':coverage,'files':files,'limits':'Aggregate public-data diagnostic only; no private sources or production deployment. Missing receipts remain unavailable; zero findings are not an all-clear.'}
           (safe/'manifest.json').write_text(json.dumps(receipt,indent=2)+'\n')
-          print('MANIFEST_SUMMARY',json.dumps({'commit':receipt['commit'],'run_id':receipt['run_id'],'actual_process_exit_codes':exits,'coverage':coverage},sort_keys=True))
+          print('MANIFEST_SUMMARY',json.dumps({'commit':receipt['commit'],'run_id':receipt['run_id'],'run_attempt':receipt['run_attempt'],'actual_process_exit_codes':exits,'coverage':coverage},sort_keys=True))
           PY
       - name: Retain aggregate diagnostic receipts
         if: always() && steps.checkout.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: sentinel-aggregate-evidence-${{ github.run_id }}
+          name: sentinel-aggregate-evidence-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/aggregate-receipts/
           if-no-files-found: error
           retention-days: 7
