@@ -1,6 +1,7 @@
 """Mocked integration tests: no network, no fabricated live success."""
 import json
 import unittest
+from urllib.error import HTTPError
 from datetime import datetime, timezone
 from sentinel.public_feeds import collect, fetch_json, ioda_observations, power_observations, STATE_NAMES
 from urllib.parse import urlparse, parse_qs
@@ -86,6 +87,16 @@ class PublicFeedTests(unittest.TestCase):
         report = collect("MO", now=NOW, fetcher=fixture(power=power, pages=[{"data": []}]))
         self.assertEqual(report["verification"]["incident_status"], "no_matching_observations")
         self.assertEqual(report["correlation"]["observation_count"], 0)
+        self.assertEqual(report["aggregate_readings"]["power"]["customers_out"], 10)
+        self.assertEqual(report["aggregate_readings"]["power"]["coverage_status"], "unknown")
+
+    def test_validated_aggregate_reading_retains_reported_coverage(self):
+        power = {**POWER, "data": {**POWER["data"], "coverage": 0.74}}
+        report = collect("MO", now=NOW, fetcher=fixture(power=power, pages=[{"data": []}]))
+        reading = report["aggregate_readings"]["power"]
+        self.assertEqual(reading["coverage"], 0.74)
+        self.assertEqual(reading["coverage_status"], "reported")
+        self.assertEqual(reading["observed_at_utc"], "2026-12-08T18:15:00+00:00")
 
     def test_full_global_result_page_marks_coverage_incomplete(self):
         ioda = {"data": [SCOPED_ALERT] * 100}
@@ -134,6 +145,40 @@ class PublicFeedTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unapproved"):
             fetch_json("https://example.org/evil")
 
+    def test_transient_timeout_retries_are_bounded_and_recorded(self):
+        attempts, delays, receipt = [], [], []
+        class Response:
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def geturl(self): return "https://poweroutmap.com/api/test"
+            def read(self, limit): return b'{"data": {}}'
+        def opener(request, timeout):
+            attempts.append(timeout)
+            if len(attempts) < 3:
+                raise TimeoutError("temporary read timeout")
+            return Response()
+        self.assertEqual(fetch_json("https://poweroutmap.com/api/test", opener=opener,
+                                    retry_log=receipt, sleeper=delays.append), {"data": {}})
+        self.assertEqual(attempts, [12, 12, 12])
+        self.assertEqual(delays, [1, 2])
+        self.assertEqual([row["failed_attempt"] for row in receipt], [1, 2])
+
+    def test_exhausted_timeout_and_bad_request_do_not_hide_failure(self):
+        calls, receipt = [], []
+        def timeout(request, timeout):
+            calls.append(1)
+            raise TimeoutError("unavailable")
+        with self.assertRaises(TimeoutError):
+            fetch_json("https://poweroutmap.com/api/test", opener=timeout,
+                       retry_log=receipt, sleeper=lambda _: None)
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(len(receipt), 2)
+        def bad(request, timeout):
+            raise HTTPError(request.full_url, 400, "Bad Request", None, None)
+        with self.assertRaises(HTTPError):
+            fetch_json("https://poweroutmap.com/api/test", opener=bad,
+                       retry_log=[], sleeper=lambda _: self.fail("must not retry HTTP 400"))
+
     def test_reject_unknown_ioda_schema(self):
         with self.assertRaisesRegex(ValueError, "schema"):
             ioda_observations({"alerts": []}, now=NOW)
@@ -141,3 +186,31 @@ class PublicFeedTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class RedirectSafetyTests(unittest.TestCase):
+    def test_redirect_is_validated_before_redirect_request(self):
+        from sentinel.public_feeds import FeedRedirectHandler
+        from urllib.request import Request
+        from email.message import Message
+        handler = FeedRedirectHandler()
+        req = Request("https://poweroutmap.com/api/test")
+        for target in ("http://poweroutmap.com/api/test", "https://example.invalid/private",
+                       "https://user@poweroutmap.com/api/test", "https://poweroutmap.com:444/api/test"):
+            with self.subTest(target=target):
+                with self.assertRaisesRegex(ValueError, "unapproved"):
+                    handler.redirect_request(req, None, 302, "Found", Message(), target)
+        safe = handler.redirect_request(req, None, 302, "Found", Message(), "https://poweroutmap.com/api/next")
+        self.assertEqual(safe.full_url, "https://poweroutmap.com/api/next")
+
+    def test_default_opener_uses_validating_redirect_handler(self):
+        from unittest.mock import patch
+        from sentinel import public_feeds
+        class Response:
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def geturl(self): return "https://poweroutmap.com/api/test"
+            def read(self, size): return b'{}'
+        with patch.object(public_feeds, "build_opener") as factory:
+            factory.return_value.open.return_value = Response()
+            self.assertEqual(public_feeds.fetch_json("https://poweroutmap.com/api/test"), {})
+            self.assertIsInstance(factory.call_args.args[0], public_feeds.FeedRedirectHandler)
