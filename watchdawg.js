@@ -121,7 +121,22 @@ export function auditAllocation(tx) {
   };
 }
 
+// One ledger is one identifier scope. Preserve every observed row.
+function duplicateLedgerIndexes(transactions) {
+  const groups = new Map();
+  for (const [index, tx] of (Array.isArray(transactions) ? transactions : []).entries()) {
+    const raw = tx?.id;
+    const id = typeof raw === 'string' ? raw.trim() : Number.isSafeInteger(raw) ? String(raw) : '';
+    if (!id) continue;
+    if (!groups.has(id)) groups.set(id, []);
+    groups.get(id).push(index);
+  }
+  return new Set([...groups.values()].filter(group => group.length > 1).flat());
+}
+const DUPLICATE_LEDGER_ISSUE = 'Duplicate transaction identifier in ledger; reconcile with original records';
+
 export function reconcile(opening, transactions) {
+  const duplicates = duplicateLedgerIndexes(transactions);
   let spendable = finite(opening?.spendable) ? Number(opening.spendable) : 0;
   let vaulted = finite(opening?.vaulted) ? Number(opening.vaulted) : 0;
   const reviews = [];
@@ -187,6 +202,12 @@ export function reconcile(opening, transactions) {
         : { status: 'REVIEW', issues: [...audit.issues, 'Negative balance detected'] };
     }
 
+    if (duplicates.has(index)) {
+      const duplicateAudit = { status: 'REVIEW', issues: [DUPLICATE_LEDGER_ISSUE] };
+      reviews.push({ tx, audit: duplicateAudit });
+      audit = { status: 'REVIEW', issues: [...audit.issues, DUPLICATE_LEDGER_ISSUE] };
+    }
+
     entries.push({
       id: tx?.id || `TX-${String(index + 1).padStart(4, '0')}`,
       type: tx?.type || 'unknown',
@@ -246,7 +267,12 @@ export async function createCorrectionPlan(payload, options = {}) {
   const proposals = [];
   const unhandledReviews = [];
 
+  const duplicates = duplicateLedgerIndexes(source.transactions);
   source.transactions.forEach((tx, index) => {
+    if (duplicates.has(index)) {
+      unhandledReviews.push({ index, id: tx?.id ?? null, reason: DUPLICATE_LEDGER_ISSUE });
+      return;
+    }
     const type = String(tx?.type || '').toLowerCase();
     if (type !== 'deposit') {
       if (!['purchase', 'vault-withdrawal'].includes(type)) {
@@ -315,7 +341,9 @@ export async function applyApprovedCorrectionPlan(payload, plan, approval) {
   }
 
   const corrected = copyJson(payload);
+  const duplicates = duplicateLedgerIndexes(corrected.transactions);
   for (const proposal of plan.proposals) {
+    if (duplicates.has(proposal.transactionIndex)) throw new Error(DUPLICATE_LEDGER_ISSUE);
     const tx = corrected.transactions[proposal.transactionIndex];
     if (!tx || (proposal.transactionId != null && tx.id !== proposal.transactionId)) {
       throw new Error('Correction proposal no longer matches its transaction');
