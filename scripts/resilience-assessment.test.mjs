@@ -1,0 +1,12 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {assessResilience} from "./resilience-assessment.mjs";
+const drill = {date:"2026-12-20",result:"passed",reference:"synthetic-drill-1",reviewer:"fictional reviewer",recoveryMinutes:15,dataLossMinutes:3};
+const fn = {id:"booking",critical:true,owner:"manager",rtoMinutes:30,rpoMinutes:10,offlineProcedure:"Use controlled paper register",dependencies:[{id:"identity",owner:"IT",healthCheck:"local status",independentFallback:true}],drills:{restore:drill,failover:drill,offline:drill}};
+const input = {asOf:"2026-12-22",functions:[fn]};
+test("documented controls not certification",()=>{const r=assessResilience(input);assert.equal(r.status,"no_manifest_gaps_detected");assert.match(r.limitations,/not independently verified/);});
+test("availability and data compromise remain independent",()=>{const r=assessResilience({...input,incident:{availability:{status:"operational",evidence:"agency statement"},dataCompromise:{status:"suspected",evidence:"unverified claim"},causes:{malicious_cyber:{status:"confirmed"}}}});assert.equal(r.availability,"operational");assert.equal(r.dataCompromise,"suspected");assert.equal(r.causes.malicious_cyber,"unknown");});
+test("shared dependencies identified",()=>{const r=assessResilience({...input,functions:[fn,{...fn,id:"payments"}]});assert.equal(r.concentration.length,1);assert.equal(r.status,"priority_review");});
+test("no fallback, missing drills and objectives",()=>{const r=assessResilience({...input,functions:[{...fn,offlineProcedure:"",rtoMinutes:null,drills:{},dependencies:[{id:"cloud"}]}]});assert.equal(r.status,"priority_review");assert.ok(r.flags.some(x=>x.control.includes("offline/manual")));});
+test("failed, stale, future or over-target drills do not pass",()=>{for(const d of [{...drill,result:"failed"},{...drill,date:"2025-01-01"},{...drill,date:"2027-01-01"},{...drill,recoveryMinutes:31},{...drill,dataLossMinutes:11}]){assert.equal(assessResilience({...input,functions:[{...fn,drills:{...fn.drills,restore:d}}]}).status,"priority_review");}});
+test("invalid manifest and duplicate ids rejected",()=>{assert.throws(()=>assessResilience({}));assert.throws(()=>assessResilience({...input,functions:[fn,fn]}));});
