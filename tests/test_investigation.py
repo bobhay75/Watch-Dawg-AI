@@ -2,6 +2,7 @@
 from copy import deepcopy
 from datetime import datetime, timezone
 from hashlib import sha256
+from itertools import product
 import json
 from pathlib import Path
 import subprocess
@@ -10,8 +11,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from investigation.corrections import GOAL, RULES
-from investigation.logic import Rule, infer
+from investigation.corrections import GOAL, RULES, TERMS
+from investigation.logic import Rule, alternatives, infer
 from investigation.packet import investigate
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,6 +25,43 @@ def at(minute):
 
 
 class LogicTests(unittest.TestCase):
+    def test_all_four_valued_term_and_reversal_combinations(self):
+        prerequisites = ("plan_replayed", "initial_terms_verified", "separate_origins",
+                         "coverage_complete", "linked_records", "ordered_history")
+        variables = [t + "_matches" for t in TERMS] + ["outstanding"]
+        # Enumerate absent, positive, negative and conflicting evidence for
+        # each of six predicates. Compare closure with the direct truth table.
+        states = {(False, False): "unknown", (True, False): "supported",
+                  (False, True): "opposed", (True, True): "conflict"}
+        for values in product(range(4), repeat=len(variables)):
+            facts = {key: ["fixture"] for key in prerequisites}
+            for key, bits in zip(variables, values):
+                if bits & 1:
+                    facts[key] = ["fixture"]
+                if bits & 2:
+                    facts["!" + key] = ["fixture"]
+            outstanding = bool(values[-1] & 1)
+            reversed_post = bool(values[-1] & 2)
+            support = outstanding and any(x & 2 for x in values[:-1])
+            oppose = reversed_post or (outstanding and all(x & 1 for x in values[:-1]))
+            expected = states[support, oppose]
+            for rules in (RULES, RULES[::-1]):
+                self.assertEqual(infer(facts, rules, GOAL)["state"], expected, values)
+            if set(values) <= {1, 2}:
+                for excluded in prerequisites:
+                    subset = {k: v for k, v in facts.items() if k != excluded}
+                    self.assertEqual(infer(subset, RULES, GOAL)["state"], "unknown", values)
+                changes = alternatives(facts, RULES, GOAL, variables)
+                self.assertTrue(changes)
+                for group in changes:
+                    trial = facts.copy()
+                    for literal in group:
+                        del trial[literal[1:] if literal.startswith("!") else "!" + literal]
+                        trial[literal] = ["hypothetical"]
+                    opposite = "supported" if expected == "opposed" else "opposed"
+                    self.assertEqual(infer(trial, RULES, GOAL)["state"], opposite)
+
+
     def test_cycles_need_grounding_and_no_converse_or_contraposition_is_assumed(self):
         rules = [Rule("one", ("a",), "b"), Rule("two", ("b",), "a"),
                  Rule("three", ("a",), "c")]
