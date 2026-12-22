@@ -4,6 +4,27 @@
 
 The product principle is simple: **work happens in the field, Watch-Dawg watches the records, and the DAWG flags what needs human attention.** The repository combines a deterministic audit core, an optional AI explanation layer, and the KEY-9 secure agentic credential broker.
 
+## Investigative direction and security contracts
+
+**Hold security contract pursuit** until the [investigative standard](docs/INVESTIGATIVE-STANDARD.md)
+is demonstrated for the proposed service. The [baseline audit](docs/INVESTIGATIVE-BASELINE.md)
+shows how correct arithmetic can hide a posting to the wrong job.
+
+The [offline investigator](docs/INVESTIGATION.md) compares a correction plan,
+recorded KEY-9 human decisions and a separate posting journal. It shows its
+premises, rules, alternative explanations and the evidence that would change
+its finding. Reproduce the synthetic case with Python 3.12 and Node.js 22 or later.
+
+```sh
+work=$(mktemp -d)
+python -m investigation run investigation/examples/synthetic.json "$work/case" --authorized
+cat "$work/case/packet.json"
+```
+
+The sandbox demonstrates one workflow. The [comparison protocol](docs/INVESTIGATION-BENCHMARK.md)
+requires independently labeled cases, matched product trials and independent review.
+Live effectiveness and readiness remain unproven.
+
 ## Current MVP
 
 - Deterministic transaction-allocation audit for gross amount, allocation rate, protected/vaulted amount, and spendable amount.

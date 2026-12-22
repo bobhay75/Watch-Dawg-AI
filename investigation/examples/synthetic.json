@@ -1,0 +1,117 @@
+{
+  "asOf": "2026-01-10T09:30:00.000Z",
+  "authorization": {
+    "authority": "synthetic",
+    "recordId": "synthetic-001",
+    "method": "read-correction-exports",
+    "expiresAt": "2099-01-01T00:00:00.000Z",
+    "scope": {
+      "planDigest": "e1497cb02ce0ea4469ce15a613a471d06908443692d8a4709c618d7ba0667361",
+      "proposalId": "TX-0001",
+      "transactionId": "deposit-7",
+      "action": "set-spend"
+    }
+  },
+  "proposal": {
+    "origin": "plan-archive",
+    "collector": "custodian-1",
+    "complete": true,
+    "completeThrough": "2026-01-10T09:30:00.000Z",
+    "collectedAt": "2026-01-10T09:35:00.000Z",
+    "source": {
+      "transactions": [
+        {
+          "id": "deposit-7",
+          "type": "deposit",
+          "gross": 500,
+          "rate": 0.1,
+          "vault": 20,
+          "spend": 480,
+          "jobId": "job-A"
+        }
+      ]
+    },
+    "plan": {
+      "version": 1,
+      "createdAt": "2026-01-10T09:00:00.000Z",
+      "sourceDigest": "ca316bf70c70d6394279bf3e52815f6a0ee1f89f6e0638f7644a28252a08f117",
+      "proposals": [
+        {
+          "proposalId": "TX-0001",
+          "transactionIndex": 0,
+          "transactionId": "deposit-7",
+          "reason": "Deterministic deposit allocation mismatch",
+          "before": {
+            "vault": 20,
+            "spend": 480
+          },
+          "changes": {
+            "vault": 50,
+            "spend": 450
+          }
+        }
+      ],
+      "unhandledReviews": [],
+      "requiresHumanApproval": true,
+      "externalWritePerformed": false,
+      "planDigest": "e1497cb02ce0ea4469ce15a613a471d06908443692d8a4709c618d7ba0667361"
+    },
+    "receipt": {
+      "planDigest": "e1497cb02ce0ea4469ce15a613a471d06908443692d8a4709c618d7ba0667361",
+      "sourceDigest": "ca316bf70c70d6394279bf3e52815f6a0ee1f89f6e0638f7644a28252a08f117",
+      "resultDigest": "759fee67ee3fc18d5efad84faafe7cfe80eaf87220a7d30785dcc5f107193640",
+      "decision": "APPROVE",
+      "approver": "reviewer-1",
+      "approvedAt": "2026-01-10T09:01:00.000Z",
+      "appliedProposalIds": [
+        "TX-0001"
+      ],
+      "externalWritePerformed": false
+    }
+  },
+  "reviews": {
+    "origin": "review-journal",
+    "collector": "custodian-1",
+    "complete": true,
+    "completeThrough": "2026-01-10T09:30:00.000Z",
+    "collectedAt": "2026-01-10T09:35:00.000Z",
+    "events": [
+      {
+        "schema": "key9.correction-review.v1",
+        "eventId": "review-1",
+        "occurredAt": "2026-01-10T09:01:00.000Z",
+        "expiresAt": "2026-01-10T09:25:00.000Z",
+        "planDigest": "e1497cb02ce0ea4469ce15a613a471d06908443692d8a4709c618d7ba0667361",
+        "proposalId": "TX-0001",
+        "transactionId": "deposit-7",
+        "action": "set-spend",
+        "jobId": "job-A",
+        "amountCents": 45000,
+        "decision": "APPROVE",
+        "reviewerRef": "reviewer-1",
+        "supersedes": null
+      }
+    ]
+  },
+  "ledger": {
+    "origin": "posting-journal",
+    "collector": "custodian-1",
+    "complete": true,
+    "completeThrough": "2026-01-10T09:30:00.000Z",
+    "collectedAt": "2026-01-10T09:35:00.000Z",
+    "events": [
+      {
+        "kind": "posting",
+        "instructionAction": "set-spend",
+        "eventId": "posting-1",
+        "occurredAt": "2026-01-10T09:10:00.000Z",
+        "planDigest": "e1497cb02ce0ea4469ce15a613a471d06908443692d8a4709c618d7ba0667361",
+        "proposalId": "TX-0001",
+        "transactionId": "deposit-7",
+        "action": "set-spend",
+        "jobId": "job-B",
+        "amountCents": 45000
+      }
+    ]
+  }
+}

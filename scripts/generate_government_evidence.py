@@ -13,7 +13,7 @@ from verify_supply_chain import inspect_root
 
 ROOT = Path(__file__).resolve().parents[1]
 INCLUDED_SUFFIXES = {".js", ".json", ".md", ".mjs", ".py", ".sh", ".ts", ".tsx", ".yml", ".yaml"}
-EXCLUDED_PARTS = {".git", ".sentinel", "build", "node_modules", "test_reports"}
+EXCLUDED_PARTS = {".git", ".sentinel", "local-data", "build", "node_modules", "test_reports"}
 
 
 def sha256_file(path: Path) -> str:
@@ -154,6 +154,7 @@ def main() -> int:
         },
         "verification_commands": [
             "npm test",
+            "python -m unittest discover -s tests -p 'test_investigation*.py' -v",
             "python -m compileall -q sentinel scripts",
             "python -m unittest discover -s sentinel/tests -v",
             "bash -n sentinel/scripts/*.sh",
