@@ -1,0 +1,11 @@
+# Offline defense holdout v1
+
+The author wrote and locked this benchmark before inspecting the implementation. Its labels stay separate from the analyzer input. Run from the project root with `python -m validation.defense_holdout`. The script needs Python's standard library and the application being evaluated. No network or live data is used.
+
+Four fictional hosts each have 80 clean history windows. The evaluation day contains 28 sign-in events and 108 flow windows shuffled together. The policy marks only the eight successful sign-ins by actors outside that host's allowlist. Failed attempts never count as unauthorized successes. For flows, the 20 marked deviations have one or more deliberately large changes in bytes sent, bytes received or connections. The 88 other windows include unseen peers, busy intervals, and recurring large transfers represented in history.
+
+Each distinct event ID attached to an `unauthorized_success` or `net_*` finding counts once in the corresponding evaluation. Extra IDs including wrong-kind or absent IDs are false positives. Findings without IDs are counted separately. Precision is correct alerts divided by all alerted IDs. Recall is detected positives divided by labeled positives. F1 is twice the true positives divided by twice the true positives plus false positives and missed positives. The false positive rate uses only labeled negatives. Undefined ratios are null. Missing and extra IDs and per-group counts make failures visible. No cutoff, model selection, or pass mark is fitted here.
+
+An independent ranking measure compares every positive flow to every negative. Higher scores mean more unusual. Ties give half credit. Missing, invalid, duplicate or unrecognized scores suppress ROC AUC. A high AUC does not ensure timely alerts. Predictions use the application's own decisions.
+
+This measures anomaly detection, not malicious intent. A planned migration is still an observable deviation. An ordinary transfer with undisclosed intent has an observationally identical counterpart. Neither is labeled anomalous. Intent, identity misuse within existing permissions, sustained drift, adaptation, and real-world performance are outside this test. Once results inform changes, reruns are regression checks. Fresh unseen cases are needed for another independent estimate.

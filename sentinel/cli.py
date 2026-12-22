@@ -8,6 +8,7 @@ from typing import Any
 
 from .ai_system_watch import AiSystemRiskWatchPack
 from .core import SentinelEngine, StateStore
+from .defense_watch import DefenseCaseWatchPack
 from .domain_watch import DnsTlsWatchPack
 from .http_watch import HttpWatchPack
 from .log_watch import AccessLogWatchPack
@@ -47,6 +48,7 @@ def main() -> int:
     engine = SentinelEngine(
         StateStore(args.state),
         [
+            DefenseCaseWatchPack(config.get("defense_root", "local-data/defense")),
             HttpWatchPack(),
             DnsTlsWatchPack(),
             SitemapWatchPack(),

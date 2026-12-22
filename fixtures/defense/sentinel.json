@@ -1,0 +1,6 @@
+{
+  "defense_root": "fixtures/defense",
+  "targets": [
+    {"id": "offline-example", "kind": "defense_case", "path": "case.json", "authorization": {"mode": "owner"}}
+  ]
+}

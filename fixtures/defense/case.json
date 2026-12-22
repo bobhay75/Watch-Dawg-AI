@@ -1,0 +1,439 @@
+{
+  "as_of": "2026-12-22",
+  "events": [
+    {
+      "id": "transfer",
+      "ts": "2026-12-20T15:08:00Z",
+      "host": "studio",
+      "kind": "flow",
+      "actor": "visitor",
+      "peer": "192.0.2.15",
+      "bytes_out": 25000000,
+      "bytes_in": 1100,
+      "connections": 3
+    },
+    {
+      "id": "edit",
+      "ts": "2026-12-20T15:05:00Z",
+      "host": "studio",
+      "kind": "file",
+      "actor": "visitor",
+      "asset": "job-ledger",
+      "sha256": "0e0b7cce27ba320cb657f6bb776aab51fa19983ab5994ab1a7d5e469a8bd4553"
+    },
+    {
+      "id": "login-4",
+      "ts": "2026-12-20T09:04:00-06:00",
+      "host": "studio",
+      "kind": "auth",
+      "actor": "visitor",
+      "outcome": "success"
+    },
+    {
+      "id": "login-3",
+      "ts": "2026-12-20T09:03:00-06:00",
+      "host": "studio",
+      "kind": "auth",
+      "actor": "visitor",
+      "outcome": "failure"
+    },
+    {
+      "id": "login-2",
+      "ts": "2026-12-20T09:02:00-06:00",
+      "host": "studio",
+      "kind": "auth",
+      "actor": "visitor",
+      "outcome": "failure"
+    },
+    {
+      "id": "login-1",
+      "ts": "2026-12-20T09:01:00-06:00",
+      "host": "studio",
+      "kind": "auth",
+      "actor": "visitor",
+      "outcome": "failure"
+    }
+  ],
+  "baseline": [
+    {
+      "id": "h-00",
+      "ts": "2026-12-19T11:00:00Z",
+      "host": "studio",
+      "kind": "flow",
+      "peer": "192.0.2.11",
+      "bytes_out": 16384,
+      "bytes_in": 32768,
+      "connections": 3
+    },
+    {
+      "id": "h-01",
+      "ts": "2026-12-19T11:01:00Z",
+      "host": "studio",
+      "kind": "flow",
+      "peer": "192.0.2.11",
+      "bytes_out": 17301,
+      "bytes_in": 32941,
+      "connections": 4
+    },
+    {
+      "id": "h-02",
+      "ts": "2026-12-19T11:02:00Z",
+      "host": "studio",
+      "kind": "flow",
+      "peer": "192.0.2.11",
+      "bytes_out": 18218,
+      "bytes_in": 33114,
+      "connections": 5
+    },
+    {
+      "id": "h-03",
+      "ts": "2026-12-19T11:03:00Z",
+      "host": "studio",
+      "kind": "flow",
+      "peer": "192.0.2.11",
+      "bytes_out": 17087,
+      "bytes_in": 33287,
+      "connections": 6
+    },
+    {
+      "id": "h-04",
+      "ts": "2026-12-19T11:04:00Z",
+      "host": "studio",
+      "kind": "flow",
+      "peer": "192.0.2.11",
+      "bytes_out": 18004,
+      "bytes_in": 33460,
+      "connections": 3
+    },
+    {
+      "id": "h-05",
+      "ts": "2026-12-19T11:05:00Z",
+      "host": "studio",
+      "kind": "flow",
+      "peer": "192.0.2.11",
+      "bytes_out": 16873,
+      "bytes_in": 33633,
+      "connections": 4
+    },
+    {
+      "id": "h-06",
+      "ts": "2026-12-19T11:06:00Z",
+      "host": "studio",
+      "kind": "flow",
+      "peer": "192.0.2.11",
+      "bytes_out": 17790,
+      "bytes_in": 33806,
+      "connections": 5
+    },
+    {
+      "id": "h-07",
+      "ts": "2026-12-19T11:07:00Z",
+      "host": "studio",
+      "kind": "flow",
+      "peer": "192.0.2.11",
+      "bytes_out": 16659,
+      "bytes_in": 33979,
+      "connections": 6
+    },
+    {
+      "id": "h-08",
+      "ts": "2026-12-19T11:08:00Z",
+      "host": "studio",
+      "kind": "flow",
+      "peer": "192.0.2.11",
+      "bytes_out": 17576,
+      "bytes_in": 34152,
+      "connections": 3
+    },
+    {
+      "id": "h-09",
+      "ts": "2026-12-19T11:09:00Z",
+      "host": "studio",
+      "kind": "flow",
+      "peer": "192.0.2.11",
+      "bytes_out": 16445,
+      "bytes_in": 34325,
+      "connections": 4
+    },
+    {
+      "id": "h-10",
+      "ts": "2026-12-19T11:10:00Z",
+      "host": "studio",
+      "kind": "flow",
+      "peer": "192.0.2.11",
+      "bytes_out": 17362,
+      "bytes_in": 34498,
+      "connections": 5
+    },
+    {
+      "id": "h-11",
+      "ts": "2026-12-19T11:11:00Z",
+      "host": "studio",
+      "kind": "flow",
+      "peer": "192.0.2.11",
+      "bytes_out": 18279,
+      "bytes_in": 34671,
+      "connections": 6
+    },
+    {
+      "id": "h-12",
+      "ts": "2026-12-19T11:12:00Z",
+      "host": "studio",
+      "kind": "flow",
+      "peer": "192.0.2.11",
+      "bytes_out": 17148,
+      "bytes_in": 34844,
+      "connections": 3
+    },
+    {
+      "id": "h-13",
+      "ts": "2026-12-19T11:13:00Z",
+      "host": "studio",
+      "kind": "flow",
+      "peer": "192.0.2.11",
+      "bytes_out": 18065,
+      "bytes_in": 35017,
+      "connections": 4
+    },
+    {
+      "id": "h-14",
+      "ts": "2026-12-19T11:14:00Z",
+      "host": "studio",
+      "kind": "flow",
+      "peer": "192.0.2.11",
+      "bytes_out": 16934,
+      "bytes_in": 35190,
+      "connections": 5
+    },
+    {
+      "id": "h-15",
+      "ts": "2026-12-19T11:15:00Z",
+      "host": "studio",
+      "kind": "flow",
+      "peer": "192.0.2.11",
+      "bytes_out": 17851,
+      "bytes_in": 35363,
+      "connections": 6
+    },
+    {
+      "id": "h-16",
+      "ts": "2026-12-19T11:16:00Z",
+      "host": "studio",
+      "kind": "flow",
+      "peer": "192.0.2.11",
+      "bytes_out": 16720,
+      "bytes_in": 35536,
+      "connections": 3
+    },
+    {
+      "id": "h-17",
+      "ts": "2026-12-19T11:17:00Z",
+      "host": "studio",
+      "kind": "flow",
+      "peer": "192.0.2.11",
+      "bytes_out": 17637,
+      "bytes_in": 35709,
+      "connections": 4
+    },
+    {
+      "id": "h-18",
+      "ts": "2026-12-19T11:18:00Z",
+      "host": "studio",
+      "kind": "flow",
+      "peer": "192.0.2.11",
+      "bytes_out": 16506,
+      "bytes_in": 35882,
+      "connections": 5
+    },
+    {
+      "id": "h-19",
+      "ts": "2026-12-19T11:19:00Z",
+      "host": "studio",
+      "kind": "flow",
+      "peer": "192.0.2.11",
+      "bytes_out": 17423,
+      "bytes_in": 36055,
+      "connections": 6
+    },
+    {
+      "id": "h-20",
+      "ts": "2026-12-19T11:20:00Z",
+      "host": "studio",
+      "kind": "flow",
+      "peer": "192.0.2.11",
+      "bytes_out": 18340,
+      "bytes_in": 36228,
+      "connections": 3
+    },
+    {
+      "id": "h-21",
+      "ts": "2026-12-19T11:21:00Z",
+      "host": "studio",
+      "kind": "flow",
+      "peer": "192.0.2.11",
+      "bytes_out": 17209,
+      "bytes_in": 36401,
+      "connections": 4
+    },
+    {
+      "id": "h-22",
+      "ts": "2026-12-19T11:22:00Z",
+      "host": "studio",
+      "kind": "flow",
+      "peer": "192.0.2.11",
+      "bytes_out": 18126,
+      "bytes_in": 36574,
+      "connections": 5
+    },
+    {
+      "id": "h-23",
+      "ts": "2026-12-19T11:23:00Z",
+      "host": "studio",
+      "kind": "flow",
+      "peer": "192.0.2.11",
+      "bytes_out": 16995,
+      "bytes_in": 36747,
+      "connections": 6
+    },
+    {
+      "id": "h-24",
+      "ts": "2026-12-19T11:24:00Z",
+      "host": "studio",
+      "kind": "flow",
+      "peer": "192.0.2.11",
+      "bytes_out": 17912,
+      "bytes_in": 32824,
+      "connections": 3
+    },
+    {
+      "id": "h-25",
+      "ts": "2026-12-19T11:25:00Z",
+      "host": "studio",
+      "kind": "flow",
+      "peer": "192.0.2.11",
+      "bytes_out": 16781,
+      "bytes_in": 32997,
+      "connections": 4
+    },
+    {
+      "id": "h-26",
+      "ts": "2026-12-19T11:26:00Z",
+      "host": "studio",
+      "kind": "flow",
+      "peer": "192.0.2.11",
+      "bytes_out": 17698,
+      "bytes_in": 33170,
+      "connections": 5
+    },
+    {
+      "id": "h-27",
+      "ts": "2026-12-19T11:27:00Z",
+      "host": "studio",
+      "kind": "flow",
+      "peer": "192.0.2.11",
+      "bytes_out": 16567,
+      "bytes_in": 33343,
+      "connections": 6
+    },
+    {
+      "id": "h-28",
+      "ts": "2026-12-19T11:28:00Z",
+      "host": "studio",
+      "kind": "flow",
+      "peer": "192.0.2.11",
+      "bytes_out": 17484,
+      "bytes_in": 33516,
+      "connections": 3
+    },
+    {
+      "id": "h-29",
+      "ts": "2026-12-19T11:29:00Z",
+      "host": "studio",
+      "kind": "flow",
+      "peer": "192.0.2.11",
+      "bytes_out": 18401,
+      "bytes_in": 33689,
+      "connections": 4
+    },
+    {
+      "id": "h-30",
+      "ts": "2026-12-19T11:30:00Z",
+      "host": "studio",
+      "kind": "flow",
+      "peer": "192.0.2.11",
+      "bytes_out": 17270,
+      "bytes_in": 33862,
+      "connections": 5
+    },
+    {
+      "id": "h-31",
+      "ts": "2026-12-19T11:31:00Z",
+      "host": "studio",
+      "kind": "flow",
+      "peer": "192.0.2.11",
+      "bytes_out": 18187,
+      "bytes_in": 34035,
+      "connections": 6
+    }
+  ],
+  "policy": {
+    "access": {
+      "studio": [
+        "owner"
+      ]
+    },
+    "files": {
+      "studio": {
+        "job-ledger": "36d9dc8c647ea21ca3c4b166993ce929bbd676363e36fec36a96a155fa3da897"
+      }
+    }
+  },
+  "inventory": [
+    {
+      "host": "studio",
+      "ecosystem": "PyPI",
+      "name": "requests",
+      "version": "2.32.3"
+    },
+    {
+      "host": "studio",
+      "ecosystem": "npm",
+      "name": "lodash",
+      "version": "4.17.21"
+    }
+  ],
+  "advisories": {
+    "as_of": "2026-12-22",
+    "source": "GitHub Advisory Database, two manually selected demonstration records",
+    "records": [
+      {
+        "id": "GHSA-9hjg-9r4m-mvj7",
+        "ecosystem": "PyPI",
+        "name": "requests",
+        "published": "2025-06-09",
+        "url": "https://github.com/advisories/GHSA-9hjg-9r4m-mvj7",
+        "severity": "medium",
+        "ranges": [
+          {
+            "introduced": "0",
+            "fixed": "2.32.4"
+          }
+        ]
+      },
+      {
+        "id": "GHSA-35jh-r3h4-6jhm",
+        "ecosystem": "npm",
+        "name": "lodash",
+        "published": "2021-05-06",
+        "url": "https://github.com/advisories/GHSA-35jh-r3h4-6jhm",
+        "severity": "high",
+        "ranges": [
+          {
+            "introduced": "0",
+            "fixed": "4.17.21"
+          }
+        ]
+      }
+    ]
+  }
+}

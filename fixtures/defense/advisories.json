@@ -1,0 +1,24 @@
+{
+  "as_of": "2026-12-22",
+  "source": "GitHub Advisory Database, two manually selected demonstration records",
+  "records": [
+    {
+      "id": "GHSA-9hjg-9r4m-mvj7",
+      "ecosystem": "PyPI",
+      "name": "requests",
+      "published": "2025-06-09",
+      "url": "https://github.com/advisories/GHSA-9hjg-9r4m-mvj7",
+      "severity": "medium",
+      "ranges": [{"introduced": "0", "fixed": "2.32.4"}]
+    },
+    {
+      "id": "GHSA-35jh-r3h4-6jhm",
+      "ecosystem": "npm",
+      "name": "lodash",
+      "published": "2021-05-06",
+      "url": "https://github.com/advisories/GHSA-35jh-r3h4-6jhm",
+      "severity": "high",
+      "ranges": [{"introduced": "0", "fixed": "4.17.21"}]
+    }
+  ]
+}

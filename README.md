@@ -4,6 +4,14 @@
 
 The product principle is simple: **work happens in the field, Watch-Dawg watches the records, and the DAWG flags what needs human attention.** The repository combines a deterministic audit core, an optional AI explanation layer, and the KEY-9 secure agentic credential broker.
 
+## Offline defense review
+
+[Run the local Sentinel investigation and reproduce the tests](docs/DEFENSE-REPLAY.md).
+This owner-only workflow checks exported sign-ins, flow records, file fingerprints
+and installed package versions. It reconstructs timelines, records gaps, and can
+tighten permissions on a verified local report. The included measurements use
+synthetic events and controlled local I/O. Field performance remains unverified.
+
 ## Current MVP
 
 - Deterministic transaction-allocation audit for gross amount, allocation rate, protected/vaulted amount, and spendable amount.
