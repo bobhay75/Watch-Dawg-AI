@@ -4,9 +4,13 @@ Watch-Dawg is being engineered so a public-sector evaluator can inspect what it
 does, what it cannot do, who authorized each operation, and what evidence each
 run produced. This document is a readiness statement, not a certification.
 
-## Current sellable scope
+## Proposed scope under evaluation
 
-The current defensible offer is a **customer-managed, authorized assessment
+**Contract pursuit is on hold.** Apply the [investigative standard](INVESTIGATIVE-STANDARD.md)
+to each proposed service before offering it. The [baseline audit](INVESTIGATIVE-BASELINE.md)
+and [synthetic case](INVESTIGATION.md) document current evidence and remaining limits.
+
+The proposed pilot is a **customer-managed, authorized assessment
 pilot** for public websites, owned traffic logs, reviewed source files, and
 explicitly named TCP services and AI-system control manifests. The customer
 supplies the written scope and runs Watch-Dawg in an environment it controls.

@@ -1,5 +1,8 @@
 # Watch-Dawg AI capability statement — draft
 
+**Internal draft. Hold external use** pending the [investigative standard](INVESTIGATIVE-STANDARD.md),
+matched product evaluation and independent review for each proposed service.
+
 **Provider:** Bobsome1 / Watch-Dawg AI  
 **Website:** https://bobsome1.com/  
 **Offering:** Authorized cyber observation, operational audit, and human-gated
