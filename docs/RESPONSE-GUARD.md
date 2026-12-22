@@ -1,0 +1,7 @@
+# Response Guard — advisory incident triage
+
+Protect operational continuity against both genuine incidents and false, ambiguous or manipulated alerts. An alert is not proof of compromise. Before broad non-emergency changes, preserve relevant evidence, verify using genuinely independent sources, assess impact, confirm tested backup/recovery and record exact scope and human review. Handle urgent confirmed or credible high-impact incidents immediately under the authorized response plan: the module never delays or executes emergency containment.
+
+Run `node --test scripts/response-guard.test.mjs`. Import `reviewResponse` from `scripts/response-guard.mjs`. Evidence refs and source IDs are non-secret identifiers, not credentials or raw logs. Two distinct source IDs are only a preliminary check, not proof of independence. The operator must validate provenance and contradictory evidence. Approval fields are supplied assertions; a plan ID is not a cryptographic authorization binding. This module is advisory only, never executes or physically blocks a change, gives no authority to access systems, and is not integrated with deployment, credential management or KEY-9. A later production integration needs authenticated identities, immutable plan hashes, time-bound authorization, audit receipts, and independent review.
+
+Reference: NIST SP 800-61 Rev. 3, https://csrc.nist.gov/pubs/sp/800/61/r3/final. The proposed two-source rule for broad non-emergency changes is a Watch-Dawg design choice, not a NIST mandate.
