@@ -22,13 +22,17 @@ RUN set -eu; \
         -o Acquire::https::Timeout=30 -o Acquire::Retries=2; \
     apt-get "$@" -o APT::Update::Error-Mode=any update; \
     DEBIAN_FRONTEND=noninteractive apt-get "$@" install -y --no-install-recommends \
-        --only-upgrade libc-bin libc6 perl-base; \
+        --only-upgrade libc-bin libc6 perl-base login passwd; \
     for package in libc-bin libc6; do \
         dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" \
             ge '2.39-0ubuntu8.12'; \
     done; \
     dpkg --compare-versions "$(dpkg-query -W -f='${Version}' perl-base)" \
         ge '5.38.2-3.2ubuntu0.7'; \
+    for package in login passwd; do \
+        dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" \
+            ge '1:4.13+dfsg1-4ubuntu3.4'; \
+    done; \
     rm -f /tmp/watchdawg-ubuntu.sources; \
     rm -rf /var/lib/apt/lists/*
 # No production volume is mounted during this build. These are image files.
