@@ -1,0 +1,13 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {reviewResponse} from "./response-guard.mjs";
+const a={sourceId:"log",reference:"private-log-id",status:"verified"};
+const b={sourceId:"endpoint",reference:"private-alert-id",status:"verified"};
+const plan={id:"plan1",scope:"one authorized system",rollback:"restore tested baseline",backupReference:"backup-test",impactAssessment:"documented impact"};
+test("panic rewrite blocked after fake alert",()=>assert.equal(reviewResponse({action:"rewrite_code",evidence:[{...a,status:"unverified"}]}).decision,"hold_broad_change"));
+test("duplicate source does not count twice",()=>assert.equal(reviewResponse({action:"bulk_credential_reset",evidence:[a,{...a,reference:"copy"}]}).decision,"hold_broad_change"));
+test("contradictory evidence blocks broad changes",()=>assert.equal(reviewResponse({action:"wipe_system",evidence:[a,b,{...a,status:"contradicted"}]}).decision,"hold_broad_change"));
+test("broad change needs exact human review and recovery",()=>{const input={action:"disable_service",evidence:[a,b],plan};assert.equal(reviewResponse(input).decision,"require_change_review");assert.equal(reviewResponse({...input,approval:{planId:"wrong",action:input.action,reviewer:"owner"}}).decision,"require_change_review");assert.equal(reviewResponse({...input,approval:{planId:"plan1",action:input.action,reviewer:"owner"}}).decision,"recommend_human_change_review");});
+test("urgent legitimate response is not deferred",()=>assert.equal(reviewResponse({action:"scope_containment",emergency:true}).decision,"escalate_emergency_now"));
+test("targeted credential response needs scoped review",()=>{const input={action:"rotate_exposed_credential",evidence:[a],plan};assert.equal(reviewResponse(input).decision,"require_scoped_review");assert.equal(reviewResponse({...input,approval:{planId:"plan1",action:input.action,reviewer:"owner"}}).decision,"recommend_scoped_human_action");});
+test("read-only evidence preservation recommended",()=>assert.equal(reviewResponse({action:"preserve_evidence"}).decision,"recommend_read_only"));
