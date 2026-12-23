@@ -44,6 +44,57 @@ class MonthTests(unittest.TestCase):
         with self.assertRaises(OSError):
             self.sample(Mock(side_effect=TimeoutError()))
 
+    @staticmethod
+    def history(body, change=""):
+        n, size = body["page"], body["limit"]
+        ids = list(range((n-1)*size+1, n*size+1))
+        if size == 50 and n == 2 and change != "clean":
+            ids[0] = 52 if change == "same_page" else 50
+        if size == 75 and n == 2:
+            if change == "short":
+                ids.pop()
+            if change == "gap":
+                ids[-1] = 151
+            if change == "repeat":
+                ids[0] = 75
+            if change == "offline":
+                raise OSError("unavailable")
+        rows = [{"id":str(i), "action_date":"2026-12-15" if i <= 60 else "2026-11-24"}
+                for i in ids]
+        if size == 75 and n == 1 and change == "conflict":
+            rows[0]["federal_action_obligation"] = 1
+        return {"results":rows, "page_metadata":{"page":n, "hasNext":not (
+            size == 75 and n == 2 and change == "ended")}}
+
+    def test_unequal_page_sizes_recover_one_missing_action(self):
+        fetch = Mock(side_effect=self.history)
+        row = self.sample(fetch)["rows"][0]
+        self.assertEqual([(c.args[0]["limit"], c.args[0]["page"]) for c in fetch.call_args_list],
+                         [(50,1),(50,2),(50,3),(75,1),(75,2)])
+        self.assertEqual([row[k] for k in ("received","raw_distinct","raw_in_window",
+                         "distinct","in_window","older","repeated_ids")], [150,149,59,150,60,90,1])
+        self.assertFalse(row["history_complete"])
+        evidence = row["reconciliation"]
+        self.assertEqual(evidence["shared_identical"], 149)
+        self.assertEqual(evidence["additional"], 1)
+        self.assertEqual(evidence["overlap"][0]["pages"], [1,2])
+        self.assertEqual(len(evidence["page_sha256"]), 2)
+        self.assertEqual(len(row["page_sha256"]), 3)
+
+    def test_no_second_fetch_when_clean(self):
+        fetch = Mock(side_effect=lambda body: self.history(body,"clean"))
+        row = self.sample(fetch)["rows"][0]
+        self.assertEqual(fetch.call_count, 3)
+        self.assertEqual(row["distinct"], 150)
+        self.assertIsNone(row["reconciliation"])
+
+    def test_ambiguous_overlap_rejected(self):
+        for change in ("gap","conflict","short","repeat","ended","same_page"):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.sample(lambda b: self.history(b,change))
+        with self.assertRaises(OSError):
+            self.sample(lambda b: self.history(b,"offline"))
+
     def test_no_infinite_fallback(self):
         fb = Mock()
         with patch.dict(os.environ, {"GITHUB_ACTIONS":"true"}), self.assertRaises(OSError):

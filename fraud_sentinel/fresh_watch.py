@@ -30,6 +30,52 @@ def get_page(body):
     return transactions.fetch_history(body, opener=fresh_open)
 
 
+def _ordered(records):
+    try:
+        dates = [date.fromisoformat(tx["action_date"]) for tx in records]
+    except (ValueError, TypeError) as exc:
+        raise ValueError("undated pagination evidence") from exc
+    if dates != sorted(dates, reverse=True):
+        raise ValueError("unstable transaction order")
+
+
+def _reconcile(aid, histories, original, repeated, fetch):
+    """Only accept an equal-depth, collision-free strict superset of the first pass."""
+    positions = {tid: [] for tid in repeated}
+    for number, page in enumerate(histories, 1):
+        for tx in page["transactions"]:
+            if tx["transaction_id"] in positions:
+                positions[tx["transaction_id"]].append(number)
+    if any(len(p) != 2 or p[1] != p[0] + 1 for p in positions.values()):
+        raise ValueError("repetition is not confined to adjacent pages")
+    _ordered(tx for page in histories for tx in page["transactions"])
+    alternate, digests = {}, []
+    for number in (1, 2):
+        body = transactions.history_body(aid, 75)
+        body["page"] = number
+        raw = fetch(body)
+        page = transactions.normalize_history(raw, aid, 75)
+        if (raw["page_metadata"].get("page", number) != number
+                or len(page["transactions"]) != 75
+                or page["has_more"] != (number == 1 or histories[-1]["has_more"])):
+            raise ValueError("inconsistent alternate pagination")
+        digests.append(page["response_sha256"])
+        for tx in page["transactions"]:
+            tid = tx["transaction_id"]
+            if tid in alternate:
+                raise ValueError("alternate sample also contains repeats")
+            alternate[tid] = tx
+    _ordered(alternate.values())
+    if not original.keys() < alternate.keys() or any(
+            tx["sha256"] != alternate[tid]["sha256"] for tid, tx in original.items()):
+        raise ValueError("alternate sample omits or changes original records")
+    return alternate, dict(status="adjacent_page_overlap", page_size=75, pages=2,
+                           received=len(alternate), shared_identical=len(original),
+                           additional=len(alternate)-len(original), page_sha256=digests,
+                           overlap=[dict(pages=positions[tid], transaction_id=tid, action_date=original[tid]["action_date"], sha256=original[tid]["sha256"])
+                                    for tid in sorted(repeated)])
+
+
 def live(start, end, search=award_search, fetch=get_page):
     since, until = date.fromisoformat(start), date.fromisoformat(end)
     started = datetime.now(timezone.utc).isoformat()
@@ -72,6 +118,12 @@ def live(start, end, search=award_search, fetch=get_page):
                 distinct[tid] = tx
         if len(distinct) != case["transactions_examined"]:
             raise ValueError("record count mismatch")
+        original_ids = distinct.keys()
+        evidence = None
+        if repeated and len(histories) == 3 and raw_count == 150:
+            if any(p["page_metadata"].get("page", n) != n for n, p in enumerate(pages[aid], 1)):
+                raise ValueError("inconsistent original pagination")
+            distinct, evidence = _reconcile(aid, histories, distinct, repeated, fetch)
         dates = {}
         unknown = 0
         for tid, tx in distinct.items():
@@ -84,6 +136,8 @@ def live(start, end, search=award_search, fetch=get_page):
         in_window = {tid for tid, d in dates.items() if since <= d <= until}
         rows.append(dict(award=aid, pages=len(histories), history_complete=case["history_complete"],
                          received=raw_count, distinct=len(distinct), in_window=len(in_window),
+                         raw_distinct=len(original_ids), raw_in_window=len(original_ids & in_window),
+                         reconciliation=evidence,
                          older=sum(d < since for d in dates.values()),
                          later=sum(d > until for d in dates.values()), undated=unknown,
                          repeated_ids=len(repeated), repeated_in_window=len(repeated & in_window),
