@@ -6,6 +6,9 @@ on:
       - diagnostic/live-sentinel-20261214
     paths:
       - .github/workflows/isolated-live-sentinel-evidence-v2.yml
+      - .github/sentinel-refresh.txt
+      - scripts/retained_attempt.py
+      - tests/test_retained_attempt.py
       - scripts/run_evidence_step.sh
       - scripts/sentinel_live_evidence_diagnostic.py
       - scripts/gods_eye_surface_catalog.py
@@ -54,7 +57,7 @@ jobs:
         if: steps.checkout.outcome == 'success'
         run: |
           set -euo pipefail
-          for suite in public_feeds gods_eye_terrain_diagnostic gods_eye_eonet_retry gods_eye_surface_catalog regional_internet_evidence legacy_internet_retry watch_dawg_utility_aggregate trustworthy_public_review prosper_public_opportunity_diagnostic compare_retained_snapshots; do
+          for suite in public_feeds gods_eye_terrain_diagnostic gods_eye_eonet_retry gods_eye_surface_catalog regional_internet_evidence legacy_internet_retry watch_dawg_utility_aggregate trustworthy_public_review prosper_public_opportunity_diagnostic compare_retained_snapshots retained_attempt; do
             bash scripts/run_evidence_step.sh "tests-$suite" python3 -m unittest discover -s tests -p "test_$suite.py" -v
           done
       - name: Execute standalone Watch-Dawg and validate public coverage
@@ -104,29 +107,7 @@ jobs:
         if: always() && steps.checkout.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          bash scripts/run_evidence_step.sh prior-receipt bash -c '
-            set -euo pipefail
-            prior=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow isolated-live-sentinel-evidence-v2.yml --branch diagnostic/live-sentinel-20261214 --status success --limit 5 --json databaseId,headSha --jq "[.[] | select(.databaseId != ($GITHUB_RUN_ID|tonumber))][0] | [.databaseId,.headSha] | @tsv")
-            read -r prior_id prior_sha <<< "$prior"
-            [[ "$prior_id" =~ ^[0-9]+$ && "$prior_sha" =~ ^[a-f0-9]{40}$ ]]
-            prior_attempt=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$prior_id" --jq ".run_attempt")
-            [[ "$prior_attempt" =~ ^[1-9][0-9]*$ ]]
-            prior_name="sentinel-aggregate-evidence-$prior_id-$prior_attempt"
-            matches=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$prior_id/artifacts?per_page=100" --jq "[.artifacts[] | select(.name == \"$prior_name\")] | length")
-            [[ "$matches" =~ ^[01]$ ]]
-            if [[ "$matches" == 0 ]]; then
-              # Old successful runs retained only a run-scoped artifact. Do not
-              # fall back after a download error on an attempt-scoped artifact.
-              prior_name="sentinel-aggregate-evidence-$prior_id"
-            fi
-            gh run download "$prior_id" --repo "$GITHUB_REPOSITORY" --name "$prior_name" --dir "$RUNNER_TEMP/prior"
-            if [[ "$matches" == 1 ]]; then
-              python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert str(d.get(\"run_attempt\")) == sys.argv[2], \"receipt attempt mismatch\"" "$RUNNER_TEMP/prior/manifest.json" "$prior_attempt"
-            fi
-            python3 scripts/compare_retained_snapshots.py --prior-dir "$RUNNER_TEMP/prior" --prior-run-id "$prior_id" --prior-commit "$prior_sha" --current-watch-dawg "$RUNNER_TEMP/evidence/watch-dawg.json" --output "$RUNNER_TEMP/evidence/snapshot-comparison.json" --verified-prosper-baseline "$RUNNER_TEMP/verified-prosper-baseline.json"
-          '
+        run: bash scripts/run_evidence_step.sh prior-receipt python3 scripts/retained_attempt.py
       - name: Validate current public income opportunity terms
         if: always() && steps.checkout.outcome == 'success'
         run: |
