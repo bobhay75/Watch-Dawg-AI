@@ -467,7 +467,11 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     # Standalone opt-in only. The public runner uses the credential-free export.
-    receipt = collect(datetime.now(timezone.utc), radar_token=os.environ.get("CLOUDFLARE_RADAR_TOKEN"))
+    from scripts.county_internet_context import collect as collect_counties
+    now = datetime.now(timezone.utc)
+    receipt = collect(now, radar_token=os.environ.get("CLOUDFLARE_RADAR_TOKEN"))
+    # Independent delayed context only. Never combine with the public probe sample.
+    receipt["county_test_context"] = collect_counties(now)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(receipt, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     print("REGIONAL_INTERNET_EVIDENCE " + json.dumps({k: receipt[k] for k in ("schema", "retrieved_at_utc", "status", "historical_baseline_available", "independent_regional_probe_sample_available", "coverage_gaps")}, sort_keys=True))

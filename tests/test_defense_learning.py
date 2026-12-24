@@ -111,6 +111,30 @@ class ControlEvidence(unittest.TestCase):
 
 
 class NoticeWindows(unittest.TestCase):
+    def test_repeated_support_and_withdrawal_even_if_notice_feed_is_offline(self):
+        prior = dl.build(NOW-timedelta(hours=1), fetch=None)
+        control = next(row for row in prior["historical"]["drills"] if row["control"] == "access")
+        added = control["cases"].pop()
+        control["repeated"] = False
+        prior["catalog_sha256"] = "a"*64
+        new = dl.build(NOW, fetch=None, prior=prior)
+        change, = new["historical_change"]["changes"]
+        self.assertEqual(change["added_support"], [added])
+        self.assertFalse(change["previously_repeated"])
+        self.assertTrue(change["now_repeated"])
+        self.assertEqual(new["change"]["status"], "no_comparable_prior")
+        prior["generated_at"] = (NOW+timedelta(hours=1)).isoformat()
+        removed, = dl.compare_lessons(prior, new)["changes"]
+        self.assertEqual(removed["withdrawn_support"], [added])
+        self.assertFalse(removed["now_repeated"])
+
+    def test_no_repeated_alerts_or_guessing_on_malformed_history(self):
+        prior = offline(pair(), now=NOW-timedelta(hours=1))
+        current = offline(pair(), prior=prior)
+        self.assertEqual(current["historical_change"]["changes"], [])
+        for bad in [None, {}, current, dict(prior, historical={"drills":[{}]})]:
+            self.assertEqual(dl.compare_lessons(current, bad)["status"], "no_comparable_prior")
+
     def test_query_only_complete_pacific_days_no_sensitive_columns(self):
         # 00:30 UTC is still the preceding local day.
         now = datetime(2026, 12, 25, 0, 30, tzinfo=timezone.utc)

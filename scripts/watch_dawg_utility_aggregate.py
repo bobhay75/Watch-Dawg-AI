@@ -320,6 +320,9 @@ def _row_coop(page, label):
     present = 0
     for line in page.splitlines():
         for match in label_pattern.finditer(line):
+            # "N. Central MO" is its own published label, not a duplicate of Central MO.
+            if label == "Central MO" and re.search(r"\bN[.]\s+$", line[:match.start()], re.I):
+                continue
             present += 1
             number = row_pattern.match(line[match.end():])
             if number:

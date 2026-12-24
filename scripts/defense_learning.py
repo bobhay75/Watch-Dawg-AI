@@ -198,6 +198,44 @@ def comparable_prior(prior, now):
         return False
 
 
+def compare_lessons(report, prior):
+    """Detect new evidence and corrections independently of the filing service."""
+    missing = {"status": "no_comparable_prior"}
+    try:
+        earlier = datetime.fromisoformat(prior["generated_at"])
+        if (prior["schema"] != SCHEMA or earlier.tzinfo is None
+                or earlier >= datetime.fromisoformat(report["generated_at"])
+                or not re.fullmatch("[0-9a-f]{64}", prior["catalog_sha256"])):
+            return missing
+
+        def index(doc):
+            signals = {tag: set() for tag in DRILLS}
+            for row in doc["historical"]["drills"]:
+                tag, cases = row["observed"], row["cases"]
+                if (not isinstance(cases, list) or not cases or signals[tag]
+                        or len(cases) != len(set(cases)) or row["control"] != DRILLS[tag][0]
+                        or not all(re.fullmatch("US-[A-Z]+-[0-9]{8}", key) for key in cases)
+                        or row["repeated"] is not (len(cases) >= 2)):
+                    raise ValueError("invalid history")
+                signals[tag].update(cases)
+            return signals
+
+        old, new = index(prior), index(report)
+    except (KeyError, ValueError, TypeError, AttributeError):
+        return missing
+    changes = []
+    for tag, (control, action) in DRILLS.items():
+        if old[tag] == new[tag]:
+            continue
+        changes.append({"observation": tag, "control": control, "review": action,
+                        "added_support": sorted(new[tag] - old[tag]),
+                        "withdrawn_support": sorted(old[tag] - new[tag]),
+                        "previously_repeated": len(old[tag]) >= 2, "now_repeated": len(new[tag]) >= 2})
+    return {"status": "compared", "prior_generated_at": prior["generated_at"],
+            "catalog_changed": prior["catalog_sha256"] != report["catalog_sha256"],
+            "changes": changes}
+
+
 def build(now, fetch=read_feed, prior=None, evidence=None):
     today = now.astimezone(ZoneInfo("America/Los_Angeles")).date()
     raw_cases = CATALOG.read_bytes()
@@ -229,6 +267,7 @@ def build(now, fetch=read_feed, prior=None, evidence=None):
                                 "aggregate_changed":notice["windows"]!=previous["windows"],
                                 "new_review_categories":sorted(new_keys-old_keys),
                                 "removed_review_categories":sorted(old_keys-new_keys)}
+    report["historical_change"] = compare_lessons(report, prior)
     return report
 
 
@@ -245,9 +284,11 @@ def main():
         # The workflow copies this one prior file only after archive and retained file validation.
         if path.is_file():
             prior=json.loads(path.read_bytes())
-    evidence=json.loads(args.controls.read_bytes()) if args.controls else None
-    if evidence is not None and not args.offline:
+    if args.controls and not args.offline:
         parser.error("--controls requires --offline")
+    evidence=json.loads(args.controls.read_bytes()) if args.controls else None
+    if args.controls and not isinstance(evidence, dict):
+        parser.error("--controls requires a JSON object")
     result=build(datetime.now(timezone.utc),fetch=None if args.offline else read_feed,prior=prior,evidence=evidence)
     args.output.parent.mkdir(parents=True,exist_ok=True)
     args.output.write_text(json.dumps(result,indent=2,sort_keys=True)+"\n")

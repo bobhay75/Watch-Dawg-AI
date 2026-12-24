@@ -297,6 +297,13 @@ class SupplementalUtilityTests(unittest.TestCase):
         self.assertEqual(table["row_coverage"]["original"]["gaps"]["Ozark Electric"], "no_numeric_value_displayed")
         self.assertEqual(table["row_coverage"]["original"]["gaps"]["Webster County"], "not_unambiguously_extracted")
 
+    def test_distinct_central_labels_cannot_borrow_counts(self):
+        text = "Central MO     9      N. Central MO     3"
+        self.assertEqual(utility._row_coop(text, "Central MO")["reported_outage_value"], 9)
+        self.assertEqual(utility._row_coop(text, "N. Central MO")["reported_outage_value"], 3)
+        blank = "Central MO            N. Central MO     3"
+        self.assertEqual(utility._row_coop(blank, "Central MO")["status"], "no_numeric_value_displayed")
+
     def test_duplicate_blank_and_numeric_are_ambiguous(self):
         row = utility._row_coop("Southwest   2\nSouthwest    Other Coop     5", "Southwest")
         self.assertEqual(row, {"status": "ambiguous_duplicate_label"})
