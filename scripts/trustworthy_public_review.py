@@ -17,6 +17,7 @@ import json
 import math
 import os
 from pathlib import Path
+from zoneinfo import ZoneInfo
 import re
 import stat
 from urllib.parse import urlencode, urlsplit, urlunsplit, parse_qsl
@@ -488,6 +489,50 @@ def sema_sections(item, stamp):
     return sections
 
 
+def _utility_context(doc, stamp):
+    """Treat official bulletins and county estimates as separate supporting context."""
+    indexes = {"white_river": "https://www.whiteriver.org/about-us/media-room/news-release-library/",
+               "springfield": "https://www.cityutilities.net/m/NewsFlash?cat=6"}
+    observed = utc(stamp)
+    today = observed.astimezone(ZoneInfo("America/Chicago")).date()
+    counties, bulletins = {}, {}
+
+    def checked(group, key, url, maximum):
+        group_data = doc.get(group)
+        item = group_data.get(key) if isinstance(group_data, dict) else None
+        if (isinstance(item, dict) and item.get("status") == "retrieved" and item.get("url") == url
+                and item.get("final_url") == url and raw_hash(item.get("sha256"))
+                and valid_count(item.get("bytes")) and 0 < item["bytes"] <= maximum):
+            return item
+        return {}
+
+    for key, url in indexes.items():
+        item = checked("direct_provider_bulletins", key, url, 2_000_000)
+        try:
+            latest = date.fromisoformat(item["latest_publication_date"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        count, matches = item.get("dated_bulletins"), item.get("recent_topic_matches")
+        if (valid_count(count) and count > 0 and valid_count(matches) and matches <= count and latest <= today
+                and (not matches or (today - latest).days <= 2)):
+            bulletins[key] = {"url": url, "sha256": item["sha256"], "dated_bulletins": count,
+                              "latest_publication_date": latest.isoformat(), "recent_topic_matches": matches}
+
+    for fips, county in (("29209", "Stone"), ("29213", "Taney")):
+        url = "https://poweroutmap.com/api/v1/outages/counties/" + fips
+        item = checked("county_power_context", fips, url, 64_000)
+        when = utc(item.get("observed_at_utc"))
+        out, total = item.get("customers_out"), item.get("customers")
+        if (item.get("state") == "MO" and item.get("county") == county and item.get("fips") == fips
+                and item.get("source") == "Power Out Map" and item.get("source_url") == "https://poweroutmap.com/"
+                and valid_count(out) and valid_count(total) and 0 < total and out <= total
+                and when and -300 <= (observed - when).total_seconds() <= 5400):
+            counties[fips] = {"url": url, "sha256": item["sha256"], "county": county, "state": "MO",
+                              "observed_at_utc": iso(when), "customers_out": out, "customers": total}
+    return {"direct_utility_collection_performed": False, "provider_bulletin_indexes": bulletins,
+            "county_aggregator_context": counties}
+
+
 def review_utility(doc, now):
     stamp = doc.get("observed_at_utc")
     sources = doc.get("sources")
@@ -514,9 +559,69 @@ def review_utility(doc, now):
         result.append(row(name, kind, "source_documented" if ok else "unavailable_or_incomplete", [url] if source_url(url, name) else [], stamp,
             summary,
             "Operator balancing-area status is not customer outage data; SEMA is a published secondary snapshot, not direct current utility coverage or regional all-clear."))
-    result.append(row("direct_local_utility", "direct_utility_coverage", "unavailable_or_incomplete", [], stamp,
-        {"direct_utility_collection_performed": False}, "No verified documented aggregate machine feed for local direct utility maps; no all-clear."))
+    context = _utility_context(doc, stamp)
+    urls = [v["url"] for k in ("provider_bulletin_indexes", "county_aggregator_context") for v in context[k].values()]
+    result.append(row("direct_local_utility", "direct_utility_coverage", "unavailable_or_incomplete", urls, stamp,
+        context, "Provider headline counts are review leads only. County figures share the statewide aggregator. Neither supplies direct numerical utility coverage."))
     return result
+
+
+def _atlas_review(item, box, stamp, now):
+    """Verify both status queries independently against the intended rectangle."""
+    absent = {"sample_size": None, "threshold_met": False, "receipts": {}}
+    if (not isinstance(item, dict) or item.get("scope_box") != list(box) or item.get("country_filter") != "US"
+            or not isinstance(item.get("sources"), dict)):
+        return absent
+    west, south, east, north = box
+    receipts = {}
+    for status in ("Connected", "Disconnected"):
+        piece = item["sources"].get(status.lower())
+        url = "https://atlas.ripe.net/api/v2/probes/?" + urlencode({
+            "country_code": "US", "is_public": "true", "latitude__gte": south, "latitude__lte": north,
+            "longitude__gte": west, "longitude__lte": east, "status_name": status, "page_size": 1, "fields": "status"})
+        if (not isinstance(piece, dict) or piece.get("url") != url or not raw_hash(piece.get("sha256"))
+                or piece.get("status") != "retrieved" or not valid_count(piece.get("count"))):
+            return absent
+        attempts = piece.get("transport_attempts")
+        if not isinstance(attempts, list) or not 1 <= len(attempts) <= 3 or not isinstance(attempts[-1], dict):
+            return absent
+        last = attempts[-1]
+        started, ended = utc(last.get("started_at")), utc(last.get("finished_at"))
+        if (last.get("status") != "retrieved" or not started or not ended
+                or not utc(stamp) <= started <= ended <= now + timedelta(minutes=5)):
+            return absent
+        receipts[status.lower()] = {"url": url, "sha256": piece["sha256"], "count": piece["count"]}
+    size = sum(v["count"] for v in receipts.values())
+    expected = "retrieved_sample" if size >= 10 else "retrieved_sparse_sample"
+    if (not valid_count(item.get("sample_size")) or item["sample_size"] != size or item.get("status") != expected):
+        return absent
+    return {"sample_size": size, "threshold_met": size >= 10, "receipts": receipts}
+
+
+def _radar_review(item, stamp):
+    """Document only the bounded national catalog. A CSV cannot prove API access."""
+    item = item if isinstance(item, dict) else {}
+    method, auth = item.get("method"), item.get("api_status")
+    url = item.get("url")
+    is_csv = (method == "public_csv" and url == "https://radar.cloudflare.com/charts/InternetOutagesTable/attachment"
+              and auth in ("not_queried_auth_required", "unavailable") and "public_csv_failure" not in item)
+    is_api = (method == "radar_api" and auth == "retrieved" and "radar_api_failure" not in item
+              and url == "https://api.cloudflare.com/client/v4/radar/annotations/outages?location=US&dateRange=7d&limit=100")
+    count, latest = item.get("us_observations_7d"), utc(item.get("latest_us_start_utc"))
+    ok = (item.get("status") == "retrieved" and raw_hash(item.get("sha256")) and item.get("complete_window") is False
+          and (is_csv or is_api) and valid_count(count) and count <= (100 if is_api else 10000)
+          and ((count == 0 and "latest_us_start_utc" in item and item["latest_us_start_utc"] is None)
+               or (count > 0 and latest is not None and 0 <= (utc(stamp) - latest).total_seconds() < 7 * 86400)))
+    summary = {"scope": "US", "complete_window": False,
+               "api_status": auth if ok or auth in ("not_queried_auth_required", "unavailable") else "unavailable",
+               "method": method if ok else None, "us_observations_7d": count if ok else None,
+               "latest_us_start_utc": iso(latest) if ok and latest else None}
+    if ok:
+        summary["sha256"] = item["sha256"]
+    return row("cloudflare_radar_outages", "national_outage_catalog",
+               "bounded_catalog_documented" if ok else "unavailable_or_incomplete",
+               [url] if ok else [], stamp, summary,
+               "US-tagged outage rows only. The window may be partial. No Missouri-specific impact, attribution, or all-clear inferred.")
 
 
 def review_regional_internet(doc, now):
@@ -537,19 +642,14 @@ def review_regional_internet(doc, now):
         result.append(row(name, "regional_provider_historical_baseline", "analysis_receipt_documented" if ok else "unavailable_or_incomplete",
             [url] if source_url(url, "ioda") else [], stamp, {"baseline_window_count": baseline if valid_count(baseline) else None},
             "Lagged matched historical provider signal windows, not incident verification or direct subscriber outage measurement."))
-    for name in ("atlas_ozarks", "atlas_missouri_rect"):
-        item = sources.get(name, {})
-        nested = item.get("sources") if isinstance(item, dict) else None
-        urls = []
-        if isinstance(nested, dict):
-            for key in ("connected", "disconnected"):
-                s = nested.get(key, {})
-                if isinstance(s, dict) and source_url(s.get("url"), "ripe") and raw_hash(s.get("sha256")) and s.get("status") == "retrieved" and valid_count(s.get("count")):
-                    urls.append(s["url"])
-        ok = len(urls) == 2 and item.get("status") == "retrieved_sample" and valid_count(item.get("sample_size")) and item["sample_size"] >= 10
-        result.append(row(name, "regional_probe_status_sample", "source_documented" if ok else "unavailable_or_incomplete", urls, stamp,
-            {"sample_size": item.get("sample_size") if isinstance(item, dict) and valid_count(item.get("sample_size")) else None},
-            "Sparse public approximate-rectangle probe sample; not representative of residents, providers, or local Internet access."))
+    for name, box in (("atlas_ozarks", (-94.0, 36.4, -92.5, 37.5)), ("atlas_missouri_rect", (-95.8, 35.9, -89.0, 40.7))):
+        sample = _atlas_review(sources.get(name), box, stamp, now)
+        urls = [entry["url"] for entry in sample["receipts"].values()]
+        if name == "atlas_ozarks":
+            wider = _atlas_review(sources.get("atlas_ozarks_regional_context"), (-94.55, 35.9, -91.7, 38.0), stamp, now)
+            sample["wider_context"] = {**wider, "scope": "Overlapping cross-border area, excluded from the local sample."}
+        result.append(row(name, "regional_probe_status_sample", "source_documented" if sample["threshold_met"] else "unavailable_or_incomplete",
+            urls, stamp, sample, "Public approximate-rectangle probe status. It is not representative of residents, providers, or local Internet access."))
     cf = sources.get("cloudflare_service_status", {})
     cf = cf if isinstance(cf, dict) else {}
     cf_url = cf.get("url")
@@ -557,11 +657,7 @@ def review_regional_internet(doc, now):
     result.append(row("regional_cloudflare_service_status", "provider_service_status", "source_documented" if cf_ok else "unavailable_or_incomplete",
         [cf_url] if source_url(cf_url, "cloudflare") else [], stamp, {"service_status_received": bool(cf_ok)},
         "Service status does not measure regional connectivity."))
-    radar = sources.get("cloudflare_radar_outages", {})
-    radar_url = radar.get("url") if isinstance(radar, dict) else None
-    result.append(row("cloudflare_radar_outages", "regional_connectivity_feed", "unavailable_or_incomplete",
-        [radar_url] if source_url(radar_url, "radar") else [], stamp, {"auth_required_not_queried": True},
-        "Machine-readable regional outage endpoint not queried: token-required source, no authenticated or paid request."))
+    result.append(_radar_review(sources.get("cloudflare_radar_outages"), stamp))
     return result
 
 

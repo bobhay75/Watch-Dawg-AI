@@ -7,6 +7,10 @@ the repository root with ``python -m scripts.regional_internet_evidence``.
 from __future__ import annotations
 
 import argparse
+import csv
+import io
+import os
+import re
 import errno
 from datetime import datetime, timezone
 import hashlib
@@ -16,7 +20,7 @@ import time
 from pathlib import Path
 from statistics import median
 from urllib.parse import urlencode, urlparse
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 from urllib.error import HTTPError, URLError
 
 from sentinel.public_feeds import IODA_BASE, resolve_ioda_region
@@ -25,9 +29,16 @@ from sentinel.public_feeds import IODA_BASE, resolve_ioda_region
 ATLAS = "https://atlas.ripe.net/api/v2/probes/"
 CF_STATUS = "https://www.cloudflarestatus.com/api/v2/summary.json"
 CF_RADAR = "https://radar.cloudflare.com/outage-center"
+# Linked by https://radar.cloudflare.com/outage-center under Download CSV.
+RADAR_CSV = "https://radar.cloudflare.com/charts/InternetOutagesTable/attachment"
+RADAR_API = "https://api.cloudflare.com/client/v4/radar/annotations/outages?location=US&dateRange=7d&limit=100"
+RADAR_MAX_BYTES = 2_000_000
 HOSTS = frozenset({"atlas.ripe.net", "api.ioda.inetintel.cc.gatech.edu", "www.cloudflarestatus.com"})
 # Broad public Ozarks rectangle; not a residence, site, facility, or political boundary.
 OZARKS_BOX = (-94.0, 36.4, -92.5, 37.5)
+# Fixed cross-border context. Never pool overlapping regions or use this
+# larger rectangle to qualify the original local sample.
+OZARKS_CONTEXT = (-94.55, 35.9, -91.7, 38.0)
 MISSOURI_BOX = (-95.8, 35.9, -89.0, 40.7)
 WINDOW_SEC = 2 * 3600
 LAG_SEC = 3 * 3600  # intentionally allow provider ingestion lag; not a real-time value
@@ -262,7 +273,132 @@ def summarize_ioda(series, windows):
             "limits": "Matched two-hour UTC windows in prior six days; macroscopic provider aggregate, not a direct local or subscriber outage estimate. Comparative change alone does not verify an incident."}
 
 
-def collect(now, fetch=fetch_json):
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        raise ValueError("Radar redirect rejected")
+
+
+def fetch_radar(url, token=None):
+    """Fixed, read-only origins. Never forward credentials to a redirect or CSV."""
+    if url != (RADAR_API if token else RADAR_CSV):
+        raise ValueError("unexpected Radar source")
+    request = Request(url, headers={"User-Agent": "Watch-Dawg public aggregate research",
+                                    "Accept": "application/json" if token else "text/csv"})
+    if token:
+        request.add_unredirected_header("Authorization", "Bearer " + token)
+    with build_opener(_NoRedirect()).open(request, timeout=12) as response:
+        if response.status != 200 or response.geturl() != url:
+            raise ValueError("unexpected Radar response")
+        return response.read(RADAR_MAX_BYTES + 1)
+
+
+def _radar_start(value):
+    # The public table specifies UTC. Accept its offset-free dates only
+    # for the CSV, which contains the published UTC column.
+    if not isinstance(value, str) or not re.match(r"^\d{4}-\d\d-\d\d[T ]\d\d:\d\d", value.strip()):
+        raise ValueError("unsupported outage timestamp")
+    stamp = datetime.fromisoformat(value.strip().removesuffix(" UTC").replace("Z", "+00:00"))
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    return stamp.astimezone(timezone.utc)
+
+
+def _csv_starts(raw, now, diagnostics):
+    rows = csv.reader(io.StringIO(raw.decode("utf-8-sig"), newline=""), strict=True)
+    header = next(rows, [])
+    keys = [re.sub(r"[^a-z0-9]", "", c.lower()).removesuffix("utc") for c in header]
+    if keys:
+        # Describe the public export layout only. Never log cells, HTML, or URLs.
+        diagnostics["csv_header_fields"] = [
+            key if key in {"location", "locations", "country", "countries", "countrycode", "locationcode",
+                           "start", "starttime", "startdate", "started", "startdatetime", "startedat",
+                           "end", "endtime", "enddate", "type", "cause", "outagecause", "outagetype",
+                           "scope", "asn", "asns", "description", "id", "eventtype"} else "other"
+            for key in keys[:24]
+        ]
+
+    def column(options):
+        matches = [i for i, k in enumerate(keys) if k in options]
+        if len(matches) != 1:
+            raise ValueError("unrecognized Radar columns")
+        return matches[0]
+    location = column({"location", "locations", "country", "countries", "locationcode", "countrycode"})
+    start = column({"start", "started", "startdate", "starttime", "startdatetime", "startedat"})
+    if not set(keys).intersection({"cause", "outagecause", "type", "outagetype", "scope", "asn", "asns"}):
+        raise ValueError("unexpected outage table")
+    recent_export_row = False
+    for i, row in enumerate(rows):
+        if i >= 10000 or (row and len(row) != len(keys)):
+            raise ValueError("invalid Radar table")
+        if not row:
+            continue
+        # Do not guess geography from ASNs, provider text, or descriptions.
+        locations = re.split(r"[,;|]", row[location])
+        us = any(loc.strip(' []"').casefold() in {"us", "usa", "united states", "united states of america"}
+                 for loc in locations)
+        value = row[start].strip()
+        if "csv_time_shape" not in diagnostics:
+            diagnostics["csv_time_shape"] = (re.sub("[0-9]", "0", re.sub("[a-zA-Z]", "x", value))
+                                             if re.fullmatch(r"[0-9a-zA-Z ,./:+-]{1,30}", value) else "other")
+        stamp = _radar_start(value)
+        if 0 <= (now - stamp).total_seconds() < 7 * 86400 and row[location].strip():
+            recent_export_row = True
+        if us:
+            yield stamp
+    if not recent_export_row:
+        # Old catalog rows alone cannot establish that the export refreshed.
+        raise ValueError("no recent dated public observation")
+
+
+def _api_starts(raw):
+    payload = json.loads(raw)
+    if payload.get("success") is not True or payload.get("errors"):
+        raise ValueError("unsuccessful Radar response")
+    annotations = payload["result"]["annotations"]
+    if not isinstance(annotations, list) or len(annotations) > 100:
+        raise ValueError("invalid Radar response size")
+    for item in annotations:
+        if (item.get("eventType") != "OUTAGE" or not isinstance(item.get("locations"), list)
+                or "US" not in item["locations"]):
+            raise ValueError("unverified US outage scope")
+        stamp = item["startDate"]
+        if not isinstance(stamp, str) or not re.search(r"(?:Z|[+-]\d\d:\d\d)$", stamp):
+            raise ValueError("missing API timezone")
+        yield _radar_start(stamp)
+
+
+def radar_summary(now, fetch, token=None):
+    """Summarize the provider's published rows. No provider names or claims retained."""
+    result = {"status": "not_queried_auth_required" if not token else "unavailable",
+              "api_status": "not_queried_auth_required" if not token else "unavailable",
+              "url": CF_RADAR, "complete_window": False, "us_observations_7d": None,
+              "latest_us_start_utc": None,
+              "limits": "Observed US-tagged outage rows with starts in the past seven days only. Export and page coverage may be partial. No verified local, subscriber, cause or all-clear inference."}
+    methods = [("public_csv", RADAR_CSV, _csv_starts)]
+    if token:
+        methods.insert(0, ("radar_api", RADAR_API, _api_starts))
+    for method, url, parse in methods:
+        try:
+            raw = fetch(url, token if method == "radar_api" else None)
+            if not isinstance(raw, bytes) or not 0 < len(raw) <= RADAR_MAX_BYTES:
+                raise ValueError("invalid Radar size")
+            iterator = parse(raw, now, result) if method == "public_csv" else parse(raw)
+            starts = [stamp for stamp in iterator if 0 <= (now - stamp).total_seconds() < 7 * 86400]
+        except Exception as exc:
+            # Never retain an HTTP error body, raw exception, token, or input rows.
+            result[method + "_failure"] = type(exc).__name__
+            if isinstance(exc, HTTPError):
+                result[method + "_http_status"] = exc.code
+            continue
+        if method == "radar_api":
+            result["api_status"] = "retrieved"
+        result.update(status="retrieved", method=method, url=url, sha256=hashlib.sha256(raw).hexdigest(),
+                      us_observations_7d=len(starts), latest_us_start_utc=max(starts).isoformat() if starts else None)
+        break
+    return result
+
+
+def collect(now, fetch=fetch_json, *, radar_fetch=fetch_radar, radar_token=None):
     sources = {}
     try:
         metadata_digests = {}
@@ -296,6 +432,9 @@ def collect(now, fetch=fetch_json):
             sources["ioda_" + datasource] = {"status": "unavailable", "error": "regional metadata not established"}
     sources["atlas_ozarks"] = atlas_summary(OZARKS_BOX, fetch)
     sources["atlas_missouri_rect"] = atlas_summary(MISSOURI_BOX, fetch)
+    context = atlas_summary(OZARKS_CONTEXT, fetch)
+    context["limits"] += " Wider cross-border Ozarks and surrounding areas only. Overlaps both rectangles and cannot replace the local sample."
+    sources["atlas_ozarks_regional_context"] = context
     try:
         payload, digest = fetch(CF_STATUS)
         status, page, incidents = payload.get("status"), payload.get("page"), payload.get("incidents")
@@ -311,8 +450,7 @@ def collect(now, fetch=fetch_json):
     except Exception as exc:
         sources["cloudflare_service_status"] = {"status": "unavailable", "url": CF_STATUS,
                                                "error": f"{type(exc).__name__}: {str(exc)[:240]}"}
-    sources["cloudflare_radar_outages"] = {"status": "not_queried_auth_required", "url": CF_RADAR,
-                                         "limits": "Radar's documented machine-readable outage endpoint requires an API authorization token. No paid or authenticated API requested; service-status data above is distinct."}
+    sources["cloudflare_radar_outages"] = radar_summary(now, radar_fetch, radar_token)
     gaps = [name for name, source in sources.items() if source["status"] in ("unavailable", "incomplete", "incomplete_baseline", "retrieved_sparse_sample", "not_queried_auth_required")]
     ioda_current = all(sources[k]["status"] == "comparison_available" for k in ("ioda_bgp", "ioda_ping-slash24"))
     atlas_current = any(sources[k]["status"] == "retrieved_sample" for k in ("atlas_ozarks", "atlas_missouri_rect"))
@@ -328,7 +466,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
-    receipt = collect(datetime.now(timezone.utc))
+    # Standalone opt-in only. The public runner uses the credential-free export.
+    receipt = collect(datetime.now(timezone.utc), radar_token=os.environ.get("CLOUDFLARE_RADAR_TOKEN"))
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(receipt, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     print("REGIONAL_INTERNET_EVIDENCE " + json.dumps({k: receipt[k] for k in ("schema", "retrieved_at_utc", "status", "historical_baseline_available", "independent_regional_probe_sample_available", "coverage_gaps")}, sort_keys=True))

@@ -1,5 +1,7 @@
 import importlib.util
 import io
+import json
+import hashlib
 from datetime import datetime, timezone
 from pathlib import Path
 import subprocess
@@ -267,6 +269,111 @@ class UtilityAggregateTests(unittest.TestCase):
 
     def test_no_unapproved_url(self):
         for url in ("http://spp.org/", "https://example.com/", "https://www.spp.org:8443/"):
+            with self.assertRaises(ValueError):
+                utility.fetch(url, 100, "text/html")
+
+
+class SupplementalUtilityTests(unittest.TestCase):
+    now = datetime(2026, 12, 17, 8, tzinfo=timezone.utc)
+    white = b'<a href="/press_release/restore-services/"><time>December 16, 2026</time> Storm restoration update</a>'
+    springfield = (b'<h3><a href="/m/NewsFlash/Home/Detail/812">Outage information</a></h3>'
+                   b'<p>Contact information omitted.</p>City Utilities News Release <span>Posted on December 15, 2026</span>')
+
+    def payload(self, **kwargs):
+        data = {"name": "Stone County", "fips": "29209", "state": "MO", "customers_out": 0, "customers": 1414}
+        stamp = kwargs.pop("stamp", "2026-12-17T07:55:00.000Z")
+        data.update(kwargs)
+        return json.dumps({"data": data, "meta": {"source": "Power Out Map", "updated": stamp}}).encode()
+
+    def test_sema_row_coverage_distinguishes_numeric_blank_and_absent(self):
+        brief = SEMA_TEXT.replace("Other Coop", "Cuivre River").replace("Webster County                   2", "Barton County                   0")
+        table = utility.parse_sema(brief, self.now)["cooperatives"]
+        self.assertEqual(table["additional_aggregates"]["Cuivre River"]["reported_outage_value"], 77)
+        self.assertEqual(table["additional_aggregates"]["Barton County"]["reported_outage_value"], 0)
+        self.assertEqual(table["row_coverage"]["original"]["requested"], 6)
+        self.assertEqual(table["row_coverage"]["original"]["numeric"], 3)
+        self.assertEqual(table["row_coverage"]["statewide"]["requested"], 40)
+        self.assertEqual(table["row_coverage"]["statewide"]["numeric"], 5)
+        self.assertEqual(table["row_coverage"]["original"]["gaps"]["Ozark Electric"], "no_numeric_value_displayed")
+        self.assertEqual(table["row_coverage"]["original"]["gaps"]["Webster County"], "not_unambiguously_extracted")
+
+    def test_duplicate_blank_and_numeric_are_ambiguous(self):
+        row = utility._row_coop("Southwest   2\nSouthwest    Other Coop     5", "Southwest")
+        self.assertEqual(row, {"status": "ambiguous_duplicate_label"})
+
+    def test_sema_state_context_does_not_fill_local_gaps(self):
+        brief = SEMA_TEXT.replace("System                   Customers", "Ameren   1,000,000    12    15\nSystem                   Customers")
+        table = utility.parse_sema(brief, self.now)["systems"]
+        self.assertEqual(table["additional_aggregates"]["Ameren"]["customers_affected"], 15)
+        self.assertEqual(table["row_coverage"]["statewide"]["requested"], 5)
+        self.assertEqual(table["row_coverage"]["statewide"]["numeric"], 3)
+        self.assertEqual(table["row_coverage"]["original"]["numeric"], 2)
+
+    def test_only_official_dated_notices_without_transcribing_content(self):
+        for provider, raw in (("white_river", self.white), ("springfield", self.springfield)):
+            report = utility.bulletin_summary(provider, raw + raw, self.now)
+            self.assertEqual(report["dated_bulletins"], 1)
+            self.assertEqual(report["recent_topic_matches"], 1)
+            self.assertNotIn("Storm restoration", str(report))
+            self.assertNotIn("Contact information", str(report))
+            self.assertNotIn("customers_out", report)
+        old = utility.bulletin_summary("white_river", self.white.replace(b"December", b"October"), self.now)
+        self.assertEqual(old["recent_topic_matches"], 0)
+
+    def test_reject_undated_spoof_and_future_notices(self):
+        for raw in (self.white.replace(b"/press_release", b"https://bad.example/press_release"),
+                    self.white.replace(b"December 16, 2026", b"unavailable"),
+                    self.white.replace(b"December 16, 2026", b"December 18, 2026")):
+            with self.assertRaises(ValueError):
+                utility.bulletin_summary("white_river", raw, self.now)
+        with self.assertRaises(ValueError):
+            utility.bulletin_summary("springfield", self.springfield.replace(b"Posted on", b"Some date"), self.now)
+
+    def test_county_floor_qualified_and_zero_preserved(self):
+        value = utility.county_summary("29209", self.payload(), self.now)
+        self.assertEqual(value["customers_out"], 0)
+        self.assertEqual(value["source_url"], "https://poweroutmap.com/")
+        self.assertIn("Unofficial", value["limits"])
+
+    def test_reject_bad_fips_numbers_and_timestamps(self):
+        for kwargs in ({"fips": "29213"}, {"name":"Other County"}, {"state":"AR"},
+                       {"stamp":"2026-12-17T05:00:00Z"}, {"stamp":"2026-12-17T08:55:00Z"},
+                       {"stamp":"2026-12-17T08:00:00"}, {"customers_out": True}, {"customers_out": 1415},
+                       {"customers": 0}, {"customers_out": -1}):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                utility.county_summary("29209", self.payload(**kwargs), self.now)
+
+    def test_supplemental_isolation_and_scope(self):
+        def fake(url, *_args):
+            if url == utility.SPP_URL:
+                return SPP_HTML.encode(), {}
+            if url == utility.SEMA_URL:
+                return b"%PDF-", {}
+            if url == utility.BULLETIN_URLS["white_river"]:
+                raw = self.white
+            elif url == utility.COUNTY_API + "29209":
+                raw = self.payload()
+            else:
+                raise OSError("irrelevant diagnostic details")
+            return raw, {"final_url": url, "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw)}
+        data = utility.collect(self.now, get=fake, to_text=lambda _: SEMA_TEXT)
+        self.assertEqual(data["direct_provider_bulletins"]["white_river"]["status"], "retrieved")
+        self.assertEqual(data["direct_provider_bulletins"]["springfield"]["status"], "unavailable")
+        self.assertEqual(data["county_power_context"]["29209"]["status"], "retrieved")
+        self.assertEqual(data["county_power_context"]["29213"]["status"], "unavailable")
+        self.assertNotIn("irrelevant diagnostic details", str(data))
+        self.assertEqual(data["direct_utility_coverage"]["status"], "not_performed")
+        self.assertEqual(data["status"], "incomplete")
+
+    def test_supplemental_mismatched_receipt_cannot_pass(self):
+        def fake(url, *_args):
+            return self.white, {"final_url": url, "sha256": "wrong", "bytes": len(self.white)}
+        result = utility.supplemental(self.now, fake, utility.BULLETIN_URLS, utility.bulletin_summary, "text/html")
+        self.assertEqual(result["white_river"]["status"], "unavailable")
+        self.assertNotIn("dated_bulletins", result["white_river"])
+
+    def test_reject_map_and_other_paths_on_approved_hosts(self):
+        for url in (utility.WRVEC_PUBLIC_URL, utility.SPRINGFIELD_PUBLIC_URL, utility.COUNTY_API + "00000"):
             with self.assertRaises(ValueError):
                 utility.fetch(url, 100, "text/html")
 

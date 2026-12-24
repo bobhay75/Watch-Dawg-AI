@@ -1,7 +1,8 @@
 """Public aggregate-only Missouri/Ozarks electric reliability evidence.
 
 This diagnostic reads an operator-published current-status page and an official
-statewide daily brief. It does not read infrastructure maps, customer addresses,
+statewide daily brief. Supplemental checks use direct utility news indexes and
+Power Out Map county totals. It does not read infrastructure maps, customer addresses,
 facility lists, account portals, or undocumented map endpoints.
 """
 from __future__ import annotations
@@ -17,7 +18,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from zoneinfo import ZoneInfo
 
@@ -27,13 +28,30 @@ SEMA_URL = "https://sema.dps.mo.gov/newspubs/docs/dailybriefs.pdf"
 WRVEC_PUBLIC_URL = "https://www.whiteriver.org/outages/"
 AMEC_PUBLIC_URL = "https://outages.amec.org/outages/maps?embedded"
 SPRINGFIELD_PUBLIC_URL = "https://www.cityutilities.net/outagemap"
+BULLETIN_URLS = {
+    "white_river": "https://www.whiteriver.org/about-us/media-room/news-release-library/",
+    "springfield": "https://www.cityutilities.net/m/NewsFlash?cat=6",
+}
+# https://poweroutmap.com/api/ and Census county FIPS. No map layers.
+COUNTIES = {"29209": "Stone", "29213": "Taney"}
+COUNTY_API = "https://poweroutmap.com/api/v1/outages/counties/"
+SUPPLEMENTAL_URLS = set(BULLETIN_URLS.values()) | {COUNTY_API + fips for fips in COUNTIES}
 MAX_HTML_BYTES = 2_000_000
 MAX_PDF_BYTES = 24_000_000
 MAX_PDF_TEXT = 4_000_000
 SNAPSHOT_MAX_AGE_HOURS = 36
 LOCAL_TZ = ZoneInfo("America/Chicago")
 COOPS = ("White River Valley", "Ozark Electric", "Southwest", "Barry County", "Webster County", "New-Mac Electric")
+OTHER_COOPS = (
+    "Atchison-Holt", "Barton County", "Black River", "Boone County", "Callaway County",
+    "Central MO", "Citizens", "Co-Mo", "Consolidated", "Crawford Electric", "Cuivre River",
+    "Farmers’ Electric", "Gascosage", "Grundy County", "Howard County", "Howell-Oregon",
+    "Intercounty", "Laclede Electric", "Lewis County", "Macon", "Missouri Rural", "N. Central MO",
+    "Osage Valley", "Ozark Border", "Pemiscot-Dunklin", "Platte-Clay", "Ralls County",
+    "Sac Osage", "Se-Ma-No", "SEMO", "Three Rivers", "Tri County", "United", "West Central",
+)
 SYSTEMS = ("City of Springfield", "Liberty Utilities")
+OTHER_SYSTEMS = ("Ameren", "City of Columbia", "Greater KCMO Energy")
 _SPACE = re.compile(r"\s+")
 _INTEGER = r"(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)"
 _DATE_TIME = re.compile(
@@ -63,7 +81,8 @@ class _SameHostRedirect(HTTPRedirectHandler):
         self.remaining = 2
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if self.remaining <= 0 or not _is_https_host(newurl, self.host):
+        if (self.remaining <= 0 or not _is_https_host(newurl, self.host)
+                or (self.host not in {"www.spp.org", "sema.dps.mo.gov"} and newurl not in SUPPLEMENTAL_URLS)):
             raise ValueError("refused redirect outside the source host or bound")
         self.remaining -= 1
         return super().redirect_request(req, fp, code, msg, headers, newurl)
@@ -72,14 +91,14 @@ class _SameHostRedirect(HTTPRedirectHandler):
 def fetch(url, limit, expected_content):
     """Single bounded public GET, never following a cross-host redirect."""
     host = urlparse(url).hostname
-    if host not in {"www.spp.org", "sema.dps.mo.gov"} or not _is_https_host(url, host):
+    if url not in {SPP_URL, SEMA_URL} | SUPPLEMENTAL_URLS or not _is_https_host(url, host):
         raise ValueError("unapproved source URL")
     opener = build_opener(_SameHostRedirect(host))
     request = Request(url, headers={
         "User-Agent": "Watch-Dawg public aggregate evidence research",
         "Accept": expected_content,
     })
-    with opener.open(request, timeout=20) as response:
+    with opener.open(request, timeout=8 if url in SUPPLEMENTAL_URLS else 20) as response:
         actual_type = response.headers.get_content_type()
         if actual_type != expected_content:
             raise ValueError("unexpected content type: " + actual_type)
@@ -266,6 +285,9 @@ def _row_system_plain(page, label):
     sources = {
         "City of Springfield": "https://outagemap.cityutilities.net/",
         "Liberty Utilities": "https://libertyutilities.com/",
+        "Ameren": "https://outagemap.ameren.com/",
+        "City of Columbia": "https://como.gov/utilities/electric/power-restoration/",
+        "Greater KCMO Energy": "https://outagemap.evergy.com/",
     }
     source = sources.get(label)
     if not source:
@@ -295,13 +317,15 @@ def _row_coop(page, label):
     label_pattern = re.compile(r"(?<![A-Za-z\-])" + re.escape(label) + r"(?![A-Za-z\-])", re.IGNORECASE)
     row_pattern = re.compile(r"^[ \t]{2,}(" + _INTEGER + r")(?=[ \t]{2,}|\s*$)")
     values = set()
-    present = False
+    present = 0
     for line in page.splitlines():
         for match in label_pattern.finditer(line):
-            present = True
+            present += 1
             number = row_pattern.match(line[match.end():])
             if number:
                 values.add(_numeric(number[1]))
+    if present > 1 and len(values) <= 1:
+        return {"status": "ambiguous_duplicate_label"}
     if len(values) == 1:
         return {"status": "aggregate_retrieved", "reported_outage_value": next(iter(values))}
     if len(values) > 1:
@@ -353,16 +377,140 @@ def parse_sema(text, now, *, fallback_text=None):
                 stamp_page = plain
             receipt = _date_receipt(stamp_page, now)
             receipt["timestamp_extraction"] = "layout" if stamp_page is page else "plain_same_titled_page"
-            rows = {label: reader(page, label) for label in labels}
+            extras = OTHER_SYSTEMS if key == "systems" else OTHER_COOPS
+            rows = {label: reader(page, label) for label in labels + extras}
             if key == "systems" and plain is not None and _timestamps(plain) == {_timestamp(stamp_page)}:
                 for label, row in rows.items():
                     if row["status"] == "not_unambiguously_extracted":
                         candidate = _row_system_plain(plain, label)
                         if candidate["status"] == "aggregate_retrieved":
                             rows[label] = candidate
-            result[key] = {**receipt, "status": "published_snapshot", "aggregates": rows}
+            # Expanded state context cannot change the original Ozarks denominator.
+            def coverage(names):
+                gaps = {name: rows[name]["status"] for name in names if rows[name]["status"] != "aggregate_retrieved"}
+                return {"requested": len(names), "numeric": len(names) - len(gaps), "gaps": gaps}
+            result[key] = {**receipt, "status": "published_snapshot",
+                           "aggregates": {name: rows[name] for name in labels},
+                           "additional_aggregates": {name: rows[name] for name in extras},
+                           "row_coverage": {"original": coverage(labels), "statewide": coverage(labels + extras)}}
         except ValueError as exc:
             result[key] = {"status": "unavailable", "reason": str(exc)}
+    return result
+
+
+
+class _Bulletins(HTMLParser):
+    """Read only dated releases from two official indexes. Never follow the links."""
+    def __init__(self, provider):
+        super().__init__(convert_charrefs=True)
+        self.provider = provider
+        self.base = BULLETIN_URLS[provider]
+        self.anchor = None
+        self.parts = []
+        self.rows = []
+        self.pending = None
+        self.context = ""
+
+    def handle_starttag(self, tag, attrs):
+        if tag != "a":
+            return
+        href = dict(attrs).get("href")
+        if not href or len(href) > 512:
+            return
+        linked = urljoin(self.base, href)
+        url = urlparse(linked)
+        pattern = (r"/press_release/[a-z0-9-]+/?" if self.provider == "white_river"
+                   else r"/m/newsflash/home/detail/[0-9]+/?")
+        if (_is_https_host(linked, urlparse(self.base).hostname) and not url.query and not url.fragment
+                and re.fullmatch(pattern, url.path, re.I)):
+            self.anchor = linked
+            self.parts = []
+            self.pending = None
+
+    def handle_data(self, data):
+        if self.anchor is not None:
+            self.parts.append(data)
+        elif self.pending:
+            self.context = (self.context + " " + data)[-180:]
+            posted = re.search(r"City Utilities News Release\s+Posted on\s+([A-Za-z]+ \d{1,2}, \d{4})\b",
+                               _clean(self.context), re.I)
+            if posted:
+                self.rows.append((self.pending[0], posted[1], self.pending[1]))
+                self.pending = None
+
+    def handle_endtag(self, tag):
+        if tag != "a" or self.anchor is None:
+            return
+        title = _clean(" ".join(self.parts))
+        if self.provider == "white_river":
+            dated = re.fullmatch(r"([A-Za-z]+ \d{1,2}, \d{4}) (.{1,400})", title)
+            if dated:
+                self.rows.append((self.anchor, dated[1], dated[2]))
+        elif 0 < len(title) <= 400:
+            self.pending = (self.anchor, title)
+            self.context = ""
+        self.anchor = None
+        self.parts = []
+
+
+def bulletin_summary(provider, raw, now):
+    parser = _Bulletins(provider)
+    parser.feed(raw.decode("utf-8"))
+    parser.close()
+    today = now.astimezone(LOCAL_TZ).date()
+    dates, matches = {}, []
+    for link, label, title in parser.rows:
+        published = datetime.strptime(label, "%B %d, %Y").date()
+        if published > today or (link in dates and dates[link] != published):
+            raise ValueError("conflicting or future publication date")
+        if link in dates:
+            continue
+        dates[link] = published
+        if (today - published).days <= 2 and re.search(
+                r"\b(outages?|restor(?:e|ed|ation)|interruptions?|blackouts?|storm|scams?|fraud|cybersecurity)\b",
+                title, re.I):
+            matches.append({"published_date_ct": str(published), "url_sha256": hashlib.sha256(link.encode()).hexdigest()})
+    if not dates:
+        raise ValueError("no verified dated provider headlines")
+    return {"status": "retrieved", "dated_bulletins": len(dates), "latest_publication_date": str(max(dates.values())),
+            "recent_topic_matches": len(matches), "review_only": matches[:8],
+            "limits": "Provider index sample. Date is publication day in Central time. Headline matches are for review only. No incident or outage count inferred."}
+
+
+def county_summary(fips, raw, now):
+    payload = json.loads(raw)
+    data, meta = payload["data"], payload["meta"]
+    if ("error" in payload or meta.get("source") != "Power Out Map" or data["state"] != "MO"
+            or data["fips"] != fips or data["name"] not in {COUNTIES[fips], COUNTIES[fips] + " County"}):
+        raise ValueError("county or provider mismatch")
+    observed = datetime.fromisoformat(meta["updated"].replace("Z", "+00:00"))
+    if observed.tzinfo is None or not -300 <= (now - observed).total_seconds() <= 5400:
+        raise ValueError("stale, future or undated county data")
+    out, total = data["customers_out"], data["customers"]
+    if type(out) is not int or type(total) is not int or not (0 <= out <= total and total > 0):
+        raise ValueError("invalid county figures")
+    return {"status": "retrieved", "county": COUNTIES[fips], "state": "MO", "fips": fips,
+            "observed_at_utc": observed.astimezone(timezone.utc).isoformat(),
+            "customers_out": out, "customers": total, "source": "Power Out Map", "source_url": "https://poweroutmap.com/",
+            "limits": "Unofficial reporting floor. Same provider as statewide Watch-Dawg, not independent confirmation or a direct utility count."}
+
+
+def supplemental(now, get, urls, parser, mime):
+    result = {}
+    for key, url in urls.items():
+        row = {"url": url, "status": "unavailable"}
+        try:
+            raw, receipt = get(url, MAX_HTML_BYTES if mime == "text/html" else 64_000, mime)
+            if (receipt.get("final_url") != url or receipt.get("bytes") != len(raw)
+                    or receipt.get("sha256") != hashlib.sha256(raw).hexdigest()):
+                raise ValueError("source receipt mismatch")
+            row.update(receipt)
+            row.update(parser(key, raw, now))
+        except Exception as exc:
+            # Exclude arbitrary response text or exception messages from public output.
+            row["error_type"] = type(exc).__name__
+            row["reason"] = "validation failed" if "sha256" in row else "retrieval failed"
+        result[key] = row
     return result
 
 
@@ -396,7 +544,7 @@ def collect(now, get=fetch, to_text=_pdf_to_text, to_plain_text=None):
             tables = parse_sema(extracted, now)
             needs_fallback = any(
                 table.get("reason") == "daily brief page lacks an unambiguous conditions timestamp"
-                or (name == "systems" and any(row["status"] == "not_unambiguously_extracted" for row in table.get("aggregates", {}).values()))
+                or (name == "systems" and any(row["status"] == "not_unambiguously_extracted" for row in {**table.get("aggregates", {}), **table.get("additional_aggregates", {})}.values()))
                 for name, table in tables.items()
             )
             fallback_receipt = {}
@@ -441,6 +589,8 @@ def collect(now, get=fetch, to_text=_pdf_to_text, to_plain_text=None):
         "status": "unavailable" if source_execution_status == "unavailable" else "incomplete",
         "source_execution_status": source_execution_status,
         "sources": sources,
+        "direct_provider_bulletins": supplemental(now, get, BULLETIN_URLS, bulletin_summary, "text/html"),
+        "county_power_context": supplemental(now, get, {k: COUNTY_API + k for k in COUNTIES}, county_summary, "application/json"),
         "direct_utility_coverage": {
             "status": "not_performed",
             "official_public_maps": {

@@ -79,6 +79,10 @@ def extract(raw, directory, selection):
             or result["status"] != "verified" or not {"watch-dawg.json", "prosper.json"} <= verified.keys()):
         raise ValueError("prior attempt or retained hashes did not verify")
 
+    if manifest.get("actual_process_exit_codes", {}).get("defense-learning") == 0:
+        return verified.get("defense-learning.json")
+    return None
+
 
 def main():
     root = Path(os.environ["RUNNER_TEMP"])
@@ -108,9 +112,14 @@ def main():
         item, run, attempt, sha = selection
         if not 0 < item["size_in_bytes"] <= MAX_ARCHIVE or type(item["id"]) is not int:
             raise ValueError("invalid prior archive metadata")
-        extract(github(f"actions/artifacts/{item['id']}/zip"), prior, selection)
+        learning = extract(github(f"actions/artifacts/{item['id']}/zip"), prior, selection)
         result = compare(prior, run, sha, evidence / "watch-dawg.json", baseline)
         result.update(prior_run_attempt=attempt, prior_artifact_id=item["id"], prior_archive_digest=item["digest"])
+        if learning is not None:
+            validated = root / "verified-learning"
+            validated.mkdir()
+            with (validated / "defense-learning.json").open("xb") as handle:
+                handle.write(learning)
     output.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
     print("RETAINED_SNAPSHOT_COMPARISON", json.dumps(result, sort_keys=True))
 

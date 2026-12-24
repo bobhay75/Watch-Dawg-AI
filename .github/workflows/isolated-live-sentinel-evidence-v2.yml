@@ -7,6 +7,9 @@ on:
     paths:
       - .github/workflows/isolated-live-sentinel-evidence-v2.yml
       - .github/sentinel-refresh.txt
+      - scripts/defense_learning.py
+      - evidence/defense_cases.json
+      - tests/test_defense_learning.py
       - scripts/retained_attempt.py
       - tests/test_retained_attempt.py
       - scripts/run_evidence_step.sh
@@ -57,7 +60,7 @@ jobs:
         if: steps.checkout.outcome == 'success'
         run: |
           set -euo pipefail
-          for suite in public_feeds gods_eye_terrain_diagnostic gods_eye_eonet_retry gods_eye_surface_catalog regional_internet_evidence legacy_internet_retry watch_dawg_utility_aggregate trustworthy_public_review prosper_public_opportunity_diagnostic compare_retained_snapshots retained_attempt; do
+          for suite in public_feeds gods_eye_terrain_diagnostic gods_eye_eonet_retry gods_eye_surface_catalog regional_internet_evidence legacy_internet_retry watch_dawg_utility_aggregate trustworthy_public_review prosper_public_opportunity_diagnostic compare_retained_snapshots retained_attempt defense_learning; do
             bash scripts/run_evidence_step.sh "tests-$suite" python3 -m unittest discover -s tests -p "test_$suite.py" -v
           done
       - name: Execute standalone Watch-Dawg and validate public coverage
@@ -104,10 +107,19 @@ jobs:
         if: always() && steps.checkout.outcome == 'success'
         run: bash scripts/run_evidence_step.sh utility python3 scripts/watch_dawg_utility_aggregate.py --output "$RUNNER_TEMP/evidence/utility_aggregate.json"
       - name: Retrieve and verify last completed retained diagnostic receipts
+        id: previous
         if: always() && steps.checkout.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/run_evidence_step.sh prior-receipt python3 scripts/retained_attempt.py
+      - name: Review public cyber disclosures and rehearse defensive checks
+        if: always() && steps.checkout.outcome == 'success'
+        run: |
+          args=()
+          if [[ -f "$RUNNER_TEMP/verified-learning/defense-learning.json" && "${{ steps.previous.outcome }}" == success ]]; then
+            args+=(--prior-dir "$RUNNER_TEMP/verified-learning")
+          fi
+          bash scripts/run_evidence_step.sh defense-learning python3 scripts/defense_learning.py --output "$RUNNER_TEMP/evidence/defense-learning.json" "${args[@]}"
       - name: Validate current public income opportunity terms
         if: always() && steps.checkout.outcome == 'success'
         run: |
@@ -156,7 +168,7 @@ jobs:
           safe = root / 'aggregate-receipts'
           safe.mkdir(exist_ok=True)
           files, coverage = {}, {}
-          names = ('watch-dawg.json','internet.json','regional-internet.json','utility_aggregate.json','prosper.json','snapshot-comparison.json','eonet_transport.json','satellite_pixel.json','surface_catalog.json','terrain.json','trustworthy.json','diagnostic_failure_satellite.json','diagnostic_failure_internet.json','goes-prior.svg','goes-latest.svg','goes-change.svg','exit-codes.tsv')
+          names = ('defense-learning.json','watch-dawg.json','internet.json','regional-internet.json','utility_aggregate.json','prosper.json','snapshot-comparison.json','eonet_transport.json','satellite_pixel.json','surface_catalog.json','terrain.json','trustworthy.json','diagnostic_failure_satellite.json','diagnostic_failure_internet.json','goes-prior.svg','goes-latest.svg','goes-change.svg','exit-codes.tsv')
           for name in names:
               path = evidence / name
               if not path.is_file():

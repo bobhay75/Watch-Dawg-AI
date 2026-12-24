@@ -1,4 +1,7 @@
 import importlib.util
+import hashlib
+import json
+from urllib.error import HTTPError
 from datetime import datetime, timezone
 from pathlib import Path
 import unittest
@@ -112,7 +115,7 @@ class RegionalInternetTests(unittest.TestCase):
             if url == regional.CF_STATUS:
                 return {"status": {"indicator": "none"}, "page": {"updated_at": "2026-12-17T07:00:00Z"}, "incidents": []}, HASH
             self.fail("unexpected URL")
-        result = regional.collect(NOW, fetch)
+        result = regional.collect(NOW, fetch, radar_fetch=lambda *_: b'')
         self.assertFalse(result["historical_baseline_available"])
         self.assertTrue(result["independent_regional_probe_sample_available"])
         self.assertIn("ioda_scope", result["coverage_gaps"])
@@ -132,12 +135,114 @@ class RegionalInternetTests(unittest.TestCase):
                 count = 20 if name == "Connected" else 1
                 return {"count": count, "results": [{"status": {"name": name}}]}, HASH
             return {"status": {"indicator": "none"}, "page": {"updated_at": "2026-12-17T07:00:00Z"}, "incidents": []}, HASH
-        result = regional.collect(NOW, fetch)
+        result = regional.collect(NOW, fetch, radar_fetch=lambda *_: b'')
         self.assertTrue(result["historical_baseline_available"])
         self.assertTrue(result["independent_regional_probe_sample_available"])
         self.assertEqual(result["sources"]["ioda_ping-slash24"]["recent_change_percent"], -15)
         self.assertEqual(result["sources"]["ioda_bgp"]["sha256"], HASH)
         self.assertEqual(result["sources"]["atlas_ozarks"]["sample_size"], 21)
+
+
+    def test_overlapping_context_never_rescues_local_or_existing_probe_gate(self):
+        def fetch(url):
+            if regional.ATLAS not in url:
+                raise OSError("offline")
+            query = parse_qs(urlparse(url).query)
+            name = query["status_name"][0]
+            wide = query["longitude__gte"] == ["-94.55"]
+            count = (12 if wide else 4) if name == "Connected" else 1
+            return {"count": count, "results": [{"status": {"name": name}}]}, HASH
+        result = regional.collect(NOW, fetch, radar_fetch=lambda *_: b"")
+        wider = result["sources"]["atlas_ozarks_regional_context"]
+        local = result["sources"]["atlas_ozarks"]
+        self.assertEqual(wider["status"], "retrieved_sample")
+        self.assertEqual(wider["sample_size"], 13)
+        self.assertEqual(wider["sources"]["connected"]["sha256"], HASH)
+        self.assertEqual(wider["scope_box"], list(regional.OZARKS_CONTEXT))
+        self.assertIn("Overlaps", wider["limits"])
+        self.assertFalse(result["independent_regional_probe_sample_available"])
+        self.assertEqual(local["sample_size"], 5)
+        self.assertIn("atlas_ozarks", result["coverage_gaps"])
+        self.assertIsNone(local["disconnected_sample_percent"])
+
+
+class RadarOutagesTests(unittest.TestCase):
+    CSV = (b"Location,Start time (UTC),Scope,Type\r\n"
+           b"US,2026-12-16 13:30,example,Regional\r\n"
+           b"United States,2026-12-16T15:30:00+01:00,example,Regional\r\n"
+           b"CA,2026-12-16 13:30,US,Regional\r\n"
+           b"US,2026-11-16 13:30,example,Regional\r\n"
+           b"US,2026-12-18 13:30,example,Regional\r\n")
+
+    def test_national_csv_is_a_bounded_observation_only(self):
+        requests = []
+        def fetch(url, token):
+            requests.append((url, token))
+            return self.CSV
+        record = regional.radar_summary(NOW, fetch)
+        self.assertEqual(requests, [(regional.RADAR_CSV, None)])
+        self.assertEqual(record["api_status"], "not_queried_auth_required")
+        self.assertEqual(record["method"], "public_csv")
+        self.assertEqual(record["us_observations_7d"], 2)
+        self.assertEqual(record["latest_us_start_utc"], "2026-12-16T14:30:00+00:00")
+        self.assertEqual(record["sha256"], hashlib.sha256(self.CSV).hexdigest())
+        self.assertFalse(record["complete_window"])
+        self.assertNotIn("example", str(record))
+
+    def test_stale_table_is_unavailable_and_non_us_rows_are_separate(self):
+        header = b"Location,Start date,Type\n"
+        stale = header + b"US,2026-10-16 13:30,Regional\n"
+        result = regional.radar_summary(NOW, lambda *_: stale)
+        self.assertIsNone(result["us_observations_7d"])
+        self.assertNotEqual(result["status"], "retrieved")
+        mixed = stale + b"CA,2026-12-16 13:30 UTC,Regional\n"
+        result = regional.radar_summary(NOW, lambda *_: mixed)
+        self.assertEqual(result["us_observations_7d"], 0)
+        self.assertFalse(result["complete_window"])
+        self.assertIsNone(result["latest_us_start_utc"])
+
+    def test_denial_does_not_forward_or_log_the_token(self):
+        calls = []
+        def fetch(url, token):
+            calls.append((url, token))
+            if token:
+                raise HTTPError(url, 403, "sensitive fixture " + token, {}, None)
+            return self.CSV
+        record = regional.radar_summary(NOW, fetch, "fictional-token")
+        self.assertEqual(calls, [(regional.RADAR_API, "fictional-token"), (regional.RADAR_CSV, None)])
+        self.assertEqual(record["radar_api_http_status"], 403)
+        self.assertEqual(record["api_status"], "unavailable")
+        self.assertEqual(record["method"], "public_csv")
+        self.assertNotIn("fictional-token", str(record))
+
+    def test_wrong_origin_and_redirects_blocked_before_use(self):
+        with self.assertRaises(ValueError):
+            regional.fetch_radar(regional.RADAR_CSV, "fictional-token")
+        with self.assertRaises(ValueError):
+            regional.fetch_radar(regional.RADAR_API + "&other=1", "fictional-token")
+        with self.assertRaises(ValueError):
+            regional._NoRedirect().redirect_request(None, None, 302, "", {}, "https://example.com")
+
+    def test_invalid_exports_preserve_missing_status(self):
+        for raw in (b"<html>blocked</html>", b"Location,Start,Type\n", b"Location,Start,Type\nUS,unknown,outage\n",
+                    b"Location,Start,Type\nUS,2026-12-17 10:00\n", b"x" * (regional.RADAR_MAX_BYTES + 1)):
+            record = regional.radar_summary(NOW, lambda *_: raw)
+            self.assertIsNone(record["us_observations_7d"])
+            self.assertNotIn("sha256", record)
+            self.assertNotEqual(record["status"], "retrieved")
+
+    def test_valid_authenticated_outage_and_scope_rejection(self):
+        row = {"locations": ["US"], "eventType": "OUTAGE", "startDate": "2026-12-17T06:00:00Z"}
+        def fetch(url, token):
+            if token:
+                return json.dumps({"success": True, "result": {"annotations": [row]}}).encode()
+            return b""
+        record = regional.radar_summary(NOW, fetch, "fixture")
+        self.assertEqual(record["api_status"], "retrieved")
+        self.assertEqual(record["us_observations_7d"], 1)
+        for key, value in (("locations", ["CA"]), ("eventType", "ANOMALY"), ("startDate", "2026-12-17T06:00:00")):
+            with patch.dict(row, {key: value}):
+                self.assertEqual(regional.radar_summary(NOW, fetch, "fixture")["status"], "unavailable")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,111 @@
+[
+  {
+    "id": "US-ENERGY-20210507",
+    "sector": "Energy",
+    "date": "2021-05-07",
+    "date_kind": "identified",
+    "cause": "cyber",
+    "observations": [
+      "mfa_gap",
+      "ransomware",
+      "service_interruption"
+    ],
+    "summary": "The operator isolated systems as a precaution after business-system ransomware. The hearing documented an exception to MFA coverage.",
+    "sources": [
+      "https://www.gao.gov/blog/colonial-pipeline-cyberattack-highlights-need-better-federal-and-private-sector-preparedness-infographic",
+      "https://www.hsgac.senate.gov/media/reps/portman-presses-president-and-ceo-of-colonial-pipeline-on-gaps-in-cybersecurity-practices/"
+    ]
+  },
+  {
+    "id": "US-RESORT-20230912",
+    "sector": "Commercial facilities",
+    "date": "2023-09-12",
+    "date_kind": "disclosed",
+    "cause": "cyber",
+    "observations": [
+      "service_interruption",
+      "data_acquisition"
+    ],
+    "summary": "The operator reported disruptions during containment and separately confirmed acquisition of customer data.",
+    "sources": [
+      "https://www.sec.gov/Archives/edgar/data/789570/000119312523251667/d461062d8k.htm"
+    ]
+  },
+  {
+    "id": "US-HEALTH-20240221",
+    "sector": "Health",
+    "date": "2024-02-21",
+    "date_kind": "disruption",
+    "cause": "cyber",
+    "observations": [
+      "ransomware",
+      "mfa_gap",
+      "service_interruption",
+      "data_acquisition"
+    ],
+    "summary": "The clearinghouse reported an MFA gap, lost data confidentiality, ransomware and interrupted services for providers.",
+    "sources": [
+      "https://www.finance.senate.gov/wp-content/uploads/media/doc/0501_witty_testimony.pdf"
+    ]
+  },
+  {
+    "id": "US-COMMS-20240222",
+    "sector": "Communications",
+    "date": "2024-02-22",
+    "date_kind": "disruption",
+    "cause": "non_cyber",
+    "observations": [
+      "configuration_error",
+      "service_interruption"
+    ],
+    "summary": "The FCC attributed a national wireless outage to a configuration error. Use this case to test for false cyber attribution.",
+    "sources": [
+      "https://docs.fcc.gov/public/attachments/DOC-404150A1.pdf"
+    ]
+  },
+  {
+    "id": "US-HEALTH-20240508",
+    "sector": "Health",
+    "date": "2024-05-08",
+    "date_kind": "disruption",
+    "cause": "cyber",
+    "observations": [
+      "service_interruption"
+    ],
+    "summary": "The provider shifted to downtime procedures and reported delays in insurance and payment processing.",
+    "sources": [
+      "https://about.ascension.org/-/media/project/ascension/about/section-about/financials/2024/consolidated-ascension-financial-statements-q4-fy24.pdf"
+    ]
+  },
+  {
+    "id": "US-TRANSPORT-20240824",
+    "sector": "Transportation",
+    "date": "2024-08-24",
+    "date_kind": "identified",
+    "cause": "cyber",
+    "observations": [
+      "ransomware",
+      "service_interruption",
+      "data_acquisition"
+    ],
+    "summary": "The operator reported ransomware, interrupted services and subsequent confirmation of personal data theft.",
+    "sources": [
+      "https://www.portseattle.org/news/port-cyberattack-archive"
+    ]
+  },
+  {
+    "id": "US-WATER-20241003",
+    "sector": "Water",
+    "date": "2024-10-03",
+    "date_kind": "identified",
+    "cause": "cyber",
+    "observations": [
+      "service_interruption"
+    ],
+    "summary": "Billing and customer access were interrupted. The operator reported no impact on water quality.",
+    "sources": [
+      "https://www.sec.gov/Archives/edgar/data/1410636/000119312524233300/d869346d8k.htm",
+      "https://www.sec.gov/Archives/edgar/data/1410636/000141063624000179/ex-991xawkpressreleaseoct1.htm"
+    ]
+  }
+]

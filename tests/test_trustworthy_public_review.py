@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlsplit, urlencode
 
 from scripts import trustworthy_public_review as tw
 
@@ -91,6 +91,98 @@ def populate(root, power_count=0):
         "events": [{"id": "event1", "source": {"name": "NASA EONET", "url": "https://eonet.gsfc.nasa.gov/api/v3/events/EONET1"},
             "missouri_point_match": False, "ozarks_point_match": False}]})
     return evidence, noaa, eonet
+
+
+class RegionalCoverageReviewTests(unittest.TestCase):
+    def regional(self, sources):
+        rows = tw.review_regional_internet({"schema": "watch-dawg-regional-internet-evidence/1",
+                                            "retrieved_at_utc": STAMP, "sources": sources}, NOW)
+        self.assertEqual(len(rows), 6)
+        return {r["source_id"]: r for r in rows}
+
+    def test_national_csv_is_not_authenticated_or_local(self):
+        item = {"method": "public_csv", "status": "retrieved", "api_status": "not_queried_auth_required",
+                "url": "https://radar.cloudflare.com/charts/InternetOutagesTable/attachment",
+                "sha256": HASH, "complete_window": False, "us_observations_7d": 2, "latest_us_start_utc": STAMP}
+        def review(**changes):
+            return self.regional({"cloudflare_radar_outages": {**item, **changes}})["cloudflare_radar_outages"]
+        self.assertEqual(review()["coverage_status"], "bounded_catalog_documented")
+        self.assertEqual(review()["summary"]["scope"], "US")
+        self.assertEqual(review()["summary"]["api_status"], "not_queried_auth_required")
+        self.assertFalse(review()["independently_corroborated"])
+        for changes in ({"api_status": "retrieved"}, {"method": "radar_api"}, {"url": item["url"] + "?other=1"},
+                        {"sha256": "invalid"}, {"complete_window": True}, {"us_observations_7d": True},
+                        {"latest_us_start_utc": (NOW - timedelta(days=7)).isoformat()},
+                        {"latest_us_start_utc": (NOW + timedelta(seconds=1)).isoformat()},
+                        {"us_observations_7d": 0}, {"public_csv_failure": "HTTPError"}):
+            rejected = review(**changes)
+            self.assertEqual(rejected["coverage_status"], "unavailable_or_incomplete")
+            self.assertEqual(rejected["source_urls"], [])
+            self.assertIsNone(rejected["summary"]["us_observations_7d"])
+        item.update(method="radar_api", api_status="retrieved",
+                    url="https://api.cloudflare.com/client/v4/radar/annotations/outages?location=US&dateRange=7d&limit=100")
+        self.assertEqual(review()["coverage_status"], "bounded_catalog_documented")
+        self.assertEqual(review(url=item["url"].replace("US", "CA"))["coverage_status"], "unavailable_or_incomplete")
+        self.assertIsNone(review(us_observations_7d=101)["summary"]["us_observations_7d"])
+        self.assertEqual(review(us_observations_7d=0, latest_us_start_utc=None)["summary"]["us_observations_7d"], 0)
+
+    def test_local_sparse_status_survives_valid_wider_context(self):
+        def sample(box, size):
+            w, s, e, n = box
+            nested = {}
+            for status in ("Connected", "Disconnected"):
+                url = "https://atlas.ripe.net/api/v2/probes/?" + urlencode({
+                    "country_code": "US", "is_public": "true", "latitude__gte": s, "latitude__lte": n,
+                    "longitude__gte": w, "longitude__lte": e, "status_name": status, "page_size": 1, "fields": "status"})
+                nested[status.lower()] = {"status": "retrieved", "url": url, "sha256": HASH,
+                                          "count": size - 1 if status == "Connected" else 1,
+                                          "transport_attempts": [{"status": "retrieved", "started_at": STAMP, "finished_at": STAMP}]}
+            return {"scope_box": box, "country_filter": "US", "sample_size": size, "sources": nested,
+                    "status": "retrieved_sample" if size >= 10 else "retrieved_sparse_sample"}
+        local = sample([-94.0, 36.4, -92.5, 37.5], 5)
+        wider = sample([-94.55, 35.9, -91.7, 38.0], 13)
+        def review():
+            return self.regional({"atlas_ozarks": local, "atlas_ozarks_regional_context": wider})["atlas_ozarks"]
+        self.assertEqual(review()["coverage_status"], "unavailable_or_incomplete")
+        self.assertEqual(review()["summary"]["sample_size"], 5)
+        self.assertTrue(review()["summary"]["wider_context"]["threshold_met"])
+        wider["sources"]["connected"]["count"] += 1
+        self.assertFalse(review()["summary"]["wider_context"]["threshold_met"])
+        local = sample([-94.0, 36.4, -92.5, 37.5], 10)
+        self.assertEqual(review()["coverage_status"], "source_documented")
+        local["sources"]["connected"]["url"] = wider["sources"]["connected"]["url"]
+        self.assertEqual(review()["coverage_status"], "unavailable_or_incomplete")
+        local = sample([-94.0, 36.4, -92.5, 37.5], 10)
+        local["sources"]["connected"]["transport_attempts"][0]["started_at"] = (NOW - timedelta(days=1)).isoformat()
+        self.assertEqual(review()["coverage_status"], "unavailable_or_incomplete")
+
+    def test_utility_context_cannot_satisfy_numerical_gate(self):
+        url = "https://poweroutmap.com/api/v1/outages/counties/29209"
+        county = {"status": "retrieved", "county": "Stone", "fips": "29209", "state": "MO", "customers": 14,
+                  "customers_out": 3, "url": url, "final_url": url, "source": "Power Out Map", "sha256": HASH,
+                  "source_url": "https://poweroutmap.com/", "bytes": 180, "observed_at_utc": STAMP}
+        index = "https://www.whiteriver.org/about-us/media-room/news-release-library/"
+        bulletin = {"status": "retrieved", "url": index, "final_url": index, "sha256": HASH, "bytes": 512,
+                    "latest_publication_date": "2026-12-16", "dated_bulletins": 3, "recent_topic_matches": 1}
+        doc = {"schema": "watch-dawg-utility-aggregate/v1", "observed_at_utc": STAMP, "sources": {},
+               "direct_provider_bulletins": {"white_river": bulletin}, "county_power_context": {"29209": county}}
+        def review():
+            rows = tw.review_utility(doc, NOW)
+            self.assertEqual(len(rows), 3)
+            direct = next(row for row in rows if row["source_id"] == "direct_local_utility")
+            self.assertEqual(direct["coverage_status"], "unavailable_or_incomplete")
+            self.assertFalse(direct["summary"]["direct_utility_collection_performed"])
+            return direct["summary"]
+        self.assertIn("white_river", review()["provider_bulletin_indexes"])
+        self.assertEqual(review()["county_aggregator_context"]["29209"]["customers_out"], 3)
+        for key, value in (("customers_out", 15), ("sha256", "no"), ("county", "Taney"),
+                           ("final_url", index), ("observed_at_utc", (NOW - timedelta(hours=2)).isoformat())):
+            original = county[key]
+            county[key] = value
+            self.assertFalse(review()["county_aggregator_context"])
+            county[key] = original
+        bulletin["latest_publication_date"] = "2026-12-18"
+        self.assertFalse(review()["provider_bulletin_indexes"])
 
 
 class PublicReviewTests(unittest.TestCase):

@@ -58,14 +58,18 @@ class AttemptTests(unittest.TestCase):
             with patch.dict(self.item["workflow_run"], {key: value}):
                 self.assertIsNone(self.select())
 
-    def make_zip(self, attempt=50, extra=None):
+    def make_zip(self, attempt=50, extra=None, learning_exit=None):
         buffer = io.BytesIO()
         files = {}
         with zipfile.ZipFile(buffer, "w") as archive:
             for name in ("watch-dawg.json", "prosper.json"):
                 archive.writestr(name, b"{}")
                 files[name] = {"retained_sha256": hashlib.sha256(b"{}").hexdigest(), "retained_bytes": 2}
-            archive.writestr("manifest.json", json.dumps({"run_attempt": attempt, "run_id": "123",
+            if learning_exit is not None:
+                archive.writestr("defense-learning.json", b"{}")
+                files["defense-learning.json"] = dict(files["prosper.json"])
+            archive.writestr("manifest.json", json.dumps({"actual_process_exit_codes": {"defense-learning": learning_exit},
+                             "run_attempt": attempt, "run_id": "123",
                              "commit": self.sha, "files": files, "generated_at": self.item["created_at"]}))
             if extra:
                 archive.writestr(extra, b"{}")
@@ -76,6 +80,15 @@ class AttemptTests(unittest.TestCase):
     def test_hash_verified_download(self):
         previous.extract(self.make_zip(), self.dest, self.select())
         self.assertTrue((self.dest / "prosper.json").exists())
+
+    def test_pass_only_verified_learning_from_successful_step(self):
+        self.assertEqual(previous.extract(self.make_zip(learning_exit=0), self.dest, self.select()), b"{}")
+
+    def test_failed_learning_never_propagated(self):
+        self.assertIsNone(previous.extract(self.make_zip(learning_exit=1), self.dest, self.select()))
+
+    def test_unsigned_learning_never_propagated(self):
+        self.assertIsNone(previous.extract(self.make_zip(extra="defense-learning.json"), self.dest, self.select()))
 
     def test_wrong_archive_fails_before_extraction(self):
         data = self.make_zip()
