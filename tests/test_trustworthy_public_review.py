@@ -365,3 +365,46 @@ class PublicReviewTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SupplementalEvidenceTests(unittest.TestCase):
+    def test_index_cannot_pass_catalog_or_report_zero_products(self):
+        from scripts import gods_eye_terrain_diagnostic as terrain
+        doc = {"retrieved_at": STAMP, "catalog_url": terrain.catalog_url(1), "catalog_max_products": 1,
+               "catalog_status": "unavailable", "returned_products": 0, "comparison": {},
+               "catalog_fallback": {"url": terrain.index_url(), "status": "availability_only", "feature_count": 10,
+                                    "sha256": HASH, "bytes": 30, "retrieved_at": STAMP}}
+        def check():
+            return tw.review_terrain(doc, NOW)[0]
+        self.assertEqual(check()["coverage_status"], "unavailable_or_incomplete")
+        self.assertIsNone(check()["summary"]["catalog_records"])
+        self.assertEqual(check()["summary"]["index_context"]["feature_count"], 10)
+        doc["catalog_fallback"]["url"] += "&other=1"
+        self.assertNotIn("index_context", check()["summary"])
+        doc.update(catalog_status="retrieved",returned_products=1)
+        self.assertEqual(check()["coverage_status"],"bounded_catalog_documented")
+        doc["returned_products"] = 10
+        self.assertEqual(check()["coverage_status"],"unavailable_or_incomplete")
+
+    def test_direct_provider_digest_and_counts(self):
+        item = {"provider":"White River Valley Electric Cooperative","url":"https://whiteriver.outagemap.coop/",
+                "method":"visible_provider_summary","observed_at_utc": STAMP,"customers":100,
+                "customers_out":1,"status":"retrieved"}
+        item["sha256"] = tw.digest_text(json.dumps(item, sort_keys=True))
+        doc = {"schema":"watch-dawg-utility-aggregate/v1", "observed_at_utc":STAMP, "sources":{},
+               "direct_utility_coverage":{"status":"public_summary_observed","summary":item}}
+        def check():
+            return tw.review_utility(doc, NOW)[-1]
+        self.assertTrue(check()["summary"]["direct_utility_collection_performed"])
+        self.assertEqual(check()["coverage_status"],"unavailable_or_incomplete")
+        item["customers_out"] = 2
+        self.assertFalse(check()["summary"]["direct_utility_collection_performed"])
+
+    def test_national_context_is_never_radar(self):
+        from scripts import regional_internet_evidence as region
+        context = region.national_alert_context(NOW, lambda url: ({"data":[]}, HASH))
+        doc = {"schema":"watch-dawg-regional-internet-evidence/1", "retrieved_at_utc":STAMP, "sources":{},
+               "national_alert_context":context}
+        review = tw.review_regional_internet(doc,NOW)[-1]
+        self.assertEqual(review["coverage_status"],"unavailable_or_incomplete")
+        self.assertIn("secondary_ioda_context",review["summary"])

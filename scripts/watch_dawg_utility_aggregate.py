@@ -2,8 +2,9 @@
 
 This diagnostic reads an operator-published current-status page and an official
 statewide daily brief. Supplemental checks use direct utility news indexes and
-Power Out Map county totals. It does not read infrastructure maps, customer addresses,
-facility lists, account portals, or undocumented map endpoints.
+Power Out Map county totals. The optional public browser check reads only the visible utility summary.
+No individual outage records, customer addresses,
+facility lists, account portals, or undocumented map endpoints are collected.
 """
 from __future__ import annotations
 
@@ -33,7 +34,10 @@ BULLETIN_URLS = {
     "springfield": "https://www.cityutilities.net/m/NewsFlash?cat=6",
 }
 # https://poweroutmap.com/api/ and Census county FIPS. No map layers.
-COUNTIES = {"29209": "Stone", "29213": "Taney"}
+# Supplemental area totals may cover many providers. Never infer a particular
+# cooperative count from its namesake county or combine overlapping sources.
+COUNTIES = {"29209": "Stone", "29213": "Taney", "29009": "Barry", "29225": "Webster",
+            "29119": "McDonald", "29145": "Newton"}
 COUNTY_API = "https://poweroutmap.com/api/v1/outages/counties/"
 SUPPLEMENTAL_URLS = set(BULLETIN_URLS.values()) | {COUNTY_API + fips for fips in COUNTIES}
 MAX_HTML_BYTES = 2_000_000
@@ -517,6 +521,106 @@ def supplemental(now, get, urls, parser, mime):
     return result
 
 
+# The operator links this default county summary from WRVEC_PUBLIC_URL.
+# Read visible aggregate labels only. Do not click, change layers, inspect
+# requests, use account data, request an unpublished API or store map content.
+SUMMARY_URL = "https://whiteriver.outagemap.coop/"
+PROVIDER = "White River Valley Electric Cooperative"
+_DENIED = re.compile(r"captcha|access denied|forbidden|verify you are human|just a moment|checking your browser|too many requests", re.I)
+_STAMP = re.compile(
+    r"(?im)^(?:last (?:update|updated|refresh)|updated|data as of)\s*(?::|at)?\s*"
+    r"(\d{1,2}/\d{1,2}/\d{4})[, ]+\s*(\d{1,2}:\d\d(?::\d\d)?)\s*(AM|PM)?[ \t]*(CST|CDT|CT|UTC)?[ \t]*$"
+)
+_LABEL = {
+    "customers_out": r"(?:customers|members|meters) (?:out|affected|without power|interrupted)",
+    "customers": r"(?:customers|members|meters) (?:served|tracked)|total (?:customers|members|meters)",
+}
+
+
+def _visible_summary(content, now, *, local_zone=False):
+    if not content or len(content) > 16000 or _DENIED.search(content):
+        raise ValueError("no usable provider view")
+    stamps = _STAMP.findall(content)
+    if len(stamps) != 1:
+        raise ValueError("no unique provider time")
+    day, clock, period, zone = stamps[0]
+    if not zone and not local_zone:
+        raise ValueError("missing time zone")
+    fmt = "%m/%d/%Y " + ("%I" if period else "%H") + ":%M" + (":%S" if clock.count(":") == 2 else "")
+    dt = datetime.strptime(day + " " + clock + period, fmt + ("%p" if period else ""))
+    zone = zone.upper()
+    stamp = dt.replace(tzinfo=timezone.utc if zone == "UTC" else LOCAL_TZ)
+    if stamp.utcoffset() != stamp.replace(fold=1).utcoffset() or (zone in ("CDT", "CST") and stamp.tzname() != zone):
+        raise ValueError("ambiguous time")
+    stamp = stamp.astimezone(timezone.utc)
+    if not -300 <= (now - stamp).total_seconds() <= 5400:
+        raise ValueError("stale or future time")
+    counts = {}
+    for field, label in _LABEL.items():
+        values = re.findall(r"(?im)^[ \t]*(?:total )?(?:" + label + r")\s*:?\s*(" + _INTEGER + r")[ \t]*$", content)
+        if len(values) != 1:
+            raise ValueError("missing or duplicate aggregate")
+        counts[field] = int(values[0].replace(",", ""))
+    if not 0 <= counts["customers_out"] <= counts["customers"] <= 1_000_000 or not counts["customers"]:
+        raise ValueError("invalid counts")
+    row = {"provider": PROVIDER, "url": SUMMARY_URL, "method": "visible_provider_summary",
+           "status": "retrieved", "observed_at_utc": stamp.isoformat(), **counts}
+    row["sha256"] = hashlib.sha256(json.dumps(row, sort_keys=True).encode()).hexdigest()
+    return row
+
+
+def _layout(text):
+    # Fixed vocabulary only, no untrusted strings or map values in diagnostics.
+    vocabulary = "customer customers member members meters summary total served tracked affected out outages without power interrupted update updated last refresh reported date time".split()
+    return {"visible_labels": sorted(set(vocabulary).intersection(re.findall(r"[a-z]+", text.lower()))),
+            "timestamp_matches": len(_STAMP.findall(text))}
+
+
+def _read_summary():
+    import time
+    from selenium import webdriver
+    from selenium.webdriver.chrome.service import Service
+    from selenium.webdriver.common.by import By
+    chrome, driver = shutil.which("google-chrome"), shutil.which("chromedriver")
+    if not chrome or not driver:
+        return {"status": "unavailable", "reason": "missing_browser"}
+    options = webdriver.ChromeOptions()
+    options.binary_location = chrome
+    options.add_argument("--headless=new")
+    options.add_argument("--window-size=1440,900")
+    options.add_experimental_option("prefs", {"profile.default_content_setting_values.geolocation": 2})
+    with webdriver.Chrome(service=Service(executable_path=driver), options=options) as browser:
+        browser.set_page_load_timeout(15)
+        browser.get(SUMMARY_URL)
+        for _ in range(6):
+            if browser.current_url != SUMMARY_URL:
+                return {"status": "unavailable", "reason": "unexpected_destination"}
+            visible = browser.find_element(By.TAG_NAME, "body").text
+            if _DENIED.search(visible):
+                return {"status": "unavailable", "reason": "access_denied"}
+            try:
+                return _visible_summary(visible, datetime.now(timezone.utc), local_zone=True)
+            except ValueError:
+                time.sleep(1)
+        return {"status": "unavailable", "reason": "unverified_aggregate", **_layout(visible[:16000])}
+
+
+def direct_summary():
+    import os
+    import tempfile
+    # Fresh private browser profile, no inherited workflow tokens and no
+    # Selenium Manager downloads. The whole check has a hard time limit.
+    try:
+        with tempfile.TemporaryDirectory() as home:
+            result = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--summary-worker"],
+                                    env={"PATH": os.environ["PATH"], "HOME": home, "TZ": "America/Chicago",
+                                         "LANG": "C.UTF-8", "SE_OFFLINE": "true", "SE_AVOID_STATS": "true"},
+                                    check=True, timeout=40, capture_output=True)
+            return json.loads(result.stdout)
+    except Exception as exc:
+        return {"status": "unavailable", "reason": "worker_failed", "error_type": type(exc).__name__}
+
+
 def collect(now, get=fetch, to_text=_pdf_to_text, to_plain_text=None):
     if now.tzinfo is None:
         raise ValueError("observation time must be timezone-aware")
@@ -608,10 +712,24 @@ def collect(now, get=fetch, to_text=_pdf_to_text, to_plain_text=None):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--summary-worker"]:
+        try:
+            print(json.dumps(_read_summary()))
+        except Exception as exc:
+            print(json.dumps({"status": "unavailable", "reason": "browser_failure", "error_type": type(exc).__name__}))
+        raise SystemExit(0)
     argument_parser = argparse.ArgumentParser()
+    argument_parser.add_argument("--public-summary", action="store_true")
     argument_parser.add_argument("--output", type=Path, required=True)
     args = argument_parser.parse_args()
     evidence = collect(datetime.now(timezone.utc))
+    if args.public_summary:
+        data = direct_summary()
+        ok = data.get("status") == "retrieved"
+        evidence["direct_utility_coverage"].update(
+            status="public_summary_observed" if ok else "unavailable", summary=data,
+            reason="White River only. Other provider totals are unknown." if ok
+            else "No validated direct public total. Do not substitute a county or state estimate.")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(evidence, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     print("UTILITY_AGGREGATE_EVIDENCE " + json.dumps(evidence, sort_keys=True))

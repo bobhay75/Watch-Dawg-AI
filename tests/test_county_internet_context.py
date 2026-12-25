@@ -82,3 +82,38 @@ class CountyTests(unittest.TestCase):
             opener.assert_not_called()
         with self.assertRaises(ValueError):
             context.NoRedirect().redirect_request(None)
+
+
+class OperatorTests(unittest.TestCase):
+    data = {"scope":"MO-Stone-Taney", "observed_at":"2026-12-24T07:50:00Z",
+            "authorized":True, "deduplicated":True, "sites":12, "reporting":10, "providers":2}
+
+    def test_threshold_and_missing_are_explicit(self):
+        summary = context.local_summary(self.data, NOW)
+        self.assertTrue(summary["sample_threshold_met"])
+        self.assertEqual(summary["sites_without_recent_report"], 2)
+        for changes in ({"reporting":9}, {"providers":1}, {"providers":0, "reporting":0}):
+            self.assertFalse(context.local_summary(dict(self.data, **changes), NOW)["sample_threshold_met"])
+
+    def test_rejects_pii_extra_fields_and_malformed_aggregate(self):
+        for changes in ({"site_name":"unwanted"}, {"authorized":False}, {"deduplicated":False},
+                        {"scope":"other"}, {"sites":True}, {"providers":11}, {"providers":0},
+                        {"reporting":13}, {"observed_at":"2026-12-24T08:01:00Z"},
+                        {"observed_at":"2026-12-24T07:29:00Z"}, {"observed_at":"2026-12-24T08:00:00"}):
+            with self.assertRaises(ValueError):
+                context.local_summary(dict(self.data, **changes), NOW)
+
+    def test_offline_output_is_private_and_exclusive(self):
+        import os
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as root, patch.dict(os.environ, GITHUB_ACTIONS="false"):
+            source, out = Path(root)/"in.json", Path(root)/"out.json"
+            source.write_text(json.dumps(dict(self.data, observed_at=datetime.now(timezone.utc).isoformat())))
+            with patch("sys.argv", ["test","--input",str(source),"--output",str(out)]), patch.object(context, "build_opener") as opener:
+                context.main()
+                self.assertEqual(out.stat().st_mode & 0o777, 0o600)
+                self.assertTrue(json.loads(out.read_bytes())["sample_threshold_met"])
+                with self.assertRaises(FileExistsError):
+                    context.main()
+                opener.assert_not_called()

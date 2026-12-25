@@ -110,3 +110,64 @@ def collect(now, fetch=fetch_bytes):
                 row["http_status"] = exc.code
         result[fips] = row
     return result
+
+
+def local_summary(data, now):
+    """Private operator aggregate only. Never combine it with the RIPE sample."""
+    from datetime import datetime
+
+    expected = {"scope", "observed_at", "authorized", "deduplicated", "sites", "reporting", "providers"}
+    if (not isinstance(data, dict) or set(data) != expected or data["scope"] != "MO-Stone-Taney"
+            or data["authorized"] is not True or data["deduplicated"] is not True
+            or not isinstance(data["observed_at"], str)):
+        raise ValueError("invalid or unapproved local aggregate")
+    stamp = datetime.fromisoformat(data["observed_at"].replace("Z", "+00:00"))
+    if not stamp.tzinfo or not now.tzinfo or not 0 <= (now - stamp).total_seconds() <= 1800:
+        raise ValueError("observation must be in the last 30 minutes with timezone")
+    total, reporting, providers = data["sites"], data["reporting"], data["providers"]
+    if (not all(type(v) is int for v in (total, reporting, providers))
+            or not 0 <= providers <= reporting <= total <= 100000
+            or total < 1 or bool(providers) != bool(reporting)):
+        raise ValueError("invalid counts")
+    return {"scope": data["scope"], "observed_at": stamp.astimezone(timezone.utc).isoformat(),
+            "collection": "offline_operator_attested", "reporting_sites": reporting,
+            "sites_without_recent_report": total-reporting, "reporting_providers": providers,
+            "sample_threshold_met": reporting >= 10 and providers >= 2,
+            "limits": "Self-reported, separate sample. Missing reports do not prove an outage. "
+                      "No identities, inferred incidents or changes to the public RIPE gate."}
+
+
+def main():
+    """Local-only mode for an authorized aggregate. No uploads or network calls."""
+    import argparse
+    from datetime import datetime
+    from pathlib import Path
+    import os
+    parser = argparse.ArgumentParser(description=main.__doc__)
+    parser.add_argument("--input", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        parser.error("operator summaries are private and cannot run in Actions")
+    if args.input.is_symlink() or not args.input.is_file():
+        parser.error("regular aggregate file required")
+    with args.input.open("rb") as f:
+        raw = f.read(4097)
+    if len(raw) > 4096:
+        parser.error("aggregate exceeds size limit")
+    def unique(pairs):
+        if len(dict(pairs)) != len(pairs):
+            raise ValueError("duplicate key")
+        return dict(pairs)
+    try:
+        result = local_summary(json.loads(raw, object_pairs_hook=unique), datetime.now(timezone.utc))
+    except (ValueError, TypeError, OverflowError, RecursionError):
+        parser.error("missing, expired, or invalid local aggregate")
+    fd = os.open(args.output, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(result, f, indent=2)
+        f.write("\n")
+
+
+if __name__ == "__main__":
+    main()

@@ -162,6 +162,8 @@ class RegionalInternetTests(unittest.TestCase):
         self.assertIn("Overlaps", wider["limits"])
         self.assertFalse(result["independent_regional_probe_sample_available"])
         self.assertEqual(local["sample_size"], 5)
+        self.assertEqual(result["local_coverage"]["shortfall"], 5)
+        self.assertFalse(result["local_coverage"]["threshold_met"])
         self.assertIn("atlas_ozarks", result["coverage_gaps"])
         self.assertIsNone(local["disconnected_sample_percent"])
 
@@ -230,6 +232,35 @@ class RadarOutagesTests(unittest.TestCase):
             self.assertIsNone(record["us_observations_7d"])
             self.assertNotIn("sha256", record)
             self.assertNotEqual(record["status"], "retrieved")
+
+    def test_hosted_no_csv_and_optional_api(self):
+        def no_request(*args):
+            raise AssertionError("unexpected network request")
+        blocked = regional.radar_summary(NOW, no_request, allow_csv=False)
+        self.assertNotIn("public_csv_failure", blocked)
+        self.assertEqual(blocked["status"], "not_queried_auth_required")
+        calls = []
+        def fetch(url, token):
+            calls.append((url, token))
+            raise HTTPError(url, 403, "test-redaction", {}, None)
+        receipt = regional.radar_summary(NOW, fetch, "test-redaction", allow_csv=False)
+        self.assertEqual(calls, [(regional.RADAR_API, "test-redaction")])
+        self.assertNotIn("test-redaction", str(receipt))
+        self.assertEqual(receipt["radar_api_http_status"], 403)
+
+    def test_national_context_is_separate_and_scoped(self):
+        row = {"entity":{"type":"country","code":"US"}, "time":int(NOW.timestamp())-60, "level":"warning"}
+        def context(rows):
+            return regional.national_alert_context(NOW, lambda _: ({"data":rows}, HASH))
+        result = context([row])
+        self.assertEqual(result["alert_rows"], 1)
+        self.assertFalse(result["complete_window"])
+        self.assertIn("entityType=country&entityCode=US", result["url"])
+        self.assertEqual(context([])["status"],"empty_page")
+        for rows in ([dict(row, entity={"type":"region","code":"US"})],
+                     [dict(row, entity={"type":"country","code":"CA"})],
+                     [dict(row, time=1)], [dict(row, time=int(NOW.timestamp())+1)], [row]*101):
+            self.assertIsNone(context(rows)["alert_rows"])
 
     def test_valid_authenticated_outage_and_scope_rejection(self):
         row = {"locations": ["US"], "eventType": "OUTAGE", "startDate": "2026-12-17T06:00:00Z"}

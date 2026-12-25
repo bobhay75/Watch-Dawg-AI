@@ -3,7 +3,7 @@ import hashlib
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlparse
 
@@ -42,6 +42,75 @@ class TerrainDiagnosticTests(unittest.TestCase):
         self.assertEqual(query["bbox"], ["-94.0,36.4,-92.5,37.5"])
         self.assertEqual(query["max"], ["20"])
         self.assertEqual(query["prodFormats"], ["GeoTIFF"])
+
+    def test_two_timeouts_reduce_page_size_only(self):
+        fetch = Mock(side_effect=[TimeoutError(), TimeoutError(), {"items": [{"sourceId": "sample"}]}])
+        reader = Mock()
+        with patch.object(terrain.time, "sleep"):
+            result = terrain.collect(fetch, read=lambda *_: b"", read_index=reader)
+        urls = [call.args[0] for call in fetch.call_args_list]
+        self.assertEqual(urls, [terrain.catalog_url(), terrain.catalog_url(), terrain.catalog_url().replace("max=20", "max=1")])
+        self.assertEqual(urls, [a["url"] for a in result["catalog_attempts"]])
+        self.assertEqual(result["catalog_max_products"], 1)
+        self.assertEqual(result["catalog_url"], urls[-1])
+        self.assertEqual(result["catalog_status"], "retrieved")
+        self.assertEqual(result["returned_products"], 1)
+        reader.assert_not_called()
+
+    def test_gateway_outage_uses_footprints_but_does_not_clear_catalog_gap(self):
+        raw = b'{"count":48}'
+        reader = Mock(return_value=raw)
+        fetch = Mock(side_effect=HTTPError(terrain.catalog_url(), 504, "timeout", {}, None))
+        with patch.object(terrain.time, "sleep"), patch.object(terrain, "_archive_compare",
+                return_value={"comparison": {"status": "completed"}}):
+            result = terrain.collect(fetch, read_index=reader)
+        self.assertEqual(fetch.call_count, 3)
+        reader.assert_called_once_with(terrain.index_url())
+        fallback = result["catalog_fallback"]
+        self.assertEqual(fallback["status"], "availability_only")
+        self.assertEqual(fallback["feature_count"], 48)
+        self.assertEqual(fallback["sha256"], hashlib.sha256(raw).hexdigest())
+        self.assertEqual(fallback["bytes"], len(raw))
+        self.assertEqual(result["catalog_status"], "unavailable")
+        self.assertIsNone(result["returned_products"])
+        self.assertIsNone(result["eligible_direct_rasters"])
+        self.assertEqual(result["status"], "comparison_completed_with_catalog_gap")
+        params = parse_qs(urlparse(fallback["url"]).query)
+        self.assertEqual(params["geometry"], parse_qs(urlparse(terrain.catalog_url()).query)["bbox"])
+        self.assertEqual(params["inSR"], ["4326"])
+        self.assertEqual(params["returnGeometry"], ["false"])
+        self.assertEqual(params["returnCountOnly"], ["true"])
+
+    def test_invalid_index_is_unavailable_and_no_data_leaks(self):
+        for data in (b'', b'<html>secret</html>', b'{"error":"secret"}', b'{"count":false}', b'{"count":-1}',
+                     b'{"count":null}', b'{"count":1,"count":2}', b'{"count":5,"error":1}',
+                     b'{"count":1}'+b' '*8192, b'[["count",1]]', b'{"count":"7"}'):
+            result = terrain._availability(lambda _: data)
+            self.assertEqual(result["status"], "unavailable")
+            self.assertNotIn("feature_count", result)
+            self.assertNotIn("secret", str(result))
+        self.assertEqual(terrain._availability(lambda _: b'{"count":0}')["feature_count"], 0)
+        with self.assertRaises(ValueError):
+            terrain._NoRedirect().redirect_request(None)
+        with self.assertRaises(ValueError):
+            terrain._read_index(terrain.index_url() + "&extra=yes")
+
+    def test_no_index_request_after_denied_rate_limited_or_bad_payload(self):
+        for code in (403, 429):
+            fetch = Mock(side_effect=HTTPError(terrain.catalog_url(), code, "unavailable", {}, None))
+            reader = Mock()
+            with patch.object(terrain.time, "sleep"):
+                result = terrain.collect(fetch, read=lambda *_: b"", read_index=reader)
+            self.assertEqual(result["catalog_url"], terrain.catalog_url())
+            reader.assert_not_called()
+        for rows in ({"items": [{}, {}]}, {"items": [{"title":"a"}, {"title":"b"}]},
+                     {"items": [], "error": "error"}):
+            reader = Mock()
+            fetch = Mock(side_effect=[TimeoutError(), TimeoutError(), rows])
+            with patch.object(terrain.time, "sleep"):
+                result = terrain.collect(fetch, read=lambda *_: b"", read_index=reader)
+            self.assertEqual(result["catalog_status"], "unavailable")
+            reader.assert_not_called()
 
     def test_candidates_reject_unapproved_or_undated_downloads(self):
         payload = {"items": [

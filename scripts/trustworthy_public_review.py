@@ -302,9 +302,31 @@ def review_terrain(doc, now):
         raise ValueError("invalid/stale 3DEP report")
     # Do not promote a collector's success to independent confirmation; if no compatible
     # pair was compared, retain that gap even when metadata retrieval succeeded.
-    rows = [row("usgs_3dep", "elevation_catalog", "bounded_catalog_documented" if doc.get("catalog_status") == "retrieved" and valid_count(doc.get("returned_products")) else "unavailable_or_incomplete",
-        [url], stamp, {"catalog_records": doc.get("returned_products") if valid_count(doc.get("returned_products")) else None},
-        "Catalog records are not terrain pixel analysis.")]
+    count, cap = doc.get("returned_products"), doc.get("catalog_max_products", 20)
+    catalog = (doc.get("catalog_status") == "retrieved" and valid_count(count)
+               and type(cap) is int and cap in (1, 20) and count <= cap)
+    region = "-94.0,36.4,-92.5,37.5"
+    if "catalog_max_products" in doc:
+        expected = "https://tnmaccess.nationalmap.gov/api/v1/products?" + urlencode({
+            "bbox": region, "datasets": "Digital Elevation Model (DEM) 1 meter",
+            "prodFormats": "GeoTIFF", "max": cap, "outputFormat": "JSON"})
+        catalog = catalog and url == expected
+    summary = {"catalog_records": count if catalog else None, "product_limit": cap if catalog else None}
+    urls = [url]
+    context = doc.get("catalog_fallback")
+    index = "https://index.nationalmap.gov/arcgis/rest/services/3DEPElevationIndex/MapServer/1/query?" + urlencode({
+        "where": "1=1", "geometry": region, "geometryType": "esriGeometryEnvelope",
+        "inSR": 4326, "spatialRel": "esriSpatialRelIntersects", "returnGeometry": "false",
+        "returnCountOnly": "true", "f": "json"})
+    if (not catalog and isinstance(context, dict) and context.get("status") == "availability_only"
+            and context.get("url") == index and raw_hash(context.get("sha256"))
+            and valid_count(context.get("bytes")) and 0 < context["bytes"] <= 8192
+            and valid_count(context.get("feature_count")) and context["feature_count"] < 2**31
+            and fresh(context.get("retrieved_at"), now)):
+        urls.append(index)
+        summary["index_context"] = {k: context[k] for k in ("feature_count", "sha256", "retrieved_at")}
+    rows = [row("usgs_3dep", "elevation_catalog", "bounded_catalog_documented" if catalog else "unavailable_or_incomplete",
+        urls, stamp, summary, "Index features indicate footprints only. Catalog counts and elevation analysis are separate.")]
     archive = doc.get("archive")
     rows.extend(review_archive(archive if isinstance(archive, dict) else {"comparison": comparison}, now, stamp=stamp))
     return rows
@@ -518,7 +540,8 @@ def _utility_context(doc, stamp):
             bulletins[key] = {"url": url, "sha256": item["sha256"], "dated_bulletins": count,
                               "latest_publication_date": latest.isoformat(), "recent_topic_matches": matches}
 
-    for fips, county in (("29209", "Stone"), ("29213", "Taney")):
+    for fips, county in (("29209", "Stone"), ("29213", "Taney"), ("29009", "Barry"),
+                         ("29225", "Webster"), ("29119", "McDonald"), ("29145", "Newton")):
         url = "https://poweroutmap.com/api/v1/outages/counties/" + fips
         item = checked("county_power_context", fips, url, 64_000)
         when = utc(item.get("observed_at_utc"))
@@ -561,8 +584,20 @@ def review_utility(doc, now):
             "Operator balancing-area status is not customer outage data; SEMA is a published secondary snapshot, not direct current utility coverage or regional all-clear."))
     context = _utility_context(doc, stamp)
     urls = [v["url"] for k in ("provider_bulletin_indexes", "county_aggregator_context") for v in context[k].values()]
+    direct = doc.get("direct_utility_coverage")
+    item = direct.get("summary") if isinstance(direct, dict) else None
+    allowed = {"url","provider","status","observed_at_utc","customers","customers_out","method","sha256"}
+    if isinstance(item, dict) and set(item) == allowed and direct.get("status") == "public_summary_observed":
+        t, total, out = utc(item["observed_at_utc"]), item["customers"], item["customers_out"]
+        if (item["url"] == "https://whiteriver.outagemap.coop/" and item["method"] == "visible_provider_summary"
+                and item["provider"] == "White River Valley Electric Cooperative" and item["status"] == "retrieved"
+                and valid_count(out) and valid_count(total) and 0 < total <= 1000000 and out <= total
+                and t and -300 <= (utc(stamp)-t).total_seconds() <= 5400
+                and item["sha256"] == digest_text(json.dumps({k:v for k,v in item.items() if k != "sha256"},sort_keys=True))):
+            context.update(direct_utility_collection_performed=True, white_river_only=item)
+            urls.append(item["url"])
     result.append(row("direct_local_utility", "direct_utility_coverage", "unavailable_or_incomplete", urls, stamp,
-        context, "Provider headline counts are review leads only. County figures share the statewide aggregator. Neither supplies direct numerical utility coverage."))
+        context, "Only a validated first-party summary supplies provider counts. One provider cannot establish regional coverage. County figures share the statewide aggregator."))
     return result
 
 
@@ -647,6 +682,7 @@ def review_regional_internet(doc, now):
         urls = [entry["url"] for entry in sample["receipts"].values()]
         if name == "atlas_ozarks":
             wider = _atlas_review(sources.get("atlas_ozarks_regional_context"), (-94.55, 35.9, -91.7, 38.0), stamp, now)
+            sample["shortfall"] = max(0, 10-sample["sample_size"]) if valid_count(sample.get("sample_size")) else None
             sample["wider_context"] = {**wider, "scope": "Overlapping cross-border area, excluded from the local sample."}
         result.append(row(name, "regional_probe_status_sample", "source_documented" if sample["threshold_met"] else "unavailable_or_incomplete",
             urls, stamp, sample, "Public approximate-rectangle probe status. It is not representative of residents, providers, or local Internet access."))
@@ -657,7 +693,19 @@ def review_regional_internet(doc, now):
     result.append(row("regional_cloudflare_service_status", "provider_service_status", "source_documented" if cf_ok else "unavailable_or_incomplete",
         [cf_url] if source_url(cf_url, "cloudflare") else [], stamp, {"service_status_received": bool(cf_ok)},
         "Service status does not measure regional connectivity."))
-    result.append(_radar_review(sources.get("cloudflare_radar_outages"), stamp))
+    radar = _radar_review(sources.get("cloudflare_radar_outages"), stamp)
+    item = doc.get("national_alert_context")
+    end = int(utc(stamp).timestamp())
+    start = end - 604800
+    url = "https://api.ioda.inetintel.cc.gatech.edu/v2/outages/alerts?" + urlencode({
+        "from": start, "until": end, "entityType": "country", "entityCode": "US", "limit": 100, "page": 0})
+    if (isinstance(item, dict) and item.get("status") in ("bounded_page","empty_page")
+            and item.get("url") == url and raw_hash(item.get("sha256")) and item.get("complete_window") is False
+            and valid_count(item.get("alert_rows")) and item["alert_rows"] <= 100
+            and (item["status"] != "empty_page" or item["alert_rows"] == 0)):
+        radar["summary"]["secondary_ioda_context"] = {"url": url, "sha256": item["sha256"],
+            "rows": item["alert_rows"], "scope": "US first page. Same provider as regional IODA. No Radar credit."}
+    result.append(radar)
     return result
 
 

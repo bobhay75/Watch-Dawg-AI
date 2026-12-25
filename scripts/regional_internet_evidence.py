@@ -23,7 +23,7 @@ from urllib.parse import urlencode, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 from urllib.error import HTTPError, URLError
 
-from sentinel.public_feeds import IODA_BASE, resolve_ioda_region
+from sentinel.public_feeds import IODA_BASE, ioda_rows, ioda_country, resolve_ioda_region
 
 
 ATLAS = "https://atlas.ripe.net/api/v2/probes/"
@@ -367,14 +367,18 @@ def _api_starts(raw):
         yield _radar_start(stamp)
 
 
-def radar_summary(now, fetch, token=None):
+def radar_summary(now, fetch, token=None, *, allow_csv=True):
     """Summarize the provider's published rows. No provider names or claims retained."""
     result = {"status": "not_queried_auth_required" if not token else "unavailable",
               "api_status": "not_queried_auth_required" if not token else "unavailable",
               "url": CF_RADAR, "complete_window": False, "us_observations_7d": None,
               "latest_us_start_utc": None,
+              "required_permission": "Account / Radar / Read",
+              "api_guide": "https://developers.cloudflare.com/radar/get-started/first-request/",
               "limits": "Observed US-tagged outage rows with starts in the past seven days only. Export and page coverage may be partial. No verified local, subscriber, cause or all-clear inference."}
-    methods = [("public_csv", RADAR_CSV, _csv_starts)]
+    methods = [("public_csv", RADAR_CSV, _csv_starts)] if allow_csv else []
+    if not allow_csv:
+        result["public_csv_status"] = "not_requested_after_prior_denial"
     if token:
         methods.insert(0, ("radar_api", RADAR_API, _api_starts))
     for method, url, parse in methods:
@@ -398,7 +402,41 @@ def radar_summary(now, fetch, token=None):
     return result
 
 
-def collect(now, fetch=fetch_json, *, radar_fetch=fetch_radar, radar_token=None):
+def national_alert_context(now, fetch):
+    """Bounded U.S. alert page. Same IODA provider as regional comparisons."""
+    end = int(now.timestamp())
+    start = end - 7 * 86400
+    url = IODA_BASE + "/outages/alerts?" + urlencode({
+        "from": start, "until": end, "entityType": "country",
+        "entityCode": "US", "limit": 100, "page": 0})
+    result = {"status": "unavailable", "url": url, "from_utc": utc_str(start),
+              "until_utc": utc_str(end), "complete_window": False, "alert_rows": None,
+              "limits": "IODA national alerts, first page only. Same provider as regional signals. "
+                        "Rows may overlap. No incident total, local coverage, Radar access or all-clear implied."}
+    try:
+        payload, digest = fetch(url)
+        rows = ioda_rows(payload, "alerts")
+        if len(rows) > 100 or not re.fullmatch("[a-f0-9]{64}", digest):
+            raise ValueError("invalid IODA page")
+        stamps = []
+        for item in rows:
+            entity = item["entity"]
+            stamp = epoch(item.get("time", item.get("timestamp")))
+            if (entity.get("type") != "country" or entity.get("code") != "US"
+                    or ioda_country(entity) not in (None, "US") or not start <= stamp <= end):
+                raise ValueError("alert outside requested scope")
+            if str(item.get("level", "")).lower() != "normal":
+                stamps.append(stamp)
+        result.update(status="bounded_page" if rows else "empty_page", sha256=digest,
+                      alert_rows=len(stamps), latest_alert_utc=utc_str(max(stamps)) if stamps else None)
+    except Exception as exc:
+        result["error_type"] = type(exc).__name__
+        if isinstance(exc, HTTPError):
+            result["http_status"] = exc.code
+    return result
+
+
+def collect(now, fetch=fetch_json, *, radar_fetch=fetch_radar, radar_token=None, allow_csv=True):
     sources = {}
     try:
         metadata_digests = {}
@@ -450,11 +488,19 @@ def collect(now, fetch=fetch_json, *, radar_fetch=fetch_radar, radar_token=None)
     except Exception as exc:
         sources["cloudflare_service_status"] = {"status": "unavailable", "url": CF_STATUS,
                                                "error": f"{type(exc).__name__}: {str(exc)[:240]}"}
-    sources["cloudflare_radar_outages"] = radar_summary(now, radar_fetch, radar_token)
+    radar = radar_summary(now, radar_fetch, radar_token, allow_csv=allow_csv)
+    sources["cloudflare_radar_outages"] = radar
+    national = (national_alert_context(now, fetch) if radar["status"] != "retrieved"
+                else {"status": "not_requested_radar_available"})
+    local_count = sources["atlas_ozarks"].get("sample_size")
     gaps = [name for name, source in sources.items() if source["status"] in ("unavailable", "incomplete", "incomplete_baseline", "retrieved_sparse_sample", "not_queried_auth_required")]
     ioda_current = all(sources[k]["status"] == "comparison_available" for k in ("ioda_bgp", "ioda_ping-slash24"))
     atlas_current = any(sources[k]["status"] == "retrieved_sample" for k in ("atlas_ozarks", "atlas_missouri_rect"))
     return {"schema": "watch-dawg-regional-internet-evidence/1", "retrieved_at_utc": now.isoformat(),
+            "national_alert_context": national,
+            "local_coverage": {"required": MIN_PROBES, "observed": local_count,
+                               "shortfall": max(0, MIN_PROBES - local_count) if local_count is not None else None,
+                               "threshold_met": sources["atlas_ozarks"]["status"] == "retrieved_sample"},
             "sources": sources, "historical_baseline_available": ioda_current,
             "independent_regional_probe_sample_available": atlas_current,
             "status": "retrieved_with_coverage_gaps" if gaps else "retrieved",
@@ -466,10 +512,12 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
-    # Standalone opt-in only. The public runner uses the credential-free export.
+    # Optional dedicated Radar Read token. Do not repeat known denied CSV requests on Actions.
     from scripts.county_internet_context import collect as collect_counties
     now = datetime.now(timezone.utc)
-    receipt = collect(now, radar_token=os.environ.get("CLOUDFLARE_RADAR_TOKEN"))
+    hosted = os.environ.get("GITHUB_ACTIONS") == "true"
+    receipt = collect(now, radar_token=os.environ.pop("CLOUDFLARE_RADAR_TOKEN", None),
+                      allow_csv=not hosted)
     # Independent delayed context only. Never combine with the public probe sample.
     receipt["county_test_context"] = collect_counties(now)
     args.output.parent.mkdir(parents=True, exist_ok=True)

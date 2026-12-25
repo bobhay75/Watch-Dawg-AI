@@ -17,9 +17,11 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from urllib.parse import urlencode, urlparse
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 API = "https://tnmaccess.nationalmap.gov/api/v1/products"
+INDEX = "https://index.nationalmap.gov/arcgis/rest/services/3DEPElevationIndex/MapServer/1/query"
+MAX_INDEX_BYTES = 8192
 ROI = (-94.0, 36.4, -92.5, 37.5)  # broad public Ozarks region only
 MAX_PRODUCTS = 20
 MAX_RASTER_BYTES = 50_000_000
@@ -41,16 +43,63 @@ ALLOWED_DOWNLOAD_HOSTS = {
 }
 
 
-def catalog_url() -> str:
+def catalog_url(max_products=MAX_PRODUCTS) -> str:
     return API + "?" + urlencode(
         {
             "bbox": ",".join(str(v) for v in ROI),
             "datasets": "Digital Elevation Model (DEM) 1 meter",
             "prodFormats": "GeoTIFF",
-            "max": MAX_PRODUCTS,
+            "max": max_products,
             "outputFormat": "JSON",
         }
     )
+
+
+def index_url():
+    """Official 3DEP 1-meter footprint query over the same public rectangle."""
+    return INDEX + "?" + urlencode({
+        "where": "1=1", "geometry": ",".join(map(str, ROI)), "geometryType": "esriGeometryEnvelope",
+        "inSR": 4326, "spatialRel": "esriSpatialRelIntersects", "returnGeometry": "false",
+        "returnCountOnly": "true", "f": "json",
+    })
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        raise ValueError("unexpected index redirect")
+
+
+def _read_index(url):
+    if url != index_url():
+        raise ValueError("unapproved index query")
+    request = Request(url, headers={"User-Agent": "Watch-Dawg public 3DEP evidence research"})
+    with build_opener(_NoRedirect).open(request, timeout=15) as response:
+        if response.status != 200 or response.geturl() != url:
+            raise ValueError("unexpected index response")
+        return response.read(MAX_INDEX_BYTES + 1)
+
+
+def _availability(read_index):
+    # Layer 1 is a polygon index. Counts refer to intersecting features only.
+    url = index_url()
+    result = {"status": "unavailable", "url": url,
+              "limits": "USGS 1-meter footprint index. Feature count does not establish product count, GeoTIFF availability, complete geographic coverage, or survey dates."}
+    try:
+        raw = read_index(url)
+        if not isinstance(raw, bytes) or not 0 < len(raw) <= MAX_INDEX_BYTES:
+            raise ValueError("invalid index size")
+        pairs = json.loads(raw, object_pairs_hook=lambda items: items)
+        if (not isinstance(pairs, list) or len(pairs) != 1 or not isinstance(pairs[0], tuple)
+                or pairs[0][0] != "count" or type(pairs[0][1]) is not int or not 0 <= pairs[0][1] <= 2**31-1):
+            raise ValueError("invalid count-only response")
+        result.update(status="availability_only", feature_count=pairs[0][1], bytes=len(raw),
+                      sha256=hashlib.sha256(raw).hexdigest())
+    except Exception as exc:
+        result["error_type"] = type(exc).__name__
+        if isinstance(exc, HTTPError):
+            result["http_status"] = exc.code
+    result["retrieved_at"] = dt.datetime.now(dt.timezone.utc).isoformat()
+    return result
 
 
 def _read(url: str, limit: int, timeout: int = 30) -> bytes:
@@ -80,7 +129,12 @@ def _json(url: str) -> dict:
 def _catalog_with_retry(url, fetch_json, attempts):
     """Retry only bounded transient read-only catalog transport failures."""
     for attempt in range(1, 4):
-        receipt = {"attempt": attempt, "started_at": dt.datetime.now(dt.timezone.utc).isoformat()}
+        # On repeated gateway failures, reduce only page size, never spatial bounds
+        # or product filters. Do not alter a rate-limited query.
+        if attempt == 3 and url == catalog_url() and all(
+                a.get("http_status") in (502, 503, 504) or a.get("error_type") == "TimeoutError" for a in attempts):
+            url = catalog_url(1)
+        receipt = {"attempt": attempt, "url": url, "started_at": dt.datetime.now(dt.timezone.utc).isoformat()}
         attempts.append(receipt)
         try:
             payload = fetch_json(url)
@@ -380,20 +434,30 @@ def _archive_compare(read, compare) -> dict:
     return result
 
 
-def collect(fetch_json=_json, read=_read, compare=_compare_bytes) -> dict:
+def collect(fetch_json=_json, read=_read, compare=_compare_bytes, read_index=_read_index) -> dict:
     url = catalog_url()
     rows = []
-    returned = 0
+    returned = None
+    fallback = {"status": "not_queried"}
     catalog_status = "unavailable"
     catalog_error = None
     catalog_attempts = []
     try:
         payload = _catalog_with_retry(url, fetch_json, catalog_attempts)
         rows = candidates(payload)
+        if "error" in payload or any(not isinstance(item, dict) or not item for item in payload["items"]):
+            raise ValueError("invalid USGS catalog response")
+        if catalog_attempts[-1]["url"] == catalog_url(1) and len(payload["items"]) > 1:
+            raise ValueError("reduced catalog request exceeded its one-record bound")
         returned = len(payload.get("items", []))
         catalog_status = "retrieved"
     except Exception as exc:
         catalog_error = f"{type(exc).__name__}: {exc}"[:400]
+        if ((isinstance(exc, HTTPError) and exc.code in (502, 503, 504))
+                or isinstance(exc, TimeoutError)
+                or (isinstance(exc, URLError) and isinstance(exc.reason, TimeoutError))):
+            fallback = _availability(read_index)
+    url = catalog_attempts[-1]["url"]
     # The current catalog does not establish historical survey dating. Always
     # attempt the bounded fixed archive, even when catalog access fails or only
     # one direct raster is eligible. The historical versions are documented by
@@ -407,9 +471,11 @@ def collect(fetch_json=_json, read=_read, compare=_compare_bytes) -> dict:
         "catalog_error": catalog_error,
         "catalog_attempts": catalog_attempts,
         "catalog_url": url,
+        "catalog_max_products": 1 if url == catalog_url(1) else MAX_PRODUCTS,
+        "catalog_fallback": fallback,
         "broad_region": ROI,
         "returned_products": returned,
-        "eligible_direct_rasters": len(rows),
+        "eligible_direct_rasters": len(rows) if catalog_status == "retrieved" else None,
         "archive": archive,
         "comparison": archive["comparison"],
         "limits": "Public broad-region data only. No private coordinates, requester-pays access, catalog-as-pixel claim, or terrain/hazard inference. Archive production-version differences may reflect newer source data, processing, or corrections; they are not proof of physical terrain change or current conditions.",

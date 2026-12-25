@@ -336,6 +336,52 @@ class SupplementalUtilityTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             utility.bulletin_summary("springfield", self.springfield.replace(b"Posted on", b"Some date"), self.now)
 
+    def test_supplemental_locations_do_not_supply_cooperative_counts(self):
+        for fips, county in (("29009", "Barry"), ("29225", "Webster"), ("29119", "McDonald"), ("29145", "Newton")):
+            data = utility.county_summary(fips, self.payload(fips=fips, name=county, customers_out=4), self.now)
+            self.assertEqual(data["county"], county)
+            self.assertNotIn("reported_outage_value", data)
+            self.assertIn("not independent", data["limits"])
+
+    summary = ("Customers Summary\nCustomers Served: 45,010\nCustomers Out\n7\n"
+               "Last Updated: 12/17/2026 1:55:00 AM CST\n")
+
+    def test_approved_aggregate_digest_no_browser_content(self):
+        report = utility._visible_summary(self.summary + "not exported", self.now)
+        digest = report.pop("sha256")
+        self.assertEqual(digest, hashlib.sha256(json.dumps(report, sort_keys=True).encode()).hexdigest())
+        self.assertNotIn("not exported", str(report))
+        self.assertEqual(report["observed_at_utc"], "2026-12-17T07:55:00+00:00")
+        self.assertEqual((report["customers"], report["customers_out"]), (45010, 7))
+        self.assertEqual(report["url"], "https://whiteriver.outagemap.coop/")
+        explicit_zero = self.summary.replace("Out\n7", "Out\n0")
+        self.assertEqual(utility._visible_summary(explicit_zero, self.now)["customers_out"], 0)
+
+    def test_denied_inconsistent_duplicate_or_stale_do_not_pass(self):
+        for bad in (self.summary+"Forbidden", self.summary+"Customers Out: 7", self.summary*2, "",
+                    self.summary.replace("1:55", "4:55"), self.summary.replace("12/17", "12/16"),
+                    self.summary.replace("CST", "CDT"), self.summary.replace(" CST", ""),
+                    self.summary.replace("45,010", "4"), self.summary.replace("45,010", "0"),
+                    self.summary.replace("Out\n7", "Out\n-7"), self.summary.replace("Out\n7", "Out\n"),
+                    self.summary.replace("Customers Out", "Number of outages")):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                utility._visible_summary(bad, self.now)
+
+    def test_failure_diagnostics_do_not_echo_received_text(self):
+        row = utility._layout(self.summary + "untrusted data 123456789")
+        self.assertNotIn("untrusted", str(row))
+        self.assertNotIn("123456789", str(row))
+        self.assertEqual(row["timestamp_matches"], 1)
+
+    def test_browser_fault_has_bounded_safe_receipt(self):
+        with patch.dict("os.environ", {"DUMMY_WORKFLOW_SECRET":"private"}), patch.object(
+                subprocess, "run", side_effect=subprocess.TimeoutExpired("do not log", 40)) as run:
+            row = utility.direct_summary()
+        self.assertEqual(row["status"], "unavailable")
+        self.assertNotIn("do not log", str(row))
+        self.assertNotIn("DUMMY_WORKFLOW_SECRET", run.call_args.kwargs["env"])
+        self.assertLessEqual(run.call_args.kwargs["timeout"], 40)
+
     def test_county_floor_qualified_and_zero_preserved(self):
         value = utility.county_summary("29209", self.payload(), self.now)
         self.assertEqual(value["customers_out"], 0)

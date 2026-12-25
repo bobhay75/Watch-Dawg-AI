@@ -99,6 +99,8 @@ jobs:
         if: always() && steps.checkout.outcome == 'success'
         run: bash scripts/run_evidence_step.sh internet python3 scripts/sentinel_live_evidence_diagnostic.py internet
       - name: Regional connectivity samples and matched historical windows
+        env:
+          CLOUDFLARE_RADAR_TOKEN: ${{ secrets.WATCH_DAWG_RADAR_READ }}
         if: always() && steps.checkout.outcome == 'success'
         run: bash scripts/run_evidence_step.sh regional-internet python3 -m scripts.regional_internet_evidence --output "$RUNNER_TEMP/evidence/regional-internet.json"
       - name: Install free bounded PDF parser dependency
@@ -109,9 +111,17 @@ jobs:
           else
             bash scripts/run_evidence_step.sh pdf-extractor python3 -m pip install --disable-pip-version-check --only-binary=:all: pypdf==6.21.4
           fi
+      - name: Prepare isolated public utility summary reader
+        if: always() && steps.checkout.outcome == 'success'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/summary-env" --system-site-packages
+          "$RUNNER_TEMP/summary-env/bin/python" -m pip install --only-binary=:all: --disable-pip-version-check selenium==4.29.0
       - name: Official utility and grid operator aggregate evidence
         if: always() && steps.checkout.outcome == 'success'
-        run: bash scripts/run_evidence_step.sh utility python3 scripts/watch_dawg_utility_aggregate.py --output "$RUNNER_TEMP/evidence/utility_aggregate.json"
+        run: |
+          reader="$RUNNER_TEMP/summary-env/bin/python"
+          if [[ ! -x "$reader" ]]; then reader=python3; fi
+          bash scripts/run_evidence_step.sh utility "$reader" scripts/watch_dawg_utility_aggregate.py --public-summary --output "$RUNNER_TEMP/evidence/utility_aggregate.json"
       - name: Retrieve and verify last completed retained diagnostic receipts
         id: previous
         if: always() && steps.checkout.outcome == 'success'
