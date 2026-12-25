@@ -1,0 +1,225 @@
+{
+  "components": {
+    "schemas": {
+      "Case": {
+        "additionalProperties": false,
+        "properties": {
+          "cause": {
+            "enum": [
+              "cyber",
+              "non_cyber",
+              "unknown"
+            ],
+            "type": "string"
+          },
+          "citation": {
+            "type": "string"
+          },
+          "date": {
+            "format": "date",
+            "type": "string"
+          },
+          "date_kind": {
+            "enum": [
+              "disclosed",
+              "disruption",
+              "identified"
+            ],
+            "type": "string"
+          },
+          "id": {
+            "enum": [
+              "US-COMMS-20240222",
+              "US-ENERGY-20210507",
+              "US-HEALTH-20240221",
+              "US-HEALTH-20240508",
+              "US-RESORT-20230912",
+              "US-TRANSPORT-20240824",
+              "US-WATER-20241003"
+            ],
+            "type": "string"
+          },
+          "observations": {
+            "items": {
+              "enum": [
+                "configuration_error",
+                "data_acquisition",
+                "mfa_gap",
+                "ransomware",
+                "service_interruption"
+              ],
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "path": {
+            "type": "string"
+          },
+          "record_sha256": {
+            "pattern": "^[a-f0-9]{64}$",
+            "type": "string"
+          },
+          "revision": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "sector": {
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "format": "uri",
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "summary": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "cause",
+          "citation",
+          "date",
+          "date_kind",
+          "id",
+          "observations",
+          "path",
+          "record_sha256",
+          "revision",
+          "sector",
+          "sources",
+          "summary"
+        ],
+        "type": "object"
+      },
+      "Index": {
+        "additionalProperties": false,
+        "properties": {
+          "cases": {
+            "items": {
+              "$ref": "#/components/schemas/Case"
+            },
+            "type": "array"
+          },
+          "contact": {
+            "format": "uri",
+            "type": "string"
+          },
+          "counts": {
+            "additionalProperties": false,
+            "properties": {
+              "cyber": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "non_cyber": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "cyber",
+              "non_cyber"
+            ],
+            "type": "object"
+          },
+          "edition_date": {
+            "format": "date",
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "cases",
+          "contact",
+          "counts",
+          "edition_date",
+          "scope",
+          "title",
+          "version"
+        ],
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "description": "Research preview of selected historical cases. This sample cannot measure national coverage, incident frequency, risk rankings or the effectiveness of installed defenses.",
+    "title": "Watch-Dawg Resilience Index",
+    "version": "0.1.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/cases/{id}.json": {
+      "get": {
+        "operationId": "getCase",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "enum": [
+                "US-COMMS-20240222",
+                "US-ENERGY-20210507",
+                "US-HEALTH-20240221",
+                "US-HEALTH-20240508",
+                "US-RESORT-20230912",
+                "US-TRANSPORT-20240824",
+                "US-WATER-20241003"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Case"
+                }
+              }
+            },
+            "description": "Research preview of selected historical cases. This sample cannot measure national coverage, incident frequency, risk rankings or the effectiveness of installed defenses."
+          },
+          "404": {
+            "description": "No public record at that path."
+          }
+        }
+      }
+    },
+    "/index.json": {
+      "get": {
+        "operationId": "getIndex",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Index"
+                }
+              }
+            },
+            "description": "Research preview of selected historical cases. This sample cannot measure national coverage, incident frequency, risk rankings or the effectiveness of installed defenses."
+          }
+        }
+      }
+    }
+  },
+  "servers": [
+    {
+      "url": "./"
+    }
+  ]
+}

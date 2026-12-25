@@ -7,6 +7,12 @@ on:
     paths:
       - .github/workflows/isolated-live-sentinel-evidence-v2.yml
       - .github/sentinel-refresh.txt
+      - scripts/sentinel_review.py
+      - scripts/resilience_index.py
+      - scripts/check_index_mobile.py
+      - tests/test_sentinel_review.py
+      - tests/test_resilience_index.py
+      - 'research/resilience/v0.1.0/**'
       - scripts/county_internet_context.py
       - tests/test_county_internet_context.py
       - tests/test_gods_eye_nasa_eonet.py
@@ -66,7 +72,7 @@ jobs:
         if: steps.checkout.outcome == 'success'
         run: |
           set -euo pipefail
-          for suite in public_feeds gods_eye_terrain_diagnostic gods_eye_eonet_retry gods_eye_surface_catalog regional_internet_evidence legacy_internet_retry watch_dawg_utility_aggregate trustworthy_public_review prosper_public_opportunity_diagnostic compare_retained_snapshots retained_attempt defense_learning county_internet_context gods_eye_nasa_eonet; do
+          for suite in public_feeds gods_eye_terrain_diagnostic gods_eye_eonet_retry gods_eye_surface_catalog regional_internet_evidence legacy_internet_retry watch_dawg_utility_aggregate trustworthy_public_review prosper_public_opportunity_diagnostic compare_retained_snapshots retained_attempt defense_learning county_internet_context gods_eye_nasa_eonet sentinel_review resilience_index; do
             bash scripts/run_evidence_step.sh "tests-$suite" python3 -m unittest discover -s tests -p "test_$suite.py" -v
           done
       - name: Execute standalone Watch-Dawg and validate public coverage
@@ -170,6 +176,20 @@ jobs:
       - name: Run standalone multi-source Trust-Worthy evidence review
         if: always() && steps.checkout.outcome == 'success'
         run: bash scripts/run_evidence_step.sh trust-worthy python3 scripts/trustworthy_public_review.py --evidence-dir "$RUNNER_TEMP/evidence" --noaa-dir "$RUNNER_TEMP/skywatch-mo" --eonet-dir "$RUNNER_TEMP/gods-eye" --collect-public-social --output "$RUNNER_TEMP/evidence/trustworthy.json"
+      - name: Verify seven collector reports, disclosure summaries and incident corrections
+        if: always() && steps.checkout.outcome == 'success'
+        run: |
+          args=()
+          if [[ -f "$RUNNER_TEMP/verified-learning/defense-learning.json" && "${{ steps.previous.outcome }}" == success ]]; then
+            args+=(--prior-dir "$RUNNER_TEMP/verified-learning")
+          fi
+          bash scripts/run_evidence_step.sh sentinel-review python3 scripts/sentinel_review.py --evidence-dir "$RUNNER_TEMP/evidence" --output "$RUNNER_TEMP/evidence/sentinel-review.json" "${args[@]}"
+      - name: Check reviewed static edition and local phone layouts
+        if: always() && steps.checkout.outcome == 'success'
+        run: |
+          set -euo pipefail
+          bash scripts/run_evidence_step.sh resilience-index python3 scripts/resilience_index.py --output-dir research/resilience/v0.1.0
+          bash scripts/run_evidence_step.sh index-mobile "$RUNNER_TEMP/summary-env/bin/python" scripts/check_index_mobile.py
       - name: Assemble aggregate execution receipts (no private records)
         if: always() && steps.checkout.outcome == 'success'
         env:
@@ -184,7 +204,7 @@ jobs:
           safe = root / 'aggregate-receipts'
           safe.mkdir(exist_ok=True)
           files, coverage = {}, {}
-          names = ('defense-learning.json','watch-dawg.json','internet.json','regional-internet.json','utility_aggregate.json','prosper.json','snapshot-comparison.json','eonet_transport.json','satellite_pixel.json','surface_catalog.json','terrain.json','trustworthy.json','diagnostic_failure_satellite.json','diagnostic_failure_internet.json','goes-prior.svg','goes-latest.svg','goes-change.svg','exit-codes.tsv')
+          names = ('sentinel-review.json','defense-learning.json','watch-dawg.json','internet.json','regional-internet.json','utility_aggregate.json','prosper.json','snapshot-comparison.json','eonet_transport.json','satellite_pixel.json','surface_catalog.json','terrain.json','trustworthy.json','diagnostic_failure_satellite.json','diagnostic_failure_internet.json','goes-prior.svg','goes-latest.svg','goes-change.svg','exit-codes.tsv')
           for name in names:
               path = evidence / name
               if not path.is_file():

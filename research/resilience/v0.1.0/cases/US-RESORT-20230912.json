@@ -1,0 +1,19 @@
+{
+  "cause": "cyber",
+  "citation": "Watch-Dawg Resilience Index, US-RESORT-20230912, revision 1, edition 0.1.0.",
+  "date": "2023-09-12",
+  "date_kind": "disclosed",
+  "id": "US-RESORT-20230912",
+  "observations": [
+    "service_interruption",
+    "data_acquisition"
+  ],
+  "path": "cases/US-RESORT-20230912.json",
+  "record_sha256": "85b9a70d9894ae49a4e306f340c4b86d0fdf4ec810ab407b752b7a5f1d5495ee",
+  "revision": 1,
+  "sector": "Commercial facilities",
+  "sources": [
+    "https://www.sec.gov/Archives/edgar/data/789570/000119312523251667/d461062d8k.htm"
+  ],
+  "summary": "The operator reported disruptions during containment and separately confirmed acquisition of customer data."
+}

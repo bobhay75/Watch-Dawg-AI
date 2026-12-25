@@ -1,0 +1,19 @@
+{
+  "cause": "cyber",
+  "citation": "Watch-Dawg Resilience Index, US-WATER-20241003, revision 1, edition 0.1.0.",
+  "date": "2024-10-03",
+  "date_kind": "identified",
+  "id": "US-WATER-20241003",
+  "observations": [
+    "service_interruption"
+  ],
+  "path": "cases/US-WATER-20241003.json",
+  "record_sha256": "8e6b13e86e5ca85df1b04fcc36d1c561932b47ae906a53dd2d59bb6e5e7ac200",
+  "revision": 1,
+  "sector": "Water",
+  "sources": [
+    "https://www.sec.gov/Archives/edgar/data/1410636/000119312524233300/d869346d8k.htm",
+    "https://www.sec.gov/Archives/edgar/data/1410636/000141063624000179/ex-991xawkpressreleaseoct1.htm"
+  ],
+  "summary": "Billing and customer access were interrupted. The operator reported no impact on water quality."
+}

@@ -1,0 +1,21 @@
+{
+  "cause": "cyber",
+  "citation": "Watch-Dawg Resilience Index, US-ENERGY-20210507, revision 1, edition 0.1.0.",
+  "date": "2021-05-07",
+  "date_kind": "identified",
+  "id": "US-ENERGY-20210507",
+  "observations": [
+    "mfa_gap",
+    "ransomware",
+    "service_interruption"
+  ],
+  "path": "cases/US-ENERGY-20210507.json",
+  "record_sha256": "6d1ec6dcf85a1358c45fe3af5217cd0058bbd11dd147f32158ebc303e80e368e",
+  "revision": 1,
+  "sector": "Energy",
+  "sources": [
+    "https://www.gao.gov/blog/colonial-pipeline-cyberattack-highlights-need-better-federal-and-private-sector-preparedness-infographic",
+    "https://www.hsgac.senate.gov/media/reps/portman-presses-president-and-ceo-of-colonial-pipeline-on-gaps-in-cybersecurity-practices/"
+  ],
+  "summary": "The operator isolated systems as a precaution after business-system ransomware. The hearing documented an exception to MFA coverage."
+}

@@ -1,0 +1,21 @@
+{
+  "cause": "cyber",
+  "citation": "Watch-Dawg Resilience Index, US-HEALTH-20240221, revision 1, edition 0.1.0.",
+  "date": "2024-02-21",
+  "date_kind": "disruption",
+  "id": "US-HEALTH-20240221",
+  "observations": [
+    "ransomware",
+    "mfa_gap",
+    "service_interruption",
+    "data_acquisition"
+  ],
+  "path": "cases/US-HEALTH-20240221.json",
+  "record_sha256": "efc7a013f9002904a032d83a188fd6d3d1229e9b025b9fa66029689a9b376d9e",
+  "revision": 1,
+  "sector": "Health",
+  "sources": [
+    "https://www.finance.senate.gov/wp-content/uploads/media/doc/0501_witty_testimony.pdf"
+  ],
+  "summary": "The clearinghouse reported an MFA gap, lost data confidentiality, ransomware and interrupted services for providers."
+}

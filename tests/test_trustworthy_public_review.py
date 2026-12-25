@@ -363,10 +363,6 @@ class PublicReviewTests(unittest.TestCase):
         self.assertFalse(tw.fresh((NOW - timedelta(days=1)).isoformat(), NOW))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class SupplementalEvidenceTests(unittest.TestCase):
     def test_index_cannot_pass_catalog_or_report_zero_products(self):
         from scripts import gods_eye_terrain_diagnostic as terrain
@@ -408,3 +404,7 @@ class SupplementalEvidenceTests(unittest.TestCase):
         review = tw.review_regional_internet(doc,NOW)[-1]
         self.assertEqual(review["coverage_status"],"unavailable_or_incomplete")
         self.assertIn("secondary_ioda_context",review["summary"])
+
+
+if __name__ == "__main__":
+    unittest.main()

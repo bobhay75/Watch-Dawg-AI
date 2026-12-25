@@ -1,0 +1,18 @@
+{
+  "cause": "cyber",
+  "citation": "Watch-Dawg Resilience Index, US-HEALTH-20240508, revision 1, edition 0.1.0.",
+  "date": "2024-05-08",
+  "date_kind": "disruption",
+  "id": "US-HEALTH-20240508",
+  "observations": [
+    "service_interruption"
+  ],
+  "path": "cases/US-HEALTH-20240508.json",
+  "record_sha256": "d97e9fa9b3145c77fecbf39c9c481e0cf92c3048c3c7e8884051d1c05df80307",
+  "revision": 1,
+  "sector": "Health",
+  "sources": [
+    "https://about.ascension.org/-/media/project/ascension/about/section-about/financials/2024/consolidated-ascension-financial-statements-q4-fy24.pdf"
+  ],
+  "summary": "The provider shifted to downtime procedures and reported delays in insurance and payment processing."
+}

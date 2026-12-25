@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Watch-Dawg Resilience Index · Research preview</title><style>
+*{box-sizing:border-box}
+body{margin:0;background:#f6f6ef;color:#162f32;font:1rem/1.56 system-ui,sans-serif;overflow-wrap:anywhere}
+header{background:#10383a;color:white;border-bottom:5px solid #dfac57}
+main,section,footer{max-width:64rem;margin:auto;padding:2rem clamp(1rem,5vw,3rem)}
+a{color:#006557;text-underline-offset:4px}
+a:hover,a:focus-visible{background:#fff2bf;color:#123}
+small,.flag{font-size:.77rem;font-weight:700;letter-spacing:.12em;text-transform:uppercase}
+small{color:#ade4d2}
+h1,h2,p{margin:0 0 .75rem}
+h1{font:normal clamp(2.3rem,6vw,4.2rem)/1.05 Georgia,serif;letter-spacing:-.03em;margin:.8rem 0}
+h2{font-size:1.35rem;line-height:1.25}
+header p{max-width:65ch;color:#d9efec}
+nav,.links,.meta,.stats{display:flex;flex-wrap:wrap;gap:.6rem 1.3rem;align-items:center}
+.stats{margin-top:1.5rem}
+.stats strong{font-size:1.5rem;margin-right:.2rem;color:#ffcf83}
+nav{padding-bottom:1.2rem}
+article,aside{border:1px solid #ceded8;background:white;padding:clamp(1rem,3vw,1.6rem);border-radius:12px;margin:0 0 1.2rem}
+aside{background:#e8f2eb}
+article:target{outline:3px solid #95712d}
+.meta{font-size:.88rem;color:#4d6465;margin-bottom:.8rem;justify-content:space-between}
+.flag{color:#006659}
+.non_cyber{border-left:5px solid #c3781e}
+.non_cyber .flag{color:#8c5108}
+.tag{display:inline-block;padding:.2rem .55rem;margin:0 .3rem .3rem 0;border-radius:4px;background:#edf3ef;font-size:.84rem}
+.links{border-top:1px solid #e1e7e3;margin-top:.7rem;padding-top:.65rem;font-size:.93rem}
+details{margin-top:.7rem;font-size:.92rem}
+summary{cursor:pointer;font-weight:650}
+footer{border-top:1px solid #ccd7d3;padding-top:1rem}
+@media print{article{break-inside:avoid}header,small,header p,.stats strong{background:white;color:#123}}
+</style></head>
+<body><header><section><small>Watch-Dawg &nbsp; / &nbsp; Research preview &nbsp; / &nbsp; v0.1.0</small>
+<h1>Resilience Index</h1><p>Research preview of selected historical cases. This sample cannot measure national coverage, incident frequency, risk rankings or the effectiveness of installed defenses.</p>
+<div class="stats"><span><strong>7</strong> cases</span><span><strong>6</strong> cyber incidents</span><span><strong>1</strong> non-cyber disruption</span></div></section></header>
+<main><nav aria-label="Index resources"><a href="#method">Method</a><a href="index.json">All cases · JSON</a>
+<a href="openapi.json">OpenAPI</a><a href="https://bobsome1.com/">Contact Watch-Dawg</a></nav>
+<aside><h2>Did an outage mean a cyberattack?</h2>
+<p>The <a href="#US-COMMS-20240222">wireless outage</a> and the
+<a href="#US-HEALTH-20240221">health clearinghouse disruption</a> both interrupted service.
+The source records establish different causes. Compare the two before assigning a cause to another disruption.</p></aside>
+<article id="US-WATER-20241003" class="cyber">
+<div class="meta"><span class="flag">Cyber incident</span>
+<span>Identified · <time>2024-10-03</time></span></div>
+<h2>Water</h2><p>Billing and customer access were interrupted. The operator reported no impact on water quality.</p><div><span class="tag">Service interruption</span></div>
+<div class="links"><strong>Sources</strong> <a href="https://www.sec.gov/Archives/edgar/data/1410636/000119312524233300/d869346d8k.htm">1. SEC filing</a> <a href="https://www.sec.gov/Archives/edgar/data/1410636/000141063624000179/ex-991xawkpressreleaseoct1.htm">2. SEC filing</a></div>
+<details><summary>Cite US-WATER-20241003 · Rev. 1</summary>
+<p>Watch-Dawg Resilience Index, US-WATER-20241003, revision 1, edition 0.1.0.</p>
+<a href="#US-WATER-20241003">Section link</a> · <a href="cases/US-WATER-20241003.json">Case JSON</a></details>
+</article>
+<article id="US-TRANSPORT-20240824" class="cyber">
+<div class="meta"><span class="flag">Cyber incident</span>
+<span>Identified · <time>2024-08-24</time></span></div>
+<h2>Transportation</h2><p>The operator reported ransomware, interrupted services and subsequent confirmation of personal data theft.</p><div><span class="tag">Ransomware</span><span class="tag">Service interruption</span><span class="tag">Data acquisition</span></div>
+<div class="links"><strong>Sources</strong> <a href="https://www.portseattle.org/news/port-cyberattack-archive">1. Port of Seattle</a></div>
+<details><summary>Cite US-TRANSPORT-20240824 · Rev. 1</summary>
+<p>Watch-Dawg Resilience Index, US-TRANSPORT-20240824, revision 1, edition 0.1.0.</p>
+<a href="#US-TRANSPORT-20240824">Section link</a> · <a href="cases/US-TRANSPORT-20240824.json">Case JSON</a></details>
+</article>
+<article id="US-HEALTH-20240508" class="cyber">
+<div class="meta"><span class="flag">Cyber incident</span>
+<span>Disruption · <time>2024-05-08</time></span></div>
+<h2>Health</h2><p>The provider shifted to downtime procedures and reported delays in insurance and payment processing.</p><div><span class="tag">Service interruption</span></div>
+<div class="links"><strong>Sources</strong> <a href="https://about.ascension.org/-/media/project/ascension/about/section-about/financials/2024/consolidated-ascension-financial-statements-q4-fy24.pdf">1. Ascension</a></div>
+<details><summary>Cite US-HEALTH-20240508 · Rev. 1</summary>
+<p>Watch-Dawg Resilience Index, US-HEALTH-20240508, revision 1, edition 0.1.0.</p>
+<a href="#US-HEALTH-20240508">Section link</a> · <a href="cases/US-HEALTH-20240508.json">Case JSON</a></details>
+</article>
+<article id="US-COMMS-20240222" class="non_cyber">
+<div class="meta"><span class="flag">Non-cyber disruption</span>
+<span>Disruption · <time>2024-02-22</time></span></div>
+<h2>Communications</h2><p>The FCC attributed a national wireless outage to a configuration error. Use this case to test for false cyber attribution.</p><div><span class="tag">Configuration error</span><span class="tag">Service interruption</span></div>
+<div class="links"><strong>Sources</strong> <a href="https://docs.fcc.gov/public/attachments/DOC-404150A1.pdf">1. FCC</a></div>
+<details><summary>Cite US-COMMS-20240222 · Rev. 1</summary>
+<p>Watch-Dawg Resilience Index, US-COMMS-20240222, revision 1, edition 0.1.0.</p>
+<a href="#US-COMMS-20240222">Section link</a> · <a href="cases/US-COMMS-20240222.json">Case JSON</a></details>
+</article>
+<article id="US-HEALTH-20240221" class="cyber">
+<div class="meta"><span class="flag">Cyber incident</span>
+<span>Disruption · <time>2024-02-21</time></span></div>
+<h2>Health</h2><p>The clearinghouse reported an MFA gap, lost data confidentiality, ransomware and interrupted services for providers.</p><div><span class="tag">Ransomware</span><span class="tag">Multifactor authentication gap</span><span class="tag">Service interruption</span><span class="tag">Data acquisition</span></div>
+<div class="links"><strong>Sources</strong> <a href="https://www.finance.senate.gov/wp-content/uploads/media/doc/0501_witty_testimony.pdf">1. Senate testimony</a></div>
+<details><summary>Cite US-HEALTH-20240221 · Rev. 1</summary>
+<p>Watch-Dawg Resilience Index, US-HEALTH-20240221, revision 1, edition 0.1.0.</p>
+<a href="#US-HEALTH-20240221">Section link</a> · <a href="cases/US-HEALTH-20240221.json">Case JSON</a></details>
+</article>
+<article id="US-RESORT-20230912" class="cyber">
+<div class="meta"><span class="flag">Cyber incident</span>
+<span>Disclosed · <time>2023-09-12</time></span></div>
+<h2>Commercial facilities</h2><p>The operator reported disruptions during containment and separately confirmed acquisition of customer data.</p><div><span class="tag">Service interruption</span><span class="tag">Data acquisition</span></div>
+<div class="links"><strong>Sources</strong> <a href="https://www.sec.gov/Archives/edgar/data/789570/000119312523251667/d461062d8k.htm">1. SEC filing</a></div>
+<details><summary>Cite US-RESORT-20230912 · Rev. 1</summary>
+<p>Watch-Dawg Resilience Index, US-RESORT-20230912, revision 1, edition 0.1.0.</p>
+<a href="#US-RESORT-20230912">Section link</a> · <a href="cases/US-RESORT-20230912.json">Case JSON</a></details>
+</article>
+<article id="US-ENERGY-20210507" class="cyber">
+<div class="meta"><span class="flag">Cyber incident</span>
+<span>Identified · <time>2021-05-07</time></span></div>
+<h2>Energy</h2><p>The operator isolated systems as a precaution after business-system ransomware. The hearing documented an exception to MFA coverage.</p><div><span class="tag">Multifactor authentication gap</span><span class="tag">Ransomware</span><span class="tag">Service interruption</span></div>
+<div class="links"><strong>Sources</strong> <a href="https://www.gao.gov/blog/colonial-pipeline-cyberattack-highlights-need-better-federal-and-private-sector-preparedness-infographic">1. GAO</a> <a href="https://www.hsgac.senate.gov/media/reps/portman-presses-president-and-ceo-of-colonial-pipeline-on-gaps-in-cybersecurity-practices/">2. Senate committee</a></div>
+<details><summary>Cite US-ENERGY-20210507 · Rev. 1</summary>
+<p>Watch-Dawg Resilience Index, US-ENERGY-20210507, revision 1, edition 0.1.0.</p>
+<a href="#US-ENERGY-20210507">Section link</a> · <a href="cases/US-ENERGY-20210507.json">Case JSON</a></details>
+</article>
+<aside id="method"><h2>How to use this edition</h2>
+<p>The lab reviewed a selected set of public records. Each case has one ID even when several sources describe it.
+Dates refer to identification, disclosure or disruption as labeled. Observations can overlap.
+Missing details remain unknown. Sources may change after publication.</p>
+<p>To cite a case, expand its citation and include the source links and the edition.
+Corrections keep the ID and increment the revision. The JSON digest identifies the reviewed record.
+This static edition contains no live monitoring or private customer data.</p></aside></main>
+<footer>Edition 0.1.0 · 2026-12-25 · <a href="https://bobsome1.com/">bobsome1.com</a></footer></body></html>

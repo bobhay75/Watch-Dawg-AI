@@ -1,0 +1,19 @@
+{
+  "cause": "non_cyber",
+  "citation": "Watch-Dawg Resilience Index, US-COMMS-20240222, revision 1, edition 0.1.0.",
+  "date": "2024-02-22",
+  "date_kind": "disruption",
+  "id": "US-COMMS-20240222",
+  "observations": [
+    "configuration_error",
+    "service_interruption"
+  ],
+  "path": "cases/US-COMMS-20240222.json",
+  "record_sha256": "7e37eae5cb43003294bc3b3fe79866a3120c3732f9287078a712b07460305d74",
+  "revision": 1,
+  "sector": "Communications",
+  "sources": [
+    "https://docs.fcc.gov/public/attachments/DOC-404150A1.pdf"
+  ],
+  "summary": "The FCC attributed a national wireless outage to a configuration error. Use this case to test for false cyber attribution."
+}

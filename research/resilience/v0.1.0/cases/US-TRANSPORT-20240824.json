@@ -1,0 +1,20 @@
+{
+  "cause": "cyber",
+  "citation": "Watch-Dawg Resilience Index, US-TRANSPORT-20240824, revision 1, edition 0.1.0.",
+  "date": "2024-08-24",
+  "date_kind": "identified",
+  "id": "US-TRANSPORT-20240824",
+  "observations": [
+    "ransomware",
+    "service_interruption",
+    "data_acquisition"
+  ],
+  "path": "cases/US-TRANSPORT-20240824.json",
+  "record_sha256": "f3f52a882e0eabf9ea0273990c4a1b51239a20017c00bccbda77a8c48e370eb8",
+  "revision": 1,
+  "sector": "Transportation",
+  "sources": [
+    "https://www.portseattle.org/news/port-cyberattack-archive"
+  ],
+  "summary": "The operator reported ransomware, interrupted services and subsequent confirmation of personal data theft."
+}

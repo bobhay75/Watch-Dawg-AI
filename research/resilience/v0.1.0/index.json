@@ -1,0 +1,150 @@
+{
+  "cases": [
+    {
+      "cause": "cyber",
+      "citation": "Watch-Dawg Resilience Index, US-WATER-20241003, revision 1, edition 0.1.0.",
+      "date": "2024-10-03",
+      "date_kind": "identified",
+      "id": "US-WATER-20241003",
+      "observations": [
+        "service_interruption"
+      ],
+      "path": "cases/US-WATER-20241003.json",
+      "record_sha256": "8e6b13e86e5ca85df1b04fcc36d1c561932b47ae906a53dd2d59bb6e5e7ac200",
+      "revision": 1,
+      "sector": "Water",
+      "sources": [
+        "https://www.sec.gov/Archives/edgar/data/1410636/000119312524233300/d869346d8k.htm",
+        "https://www.sec.gov/Archives/edgar/data/1410636/000141063624000179/ex-991xawkpressreleaseoct1.htm"
+      ],
+      "summary": "Billing and customer access were interrupted. The operator reported no impact on water quality."
+    },
+    {
+      "cause": "cyber",
+      "citation": "Watch-Dawg Resilience Index, US-TRANSPORT-20240824, revision 1, edition 0.1.0.",
+      "date": "2024-08-24",
+      "date_kind": "identified",
+      "id": "US-TRANSPORT-20240824",
+      "observations": [
+        "ransomware",
+        "service_interruption",
+        "data_acquisition"
+      ],
+      "path": "cases/US-TRANSPORT-20240824.json",
+      "record_sha256": "f3f52a882e0eabf9ea0273990c4a1b51239a20017c00bccbda77a8c48e370eb8",
+      "revision": 1,
+      "sector": "Transportation",
+      "sources": [
+        "https://www.portseattle.org/news/port-cyberattack-archive"
+      ],
+      "summary": "The operator reported ransomware, interrupted services and subsequent confirmation of personal data theft."
+    },
+    {
+      "cause": "cyber",
+      "citation": "Watch-Dawg Resilience Index, US-HEALTH-20240508, revision 1, edition 0.1.0.",
+      "date": "2024-05-08",
+      "date_kind": "disruption",
+      "id": "US-HEALTH-20240508",
+      "observations": [
+        "service_interruption"
+      ],
+      "path": "cases/US-HEALTH-20240508.json",
+      "record_sha256": "d97e9fa9b3145c77fecbf39c9c481e0cf92c3048c3c7e8884051d1c05df80307",
+      "revision": 1,
+      "sector": "Health",
+      "sources": [
+        "https://about.ascension.org/-/media/project/ascension/about/section-about/financials/2024/consolidated-ascension-financial-statements-q4-fy24.pdf"
+      ],
+      "summary": "The provider shifted to downtime procedures and reported delays in insurance and payment processing."
+    },
+    {
+      "cause": "non_cyber",
+      "citation": "Watch-Dawg Resilience Index, US-COMMS-20240222, revision 1, edition 0.1.0.",
+      "date": "2024-02-22",
+      "date_kind": "disruption",
+      "id": "US-COMMS-20240222",
+      "observations": [
+        "configuration_error",
+        "service_interruption"
+      ],
+      "path": "cases/US-COMMS-20240222.json",
+      "record_sha256": "7e37eae5cb43003294bc3b3fe79866a3120c3732f9287078a712b07460305d74",
+      "revision": 1,
+      "sector": "Communications",
+      "sources": [
+        "https://docs.fcc.gov/public/attachments/DOC-404150A1.pdf"
+      ],
+      "summary": "The FCC attributed a national wireless outage to a configuration error. Use this case to test for false cyber attribution."
+    },
+    {
+      "cause": "cyber",
+      "citation": "Watch-Dawg Resilience Index, US-HEALTH-20240221, revision 1, edition 0.1.0.",
+      "date": "2024-02-21",
+      "date_kind": "disruption",
+      "id": "US-HEALTH-20240221",
+      "observations": [
+        "ransomware",
+        "mfa_gap",
+        "service_interruption",
+        "data_acquisition"
+      ],
+      "path": "cases/US-HEALTH-20240221.json",
+      "record_sha256": "efc7a013f9002904a032d83a188fd6d3d1229e9b025b9fa66029689a9b376d9e",
+      "revision": 1,
+      "sector": "Health",
+      "sources": [
+        "https://www.finance.senate.gov/wp-content/uploads/media/doc/0501_witty_testimony.pdf"
+      ],
+      "summary": "The clearinghouse reported an MFA gap, lost data confidentiality, ransomware and interrupted services for providers."
+    },
+    {
+      "cause": "cyber",
+      "citation": "Watch-Dawg Resilience Index, US-RESORT-20230912, revision 1, edition 0.1.0.",
+      "date": "2023-09-12",
+      "date_kind": "disclosed",
+      "id": "US-RESORT-20230912",
+      "observations": [
+        "service_interruption",
+        "data_acquisition"
+      ],
+      "path": "cases/US-RESORT-20230912.json",
+      "record_sha256": "85b9a70d9894ae49a4e306f340c4b86d0fdf4ec810ab407b752b7a5f1d5495ee",
+      "revision": 1,
+      "sector": "Commercial facilities",
+      "sources": [
+        "https://www.sec.gov/Archives/edgar/data/789570/000119312523251667/d461062d8k.htm"
+      ],
+      "summary": "The operator reported disruptions during containment and separately confirmed acquisition of customer data."
+    },
+    {
+      "cause": "cyber",
+      "citation": "Watch-Dawg Resilience Index, US-ENERGY-20210507, revision 1, edition 0.1.0.",
+      "date": "2021-05-07",
+      "date_kind": "identified",
+      "id": "US-ENERGY-20210507",
+      "observations": [
+        "mfa_gap",
+        "ransomware",
+        "service_interruption"
+      ],
+      "path": "cases/US-ENERGY-20210507.json",
+      "record_sha256": "6d1ec6dcf85a1358c45fe3af5217cd0058bbd11dd147f32158ebc303e80e368e",
+      "revision": 1,
+      "sector": "Energy",
+      "sources": [
+        "https://www.gao.gov/blog/colonial-pipeline-cyberattack-highlights-need-better-federal-and-private-sector-preparedness-infographic",
+        "https://www.hsgac.senate.gov/media/reps/portman-presses-president-and-ceo-of-colonial-pipeline-on-gaps-in-cybersecurity-practices/"
+      ],
+      "summary": "The operator isolated systems as a precaution after business-system ransomware. The hearing documented an exception to MFA coverage."
+    }
+  ],
+  "contact": "https://bobsome1.com/",
+  "counts": {
+    "cyber": 6,
+    "non_cyber": 1
+  },
+  "edition_date": "2026-12-25",
+  "scope": "Research preview of selected historical cases. This sample cannot measure national coverage, incident frequency, risk rankings or the effectiveness of installed defenses.",
+  "title": "Watch-Dawg Resilience Index",
+  "version": "0.1.0"
+}

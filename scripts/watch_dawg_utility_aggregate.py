@@ -572,8 +572,26 @@ def _visible_summary(content, now, *, local_zone=False):
 def _layout(text):
     # Fixed vocabulary only, no untrusted strings or map values in diagnostics.
     vocabulary = "customer customers member members meters summary total served tracked affected out outages without power interrupted update updated last refresh reported date time".split()
-    return {"visible_labels": sorted(set(vocabulary).intersection(re.findall(r"[a-z]+", text.lower()))),
+    mask = []
+    for line in text.splitlines()[:100]:
+        words = re.findall(r"[a-z]+|[0-9]+|[/,:.%]", line.lower())
+        allowed = set(vocabulary + ["as","of","am","pm","ct","cdt","cst","utc","county","areas","system","last","at","on","electric","overall","by","affected","restored","unserved","in","service","report","updated","served"])
+        if words and all(w in allowed or w.isdigit() or w in "/,:.%" for w in words):
+            mask.append(" ".join("#" if w.isdigit() else w for w in words)[:90])
+        if len(mask) >= 22:
+            break
+    return {"aggregate_layout": mask, "visible_labels": sorted(set(vocabulary).intersection(re.findall(r"[a-z]+", text.lower()))),
             "timestamp_matches": len(_STAMP.findall(text))}
+
+
+def public_view(url):
+    # Single-page map navigation may add its own fragment or default view.
+    # Only read visible labels on the operator's original HTTPS origin.
+    try:
+        view = urlparse(url)
+        return view.scheme == "https" and view.netloc == urlparse(SUMMARY_URL).netloc
+    except (ValueError, TypeError):
+        return False
 
 
 def _read_summary():
@@ -593,11 +611,13 @@ def _read_summary():
         browser.set_page_load_timeout(15)
         browser.get(SUMMARY_URL)
         for _ in range(6):
-            if browser.current_url != SUMMARY_URL:
+            if not public_view(browser.current_url):
                 return {"status": "unavailable", "reason": "unexpected_destination"}
             visible = browser.find_element(By.TAG_NAME, "body").text
             if _DENIED.search(visible):
                 return {"status": "unavailable", "reason": "access_denied"}
+            if not public_view(browser.current_url):
+                return {"status": "unavailable", "reason": "unexpected_destination"}
             try:
                 return _visible_summary(visible, datetime.now(timezone.utc), local_zone=True)
             except ValueError:
