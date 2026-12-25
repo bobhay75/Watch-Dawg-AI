@@ -380,6 +380,18 @@ class SupplementalUtilityTests(unittest.TestCase):
                     "https://other@whiteriver.outagemap.coop/", "file:///tmp/test", "about:blank"):
             self.assertFalse(utility.public_view(url))
 
+    def test_public_provider_origins_cannot_be_exchanged(self):
+        key = "ozark_electric"
+        target = "https://ozarkelectric.outagemap.coop/"
+        self.assertFalse(utility.public_view(utility.SUMMARY_URL, key))
+        self.assertFalse(utility.public_view(target))
+        self.assertTrue(utility.public_view(target+"#summary", key))
+        self.assertFalse(utility.public_view(target, "unknown"))
+        value = utility._visible_summary(self.summary, self.now, provider=key)
+        self.assertEqual((value["url"],value["provider"]),(target, "Ozark Electric Cooperative"))
+        with self.assertRaises(ValueError):
+            utility.direct_summary("unknown")
+
     def test_browser_fault_has_bounded_safe_receipt(self):
         with patch.dict("os.environ", {"DUMMY_WORKFLOW_SECRET":"private"}), patch.object(
                 subprocess, "run", side_effect=subprocess.TimeoutExpired("do not log", 40)) as run:

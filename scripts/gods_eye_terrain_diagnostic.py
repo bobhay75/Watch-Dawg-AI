@@ -24,6 +24,14 @@ INDEX = "https://index.nationalmap.gov/arcgis/rest/services/3DEPElevationIndex/M
 MAX_INDEX_BYTES = 8192
 ROI = (-94.0, 36.4, -92.5, 37.5)  # broad public Ozarks region only
 MAX_PRODUCTS = 20
+GRID_LIMIT = MAX_PRODUCTS // 4
+GRID_MAX_BYTES = 1_000_000
+GRID_TIMEOUT = 15
+GRID_BUDGET = 60
+GRID_BOXES = (
+    (-94.0, 36.4, -93.25, 36.95), (-93.25, 36.4, -92.5, 36.95),
+    (-94.0, 36.95, -93.25, 37.5), (-93.25, 36.95, -92.5, 37.5),
+)
 MAX_RASTER_BYTES = 50_000_000
 MAX_ARCHIVE_BYTES = 65_000_000
 MAX_XML_BYTES = 200_000
@@ -43,10 +51,10 @@ ALLOWED_DOWNLOAD_HOSTS = {
 }
 
 
-def catalog_url(max_products=MAX_PRODUCTS) -> str:
+def catalog_url(max_products=MAX_PRODUCTS, region=ROI) -> str:
     return API + "?" + urlencode(
         {
-            "bbox": ",".join(str(v) for v in ROI),
+            "bbox": ",".join(str(v) for v in region),
             "datasets": "Digital Elevation Model (DEM) 1 meter",
             "prodFormats": "GeoTIFF",
             "max": max_products,
@@ -67,6 +75,68 @@ def index_url():
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         raise ValueError("unexpected index redirect")
+
+
+def _read_grid(url, timeout):
+    if url not in {catalog_url(GRID_LIMIT, region) for region in GRID_BOXES}:
+        raise ValueError("unapproved grid query")
+    request = Request(url, headers={"User-Agent": "Watch-Dawg public 3DEP evidence research"})
+    with build_opener(_NoRedirect).open(request, timeout=timeout) as response:
+        if response.status != 200 or response.geturl() != url:
+            raise ValueError("unexpected grid response")
+        return response.read(GRID_MAX_BYTES + 1)
+
+
+def _grid_items(raw):
+    if not isinstance(raw, bytes) or not 0 < len(raw) <= GRID_MAX_BYTES:
+        raise ValueError("invalid grid response size")
+    payload = json.loads(raw)
+    if not isinstance(payload, dict) or "error" in payload or payload.get("errors"):
+        raise ValueError("invalid grid response")
+    items, total = payload.get("items"), payload.get("total")
+    if (not isinstance(items, list) or len(items) > GRID_LIMIT
+            or type(total) is not int or total < len(items) or (not items and total)):
+        raise ValueError("invalid grid counts")
+    hashes = set()
+    for item in items:
+        source = item.get("sourceId") if isinstance(item, dict) else None
+        if not isinstance(source, str) or not 1 <= len(source.strip()) <= 256:
+            raise ValueError("invalid grid product identifier")
+        hashes.add(hashlib.sha256(source.strip().encode("utf-8")).hexdigest())
+    if len(hashes) != len(items):
+        raise ValueError("duplicate grid product")
+    return sorted(hashes)
+
+
+def _grid_catalog(read_grid):
+    """One sequential page per quadrant. Adjacent pages can share tile IDs."""
+    pages, seen, received = [], set(), 0
+    deadline = time.monotonic() + GRID_BUDGET
+    stop = False
+    for region in GRID_BOXES:
+        page = {"url": catalog_url(GRID_LIMIT, region), "status": "not_queried"}
+        pages.append(page)
+        remaining = deadline - time.monotonic()
+        if stop or remaining < 1:
+            continue
+        try:
+            raw = read_grid(page["url"], min(remaining, GRID_TIMEOUT))
+            products = _grid_items(raw)
+            if time.monotonic() > deadline:
+                raise TimeoutError("grid time budget exhausted")
+            page.update(status="retrieved", returned_products=len(products), product_hashes=products,
+                        bytes=len(raw), sha256=hashlib.sha256(raw).hexdigest())
+            seen.update(products)
+            received += 1
+        except Exception as exc:
+            page.update(status="unavailable", error_type=type(exc).__name__)
+            if isinstance(exc, HTTPError):
+                page["http_status"] = exc.code
+                stop = exc.code not in (502, 503, 504) or bool(exc.headers and exc.headers.get("Retry-After"))
+        page["retrieved_at"] = dt.datetime.now(dt.timezone.utc).isoformat()
+    return {"status": "retrieved" if received == 4 else "partial" if received else "unavailable",
+            "pages": pages, "unique_products": len(seen) if received else None,
+            "limits": "One page per quadrant over the original area. Counts deduplicate source IDs across overlapping products. This sample cannot establish complete inventory, acquisition date or elevation change."}
 
 
 def _read_index(url):
@@ -434,11 +504,12 @@ def _archive_compare(read, compare) -> dict:
     return result
 
 
-def collect(fetch_json=_json, read=_read, compare=_compare_bytes, read_index=_read_index) -> dict:
+def collect(fetch_json=_json, read=_read, compare=_compare_bytes, read_index=_read_index, read_grid=None) -> dict:
     url = catalog_url()
     rows = []
     returned = None
     fallback = {"status": "not_queried"}
+    grid = {"status": "not_queried", "pages": [], "unique_products": None}
     catalog_status = "unavailable"
     catalog_error = None
     catalog_attempts = []
@@ -456,16 +527,27 @@ def collect(fetch_json=_json, read=_read, compare=_compare_bytes, read_index=_re
         if ((isinstance(exc, HTTPError) and exc.code in (502, 503, 504))
                 or isinstance(exc, TimeoutError)
                 or (isinstance(exc, URLError) and isinstance(exc.reason, TimeoutError))):
-            fallback = _availability(read_index)
+            if (read_grid is not None and len(catalog_attempts) == 3
+                    and all(a.get("http_status") in (502, 503, 504) or a.get("error_type") == "TimeoutError"
+                            for a in catalog_attempts)
+                    and not (isinstance(exc, HTTPError) and exc.headers and exc.headers.get("Retry-After"))):
+                grid = _grid_catalog(read_grid)
+            if grid["status"] != "retrieved":
+                fallback = _availability(read_index)
     url = catalog_attempts[-1]["url"]
     # The current catalog does not establish historical survey dating. Always
     # attempt the bounded fixed archive, even when catalog access fails or only
     # one direct raster is eligible. The historical versions are documented by
     # USGS and share one fixed regional public tile.
     archive = _archive_compare(read, compare)
+    status = "coverage_incomplete"
+    if archive["comparison"].get("status") == "completed":
+        status = ("comparison_completed" if catalog_status == "retrieved"
+                  else "comparison_completed_with_grid_catalog" if grid["status"] == "retrieved"
+                  else "comparison_completed_with_catalog_gap")
     return {
         "retrieved_at": dt.datetime.now(dt.timezone.utc).isoformat(),
-        "status": ("comparison_completed" if catalog_status == "retrieved" else "comparison_completed_with_catalog_gap") if archive["comparison"].get("status") == "completed" else "coverage_incomplete",
+        "status": status,
         "source": "USGS TNMAccess 3DEP and historical 1 arc-second archive",
         "catalog_status": catalog_status,
         "catalog_error": catalog_error,
@@ -473,6 +555,7 @@ def collect(fetch_json=_json, read=_read, compare=_compare_bytes, read_index=_re
         "catalog_url": url,
         "catalog_max_products": 1 if url == catalog_url(1) else MAX_PRODUCTS,
         "catalog_fallback": fallback,
+        "catalog_grid": grid,
         "broad_region": ROI,
         "returned_products": returned,
         "eligible_direct_rasters": len(rows) if catalog_status == "retrieved" else None,
@@ -483,7 +566,7 @@ def collect(fetch_json=_json, read=_read, compare=_compare_bytes, read_index=_re
 
 
 def main() -> int:
-    report = collect()
+    report = collect(read_grid=_read_grid)
     print("TERRAIN_EVIDENCE " + json.dumps(report, sort_keys=True))
     folder = Path(os.environ.get("SENTINEL_EVIDENCE_DIR", "."))
     folder.mkdir(parents=True, exist_ok=True)

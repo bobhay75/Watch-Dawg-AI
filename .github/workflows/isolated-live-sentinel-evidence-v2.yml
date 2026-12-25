@@ -244,6 +244,18 @@ jobs:
               with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
                   print("## Watch-Dawg defensive review", file=out)
                   print(f"{missing} of {len(sources)} source reviews marked unavailable or incomplete. Check the receipt for other limits.\n", file=out)
+                  if 'sentinel-review.json' in files:
+                      checked = json.loads((safe / 'sentinel-review.json').read_bytes())
+                      pending = checked["open_gaps"]
+                      print(f"### Original gaps still open · {len(pending)} of 5", file=out)
+                      for name in pending:
+                          reason = checked["gaps"][name]["reason"]
+                          print(f"- {name} · {reason}", file=out)
+                      if checked["status"] == "incomplete":
+                          print("::warning::Coverage incomplete. See sentinel-review.json for the current limits.")
+                  else:
+                      print("::warning::Cross-check unavailable. Do not infer full coverage.")
+                      print("Cross-check unavailable.", file=out)
                   print("### Historical evidence", file=out)
                   print("Each row counts distinct reviewed cases. Themes can overlap. No live defenses were evaluated.\n", file=out)
                   for row in lesson['historical']['drills']:

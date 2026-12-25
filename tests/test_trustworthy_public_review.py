@@ -382,6 +382,31 @@ class SupplementalEvidenceTests(unittest.TestCase):
         doc["returned_products"] = 10
         self.assertEqual(check()["coverage_status"],"unavailable_or_incomplete")
 
+    def test_grid_requires_correct_pages_and_deduplicated_count(self):
+        from scripts import gods_eye_terrain_diagnostic as terrain
+        pages=[{"url":terrain.catalog_url(5,box),"status":"retrieved","retrieved_at":STAMP,
+                "bytes":600,"sha256":HASH,"returned_products":1,"product_hashes":[HASH]}
+                for box in terrain.GRID_BOXES]
+        grid={"status":"retrieved","pages":pages,"unique_products":1}
+        doc={"retrieved_at":STAMP,"catalog_url":terrain.catalog_url(1),"catalog_max_products":1,
+             "catalog_status":"unavailable","returned_products":None,"comparison":{},"catalog_grid":grid}
+        def check():
+            return tw.review_terrain(doc,NOW)[0]
+        self.assertEqual(check()["coverage_status"],"bounded_catalog_documented")
+        self.assertEqual(check()["summary"]["catalog_records"],1)
+        for change in ({"url":pages[0]["url"]},{"status":"unavailable"},{"bytes":0},
+                       {"returned_products":2,"product_hashes":[HASH,HASH]},
+                       {"sha256":"x"},{"retrieved_at":(NOW-timedelta(days=1)).isoformat()}):
+            pages[1]=dict(pages[1],**change)
+            self.assertEqual(check()["coverage_status"],"unavailable_or_incomplete")
+            pages[1]=dict(pages[0],url=terrain.catalog_url(5,terrain.GRID_BOXES[1]))
+        grid["unique_products"]=4
+        self.assertIsNone(check()["summary"]["catalog_records"])
+        grid.update(unique_products=1,status="partial")
+        pages[-1]={"url":pages[-1]["url"],"status":"unavailable"}
+        self.assertEqual(check()["summary"]["grid_pages"],3)
+        self.assertIsNone(check()["summary"]["catalog_records"])
+
     def test_direct_provider_digest_and_counts(self):
         item = {"provider":"White River Valley Electric Cooperative","url":"https://whiteriver.outagemap.coop/",
                 "method":"visible_provider_summary","observed_at_utc": STAMP,"customers":100,
@@ -393,6 +418,14 @@ class SupplementalEvidenceTests(unittest.TestCase):
             return tw.review_utility(doc, NOW)[-1]
         self.assertTrue(check()["summary"]["direct_utility_collection_performed"])
         self.assertEqual(check()["coverage_status"],"unavailable_or_incomplete")
+        ozark = dict(item, provider="Ozark Electric Cooperative",url="https://ozarkelectric.outagemap.coop/")
+        ozark.pop("sha256")
+        ozark["sha256"] = tw.digest_text(json.dumps(ozark, sort_keys=True))
+        group = doc["direct_utility_coverage"]["provider_summaries"] = {"ozark_electric":ozark,"white_river":item}
+        self.assertEqual(set(check()["summary"]["verified_providers"]),set(group))
+        self.assertEqual(check()["coverage_status"],"unavailable_or_incomplete")
+        group["ozark_electric"] = item
+        self.assertEqual(list(check()["summary"]["verified_providers"]),["white_river"])
         item["customers_out"] = 2
         self.assertFalse(check()["summary"]["direct_utility_collection_performed"])
 

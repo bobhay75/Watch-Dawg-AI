@@ -1,5 +1,6 @@
 import importlib.util
 import hashlib
+import json
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -124,6 +125,74 @@ class TerrainDiagnosticTests(unittest.TestCase):
         self.assertEqual([row["id"] for row in rows], ["ok"])
         self.assertEqual(rows[0]["metadata_date_field"], "publicationDate")
         self.assertNotIn("acquired_utc", rows[0])
+
+    def test_grid_pages_are_spatially_bounded_deduplicated_and_auditable(self):
+        primary = Mock(side_effect=HTTPError(terrain.catalog_url(), 504, "timeout", {}, None))
+        index = Mock()
+        pages = [json.dumps({"total": 92, "items": [{"sourceId": "shared"}, {"sourceId": f"tile{i}"}]}).encode()
+                 for i in range(4)]
+        grid = Mock(side_effect=pages)
+        with patch.object(terrain.time, "sleep"), patch.object(terrain, "_archive_compare",
+                return_value={"comparison": {"status": "completed"}}):
+            report = terrain.collect(primary, read_grid=grid, read_index=index)
+        index.assert_not_called()
+        self.assertEqual(report["status"], "comparison_completed_with_grid_catalog")
+        self.assertEqual(report["catalog_status"], "unavailable")
+        self.assertIsNone(report["returned_products"])
+        result = report["catalog_grid"]
+        self.assertEqual(result["status"], "retrieved")
+        self.assertEqual(result["unique_products"], 5)
+        self.assertEqual(grid.call_count, 4)
+        self.assertNotIn("tile1", str(result))
+        self.assertEqual(terrain.GRID_BOXES, ((-94.0, 36.4, -93.25, 36.95), (-93.25, 36.4, -92.5, 36.95),
+                                              (-94.0, 36.95, -93.25, 37.5), (-93.25, 36.95, -92.5, 37.5)))
+        for i, page in enumerate(result["pages"]):
+            self.assertEqual(page["url"], terrain.catalog_url(5, terrain.GRID_BOXES[i]))
+            self.assertEqual(grid.call_args_list[i].args, (page["url"], 15))
+            self.assertEqual(page["bytes"], len(pages[i]))
+            self.assertEqual(page["sha256"], hashlib.sha256(pages[i]).hexdigest())
+            self.assertIn(hashlib.sha256(b"shared").hexdigest(), page["product_hashes"])
+            self.assertEqual(page["returned_products"], 2)
+
+    def test_grid_partial_retains_gap_and_never_queries_past_denial(self):
+        for code in (403, 429):
+            grid = Mock(side_effect=[b'{"items":[],"total":0}', HTTPError("https://example.org", code, "blocked", {}, None)])
+            with patch.object(terrain.time, "sleep"), patch.object(terrain, "_archive_compare",
+                    return_value={"comparison": {"status": "completed"}}):
+                report = terrain.collect(Mock(side_effect=TimeoutError()), read_grid=grid,
+                                         read_index=lambda _: b'{"count":1}')
+            self.assertEqual(report["status"], "comparison_completed_with_catalog_gap")
+            self.assertEqual(report["catalog_grid"]["status"], "partial")
+            self.assertEqual(grid.call_count, 2)
+            self.assertEqual([p["status"] for p in report["catalog_grid"]["pages"]],
+                             ["retrieved", "unavailable", "not_queried", "not_queried"])
+
+    def test_grid_rejects_invalid_input_and_observes_time_budget(self):
+        for raw in (b'', b'X'*1_000_001, b'{"total":1,"items":[]}', b'{"items":[],"total":true}',
+                    b'{"error":1,"items":[],"total":0}', b'{"items":[{}],"total":4}',
+                    b'{"items":[{"sourceId":"a"},{"sourceId":"a"}],"total":3}',
+                    json.dumps({"items":[{"sourceId": str(i)} for i in range(6)], "total":7}).encode()):
+            with self.assertRaises(ValueError):
+                terrain._grid_items(raw)
+        with self.assertRaises(ValueError):
+            terrain._read_grid(terrain.catalog_url(5), 1)
+        with patch.object(terrain.time, "monotonic", side_effect=[0, 1, 62, 63, 63, 63]):
+            fetch = Mock(return_value=b'{"items":[],"total":0}')
+            result = terrain._grid_catalog(fetch)
+        self.assertEqual(fetch.call_count, 1)
+        self.assertEqual(result["status"], "unavailable")
+        self.assertIsNone(result["unique_products"])
+
+    def test_grid_does_not_run_on_success_denial_or_throttle(self):
+        for fetch in (Mock(return_value={"items": []}),
+                      Mock(side_effect=HTTPError("https://example.org", 403, "blocked", {}, None)),
+                      Mock(side_effect=HTTPError("https://example.org", 429, "wait", {}, None)),
+                      Mock(side_effect=HTTPError("https://example.org", 503, "wait", {"Retry-After":"10"}, None))):
+            grid = Mock()
+            with patch.object(terrain.time, "sleep"):
+                result = terrain.collect(fetch, read=lambda *_: b"", read_grid=grid, read_index=lambda _: b'{"count":1}')
+            grid.assert_not_called()
+            self.assertEqual(result["catalog_grid"]["status"], "not_queried")
 
     def test_catalog_only_result_stays_explicitly_incomplete(self):
         item = {"sourceId": "one", "title": "one", "downloadURL": "https://prd-tnm.s3.amazonaws.com/a.tif", "publicationDate": "2025-01-02T00:00:00Z"}

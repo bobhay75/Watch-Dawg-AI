@@ -106,10 +106,12 @@ def gap_record(name, row):
         data.update(targets=8, numeric=sum(len(x["documented_aggregates"]) for x in sections), stale=stale)
         reason = "stale_state_snapshot" if stale else "missing_state_values"
     elif name == "direct_local_utility":
-        data.update(verified_single_provider=s["direct_utility_collection_performed"],
+        providers = sorted(s.get("verified_providers",{}))
+        data.update(verified_providers=providers, verified_single_provider=len(providers)==1,
                     secondary_counties=len(s["county_aggregator_context"]),
                     bulletin_indexes=len(s["provider_bulletin_indexes"]))
-        reason = "single_provider_only" if data["verified_single_provider"] else "direct_counts_unverified"
+        reason = ("partial_provider_scope" if len(providers)>1 else
+                  "single_provider_only" if providers else "direct_counts_unverified")
     elif name == "atlas_ozarks":
         n = s["sample_size"]
         data.update(local=n, required=10, shortfall=max(0,10-n) if n is not None else None,
@@ -121,6 +123,8 @@ def gap_record(name, row):
         reason = "authorization_required" if s["api_status"] == "not_queried_auth_required" else "api_unavailable"
     else:
         data.update(index_context="index_context" in s, bounded_records=s["catalog_records"] if met else None)
+        if "grid_pages" in s:
+            data.update(grid_pages=s["grid_pages"], distinct_grid_records=s["distinct_grid_records"])
         reason = "product_catalog_unavailable"
     return {"status":"documented" if met else "open", "reason":"bounded_evidence" if met else reason,
             "collected_at_utc":tw.iso(tw.utc(row["retrieved_at_utc"])), **data}

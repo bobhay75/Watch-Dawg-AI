@@ -526,6 +526,10 @@ def supplemental(now, get, urls, parser, mime):
 # requests, use account data, request an unpublished API or store map content.
 SUMMARY_URL = "https://whiteriver.outagemap.coop/"
 PROVIDER = "White River Valley Electric Cooperative"
+OZARK_PUBLIC_URL = "https://www.ozarkelectric.com/outages"
+# Public map linked by each operator. Each runs in a separate browser.
+PUBLIC_MAPS = {"white_river": (PROVIDER, SUMMARY_URL),
+               "ozark_electric": ("Ozark Electric Cooperative", "https://ozarkelectric.outagemap.coop/")}
 _DENIED = re.compile(r"captcha|access denied|forbidden|verify you are human|just a moment|checking your browser|too many requests", re.I)
 _STAMP = re.compile(
     r"(?im)^(?:last (?:update|updated|refresh)|updated|data as of)\s*(?::|at)?\s*"
@@ -537,7 +541,7 @@ _LABEL = {
 }
 
 
-def _visible_summary(content, now, *, local_zone=False):
+def _visible_summary(content, now, *, local_zone=False, provider="white_river"):
     if not content or len(content) > 16000 or _DENIED.search(content):
         raise ValueError("no usable provider view")
     stamps = _STAMP.findall(content)
@@ -563,7 +567,8 @@ def _visible_summary(content, now, *, local_zone=False):
         counts[field] = int(values[0].replace(",", ""))
     if not 0 <= counts["customers_out"] <= counts["customers"] <= 1_000_000 or not counts["customers"]:
         raise ValueError("invalid counts")
-    row = {"provider": PROVIDER, "url": SUMMARY_URL, "method": "visible_provider_summary",
+    name, url = PUBLIC_MAPS[provider]
+    row = {"provider": name, "url": url, "method": "visible_provider_summary",
            "status": "retrieved", "observed_at_utc": stamp.isoformat(), **counts}
     row["sha256"] = hashlib.sha256(json.dumps(row, sort_keys=True).encode()).hexdigest()
     return row
@@ -584,17 +589,17 @@ def _layout(text):
             "timestamp_matches": len(_STAMP.findall(text))}
 
 
-def public_view(url):
+def public_view(url, provider="white_river"):
     # Single-page map navigation may add its own fragment or default view.
     # Only read visible labels on the operator's original HTTPS origin.
     try:
         view = urlparse(url)
-        return view.scheme == "https" and view.netloc == urlparse(SUMMARY_URL).netloc
+        return view.scheme == "https" and provider in PUBLIC_MAPS and view.netloc == urlparse(PUBLIC_MAPS[provider][1]).netloc
     except (ValueError, TypeError):
         return False
 
 
-def _read_summary():
+def _read_summary(provider):
     import time
     from selenium import webdriver
     from selenium.webdriver.chrome.service import Service
@@ -609,30 +614,32 @@ def _read_summary():
     options.add_experimental_option("prefs", {"profile.default_content_setting_values.geolocation": 2})
     with webdriver.Chrome(service=Service(executable_path=driver), options=options) as browser:
         browser.set_page_load_timeout(15)
-        browser.get(SUMMARY_URL)
+        browser.get(PUBLIC_MAPS[provider][1])
         for _ in range(6):
-            if not public_view(browser.current_url):
+            if not public_view(browser.current_url, provider):
                 return {"status": "unavailable", "reason": "unexpected_destination"}
             visible = browser.find_element(By.TAG_NAME, "body").text
             if _DENIED.search(visible):
                 return {"status": "unavailable", "reason": "access_denied"}
-            if not public_view(browser.current_url):
+            if not public_view(browser.current_url, provider):
                 return {"status": "unavailable", "reason": "unexpected_destination"}
             try:
-                return _visible_summary(visible, datetime.now(timezone.utc), local_zone=True)
+                return _visible_summary(visible, datetime.now(timezone.utc), local_zone=True, provider=provider)
             except ValueError:
                 time.sleep(1)
         return {"status": "unavailable", "reason": "unverified_aggregate", **_layout(visible[:16000])}
 
 
-def direct_summary():
+def direct_summary(provider="white_river"):
+    if provider not in PUBLIC_MAPS:
+        raise ValueError("Unknown provider")
     import os
     import tempfile
     # Fresh private browser profile, no inherited workflow tokens and no
     # Selenium Manager downloads. The whole check has a hard time limit.
     try:
         with tempfile.TemporaryDirectory() as home:
-            result = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--summary-worker"],
+            result = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--summary-worker", provider],
                                     env={"PATH": os.environ["PATH"], "HOME": home, "TZ": "America/Chicago",
                                          "LANG": "C.UTF-8", "SE_OFFLINE": "true", "SE_AVOID_STATS": "true"},
                                     check=True, timeout=40, capture_output=True)
@@ -722,6 +729,7 @@ def collect(now, get=fetch, to_text=_pdf_to_text, to_plain_text=None):
             "status": "not_performed",
             "official_public_maps": {
                 "White River Valley Electric Cooperative": WRVEC_PUBLIC_URL,
+                "Ozark Electric Cooperative": OZARK_PUBLIC_URL,
                 "Association of Missouri Electric Cooperatives": AMEC_PUBLIC_URL,
                 "City Utilities of Springfield": SPRINGFIELD_PUBLIC_URL,
             },
@@ -732,9 +740,9 @@ def collect(now, get=fetch, to_text=_pdf_to_text, to_plain_text=None):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--summary-worker"]:
+    if len(sys.argv) == 3 and sys.argv[1] == "--summary-worker" and sys.argv[2] in PUBLIC_MAPS:
         try:
-            print(json.dumps(_read_summary()))
+            print(json.dumps(_read_summary(sys.argv[2])))
         except Exception as exc:
             print(json.dumps({"status": "unavailable", "reason": "browser_failure", "error_type": type(exc).__name__}))
         raise SystemExit(0)
@@ -744,12 +752,13 @@ if __name__ == "__main__":
     args = argument_parser.parse_args()
     evidence = collect(datetime.now(timezone.utc))
     if args.public_summary:
-        data = direct_summary()
-        ok = data.get("status") == "retrieved"
+        summaries = {key: direct_summary(key) for key in PUBLIC_MAPS}
+        ok = any(row.get("status") == "retrieved" for row in summaries.values())
         evidence["direct_utility_coverage"].update(
-            status="public_summary_observed" if ok else "unavailable", summary=data,
-            reason="White River only. Other provider totals are unknown." if ok
-            else "No validated direct public total. Do not substitute a county or state estimate.")
+            status="public_summary_observed" if ok else "unavailable",
+            summary=summaries["white_river"], provider_summaries=summaries,
+            reason="Only individual verified providers are covered. No regional total."
+            if ok else "No validated direct public total. Do not substitute a county or state estimate.")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(evidence, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     print("UTILITY_AGGREGATE_EVIDENCE " + json.dumps(evidence, sort_keys=True))

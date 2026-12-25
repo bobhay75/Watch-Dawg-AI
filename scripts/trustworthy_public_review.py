@@ -293,6 +293,39 @@ def review_catalog(doc, now):
     return result
 
 
+def _review_catalog_grid(grid, stamp, now):
+    """Check the exact four bounded pages. Cross-border tiles count once."""
+    boxes = ("-94.0,36.4,-93.25,36.95", "-93.25,36.4,-92.5,36.95",
+             "-94.0,36.95,-93.25,37.5", "-93.25,36.95,-92.5,37.5")
+    if not isinstance(grid,dict) or grid.get("status") not in ("partial","retrieved"):
+        return None
+    pages, unique, links = grid.get("pages"), set(), []
+    if not isinstance(pages,list) or len(pages)!=4:
+        return None
+    for box,page in zip(boxes,pages):
+        expected = "https://tnmaccess.nationalmap.gov/api/v1/products?" + urlencode({
+            "bbox":box,"datasets":"Digital Elevation Model (DEM) 1 meter",
+            "prodFormats":"GeoTIFF","max":5,"outputFormat":"JSON"})
+        if not isinstance(page,dict) or page.get("url")!=expected:
+            return None
+        if page.get("status") in ("unavailable","not_queried"):
+            continue
+        ids = page.get("product_hashes")
+        if not (page.get("status")=="retrieved" and fresh(page.get("retrieved_at"),now)
+                and utc(page["retrieved_at"]) <= utc(stamp)
+                and raw_hash(page.get("sha256")) and valid_count(page.get("bytes"))
+                and 0<page["bytes"]<=1_000_000 and valid_count(page.get("returned_products"))
+                and isinstance(ids,list) and len(ids)==page["returned_products"]<=5 and all(map(raw_hash,ids))
+                and len(set(ids))==len(ids)):
+            return None
+        links.append(expected)
+        unique.update(ids)
+    if (not links or (len(links)==4)!=(grid.get("status")=="retrieved")
+            or not valid_count(grid.get("unique_products")) or grid["unique_products"]!=len(unique)):
+        return None
+    return links,len(unique)
+
+
 def review_terrain(doc, now):
     stamp = doc.get("retrieved_at")
     comparison = doc.get("comparison")
@@ -313,6 +346,16 @@ def review_terrain(doc, now):
         catalog = catalog and url == expected
     summary = {"catalog_records": count if catalog else None, "product_limit": cap if catalog else None}
     urls = [url]
+    if not catalog and doc.get("catalog_status")=="unavailable" and doc.get("returned_products") is None:
+        evidence = _review_catalog_grid(doc.get("catalog_grid"), stamp, now)
+        if evidence:
+            links, distinct = evidence
+            urls.extend(links)
+            summary["grid_pages"] = len(links)
+            summary["distinct_grid_records"] = distinct
+            if len(links)==4:
+                catalog = True
+                summary.update(catalog_records=distinct, product_limit=20, catalog_method="four_bounded_pages")
     context = doc.get("catalog_fallback")
     index = "https://index.nationalmap.gov/arcgis/rest/services/3DEPElevationIndex/MapServer/1/query?" + urlencode({
         "where": "1=1", "geometry": region, "geometryType": "esriGeometryEnvelope",
@@ -585,19 +628,29 @@ def review_utility(doc, now):
     context = _utility_context(doc, stamp)
     urls = [v["url"] for k in ("provider_bulletin_indexes", "county_aggregator_context") for v in context[k].values()]
     direct = doc.get("direct_utility_coverage")
-    item = direct.get("summary") if isinstance(direct, dict) else None
     allowed = {"url","provider","status","observed_at_utc","customers","customers_out","method","sha256"}
-    if isinstance(item, dict) and set(item) == allowed and direct.get("status") == "public_summary_observed":
-        t, total, out = utc(item["observed_at_utc"]), item["customers"], item["customers_out"]
-        if (item["url"] == "https://whiteriver.outagemap.coop/" and item["method"] == "visible_provider_summary"
-                and item["provider"] == "White River Valley Electric Cooperative" and item["status"] == "retrieved"
-                and valid_count(out) and valid_count(total) and 0 < total <= 1000000 and out <= total
-                and t and -300 <= (utc(stamp)-t).total_seconds() <= 5400
-                and item["sha256"] == digest_text(json.dumps({k:v for k,v in item.items() if k != "sha256"},sort_keys=True))):
-            context.update(direct_utility_collection_performed=True, white_river_only=item)
-            urls.append(item["url"])
+    known = {"white_river": ("White River Valley Electric Cooperative","https://whiteriver.outagemap.coop/"),
+             "ozark_electric": ("Ozark Electric Cooperative","https://ozarkelectric.outagemap.coop/")}
+    verified = {}
+    if isinstance(direct,dict) and direct.get("status") == "public_summary_observed":
+        entries = direct.get("provider_summaries", {"white_river":direct.get("summary")})
+        for key,(provider,address) in known.items():
+            item = entries.get(key) if isinstance(entries,dict) else None
+            if not isinstance(item,dict) or set(item) != allowed:
+                continue
+            if key == "white_river" and direct.get("summary") != item:
+                continue
+            t, total, out = utc(item["observed_at_utc"]), item["customers"], item["customers_out"]
+            if (item["url"] == address and item["method"] == "visible_provider_summary"
+                    and item["provider"] == provider and item["status"] == "retrieved"
+                    and valid_count(out) and valid_count(total) and 0 < total <= 1000000 and out <= total
+                    and t and -300 <= (utc(stamp)-t).total_seconds() <= 5400
+                    and item["sha256"] == digest_text(json.dumps({k:v for k,v in item.items() if k != "sha256"},sort_keys=True))):
+                verified[key] = item
+                urls.append(address)
+    context.update(direct_utility_collection_performed=bool(verified), verified_providers=verified)
     result.append(row("direct_local_utility", "direct_utility_coverage", "unavailable_or_incomplete", urls, stamp,
-        context, "Only a validated first-party summary supplies provider counts. One provider cannot establish regional coverage. County figures share the statewide aggregator."))
+        context, "Only a validated first-party summary supplies provider counts. Individual operators do not establish regional coverage. County figures share the statewide aggregator."))
     return result
 
 
