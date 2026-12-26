@@ -214,7 +214,7 @@ Open `http://localhost:3000`.
 
 The full Watch-Dawg AI application requires a runtime that can run the Node frontend proxy and FastAPI backend, plus MongoDB and the required environment variables. The original MVP used a vendor-hosted SDK. The remediated backend uses an explicit provider boundary and PyMongo async driver; see [backend migration notes](docs/LEGACY-BACKEND-REMEDIATION.md).
 
-GitHub Pages intentionally publishes **only** the deterministic browser demo (`index.html` and `watchdawg.js`). Backend code, tests, deployment helpers, and security internals are not included in the Pages artifact.
+GitHub Pages serves the deterministic browser demo, the field desk, and a dated Rapid Sentinel engineering note at `research/`. The public build copies one reviewed article by filename. The build excludes private reports, raw collector data, backend code, tests, and deployment helpers.
 
 KEY-9 has a separate Cloud Run deployment path documented in the repository. The public Cloud Run contest service is intended to demonstrate the broker boundary and policy-controlled agent execution without exposing actual secrets.
 

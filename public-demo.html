@@ -319,6 +319,13 @@
       text-transform: uppercase;
     }
 
+    .research-link {
+      display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap;
+      gap:.5rem 1rem; padding-block:1.2rem; color:var(--cyan-soft);
+      text-underline-offset:.25rem; line-height:1.5;
+    }
+    .research-link span { font:700 .76rem ui-monospace,monospace; color:var(--muted); letter-spacing:.06em; }
+    .research-link:focus-visible { outline:3px solid var(--amber); outline-offset:4px; }
     .signal-strip {
       display: grid;
       grid-template-columns: repeat(4, 1fr);
@@ -578,6 +585,11 @@
       <article class="signal phase" data-reveal style="--delay:110ms"><span class="signal-index">03</span><h3>Gate</h3><p>Stop protected actions at KEY-9.</p></article>
       <article class="signal phase" data-reveal style="--delay:165ms"><span class="signal-index">04</span><h3>Prove</h3><p>Leave a useful, redacted trail.</p></article>
     </div>
+
+    <a class="shell research-link" href="./research/">
+      <span>RAPID SENTINEL · DEC 26, 2026</span>
+      <strong>Ozarks research · What a successful check can miss ↗</strong>
+    </a>
 
     <section class="section" id="hunt-demo" aria-labelledby="hunt-title">
       <div class="shell">
