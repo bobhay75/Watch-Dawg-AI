@@ -353,6 +353,33 @@ class PublicReviewTests(unittest.TestCase):
         self.assertNotIn("#MOwx", json.dumps(result))
         self.assertEqual(result["verified_claims"], 0)
 
+    def test_publisher_index_never_substitutes_update_or_path_date(self):
+        root = tw.KY3_ORIGIN + "/2026/12/17/"
+        urls = [root+str(i)+"-story/" for i in range(6)]
+        bad = [urls[0]+"?query", urls[1]+"#fragment", "https://outside.invalid/2026/12/17/story/"]
+        page = ("<html>"+ "".join(f'<a href="{x}">News</a>' for x in bad+urls)+"</html>").encode()
+        calls = []
+        def fetch(url):
+            if url == tw.KY3_INDEX:
+                return page
+            if url not in urls+bad:
+                return publisher_fixture(url)
+            calls.append(url)
+            key = "article:published_time" if url == urls[0] else "article:modified_time"
+            return (f'<meta property="og:url" content="{url}"><meta property="og:title" content="Local">'
+                    f'<meta property="{key}" content="{STAMP}">').encode()
+        row = tw.collect_local_news(NOW,fetch)["publisher_receipts"][0]
+        self.assertEqual(calls,urls[:3])
+        self.assertEqual(row["feed_status"], "html_instead_of_rss")
+        self.assertEqual((row["recent_publications"],row["missing_publication"]),(1,2))
+        self.assertNotIn(root,json.dumps(row))
+        def denied(url):
+            raise HTTPError(url,403,"denied",{},None)
+        evidence = {}
+        with self.assertRaises(ValueError):
+            tw.ky3_publications(page,denied,evidence)
+        self.assertEqual(len(evidence["article_receipts"]),1)
+
     def test_news_discovery_requires_exact_publisher_advertisement(self):
         home = "https://933kwto.com/"
         good = publisher_fixture(home)

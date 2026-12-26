@@ -187,12 +187,23 @@ def media_page(row, social, supplemental):
         require(total <= tw.SOCIAL_LIMIT and tw.valid_count(recent) and matches <= recent <= total)
         require(row["more_pages"] is None if supplemental else type(row["more_pages"]) is bool)
         return recent > 0 and not row["more_pages"]
+    if "article_receipts" in row or "feed_status" in row:
+        require(row["publisher"] == "ky3_local" and row["feed_status"] == "html_instead_of_rss")
+        stories = row["article_receipts"]
+        require(isinstance(stories,list) and 1 <= len(stories) == total <= 3)
+        require(all(tw.raw_hash(story["link_sha256"]) for story in stories)
+                and len({story["link_sha256"] for story in stories}) == total)
+        for story in stories:
+            require(story["status"] in ("retrieved","unavailable"))
+            if story["status"] == "retrieved":
+                require(tw.raw_hash(story["response_sha256"]) and tw.utc(story["published_at"]))
+        require(sum(x["status"]=="unavailable" for x in stories) == row["missing_publication"])
     examined, recent = row["examined"], row["recent_publications"]
     missing, rejected = row["missing_publication"], row["rejected_links"]
     require(all(tw.valid_count(n) for n in (examined, recent, missing, rejected)))
     require(examined == min(total, tw.NEWS_ITEM_LIMIT) and recent + missing <= examined
             and matches + rejected <= recent and row["truncated"] is (total > examined))
-    return recent > 0 and not (missing or rejected or row["truncated"])
+    return recent > 0 and not (missing or rejected or row["truncated"] or "article_receipts" in row)
 
 
 def media_scope(scope, checked, social):
@@ -222,6 +233,9 @@ def media_scope(scope, checked, social):
         else:
             require(row["status"] == "retrieved")
             partial += not media_page(row, social, extra)
+            if not social and "article_receipts" in row:
+                require(sum(checked - timedelta(days=1) <= tw.utc(x["published_at"]) <= checked + timedelta(minutes=5)
+                            for x in row["article_receipts"] if x["status"] == "retrieved") == row["recent_publications"])
             usable = row["recent_publications"] - (0 if social else row["rejected_links"])
             (fresh_pages if usable else no_recent).append(key)
             retrieved[extra] += 1

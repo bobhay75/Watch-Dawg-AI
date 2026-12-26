@@ -38,8 +38,11 @@ NEWS_MAX_BYTES = 3_000_000
 NEWS_ITEM_LIMIT = 100
 # Direct publisher feeds or official home pages for restricted feed discovery.
 # No search proxy, login, alternate access to refusals, or article retrieval.
+KY3_INDEX = "https://www.ky3.com/news/local/index.rss"
+KY3_ORIGIN = "https://www.ky3.com"
+KY3_STORY = re.compile(r"https://www\.ky3\.com/20[0-9]{2}/[01][0-9]/[0-3][0-9]/[a-z0-9-]{2,240}/")
 LOCAL_NEWS_FEEDS = {
-    "ky3_local": "https://www.ky3.com/news/local/index.rss",
+    "ky3_local": KY3_INDEX,
     "krzk_branson": "https://www.legends1063.fm/news/local-news/feed.xml",
     "springfield_daily_citizen": "https://sgfcitizen.org/feed/",
     "missouri_independent": "https://missouriindependent.com/feed/",
@@ -47,6 +50,7 @@ LOCAL_NEWS_FEEDS = {
     "kwto_springfield": "https://933kwto.com/",
     "krms_lake_ozarks": "https://www.krmsradio.com/",
     "ozark_county_times": "https://www.ozarkcountytimes.com/",
+    "sgf_neighborhood": "https://sgfneighborhoodnews.com/",
 }
 # Match advertised links against constants. Never follow an arbitrary href,
 # guessed feed, comments URL or redirect. At most one feed per publisher.
@@ -54,6 +58,7 @@ NEWS_DISCOVERY = {
     "https://933kwto.com/": "https://933kwto.com/feed/",
     "https://www.krmsradio.com/": "https://www.krmsradio.com/feed/",
     "https://www.ozarkcountytimes.com/": "https://www.ozarkcountytimes.com/rss.xml",
+    "https://sgfneighborhoodnews.com/": "https://sgfneighborhoodnews.com/feed/",
 }
 SOURCE_RULES = {
     "poweroutmap": ("poweroutmap.com", "/api/v1/outages/states/"),
@@ -1122,10 +1127,13 @@ def advertised_feed(homepage, raw):
 
 
 def fetch_news(url):
-    if url not in LOCAL_NEWS_FEEDS.values() and url not in NEWS_DISCOVERY.values():
+    article = KY3_STORY.fullmatch(url)
+    if not article and url not in LOCAL_NEWS_FEEDS.values() and url not in NEWS_DISCOVERY.values():
         raise ValueError("unapproved local publisher feed")
-    types = (("text/html",) if url in NEWS_DISCOVERY else
+    types = (("text/html",) if article or url in NEWS_DISCOVERY else
              ("application/rss+xml", "application/atom+xml", "application/xml", "text/xml"))
+    if url == KY3_INDEX:
+        types += ("text/html",)
     # Never redirect a disallowed request or access a social platform indirectly.
     req = Request(url, headers={"Accept": ", ".join(types),
                                 "User-Agent": "Watch-Dawg Trust-Worthy bounded public evidence review"})
@@ -1183,6 +1191,68 @@ def feed_items(raw):
     return items, len(nodes)
 
 
+class KY3Metadata(HTMLParser):
+    """Read dated public article links and publisher metadata, never embed URLs or scripts."""
+    def __init__(self, raw):
+        super().__init__()
+        self.links, self.tags = {}, {}
+        if not 0 < len(raw) <= NEWS_MAX_BYTES:
+            raise ValueError("invalid page size")
+        self.feed(raw.decode("utf-8", errors="replace"))
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        fields = dict(attrs)
+        if len(attrs) != len(fields):
+            return
+        if tag == "a":
+            url = fields.get("href") or ""
+            if url.startswith("/"):
+                url = KY3_ORIGIN + url
+            if KY3_STORY.fullmatch(url):
+                self.links[url] = None
+        if tag == "meta":
+            key = (fields.get("property") or fields.get("name") or "").lower()
+            if key in {"article:published_time","og:title","og:description","og:url"}:
+                self.tags.setdefault(key, set()).add(fields.get("content") or "")
+
+    def field(self, name):
+        values = self.tags.get(name, set())
+        return next(iter(values)) if len(values) == 1 else ""
+
+
+def ky3_publications(raw, fetcher, evidence):
+    # This index sometimes serves HTML. Only the publisher's original
+    # timestamp qualifies, never an update label or the URL's date.
+    evidence.update(feed_status="html_instead_of_rss", article_receipts=[])
+    index = KY3Metadata(raw)
+    if not index.links:
+        raise ValueError("no eligible local links")
+    items = []
+    urls = sorted(index.links, key=lambda x: x[len(KY3_ORIGIN):][:12], reverse=True)[:3]
+    for url in urls:
+        result = {"link_sha256": digest_text(url), "status": "unavailable"}
+        evidence["article_receipts"].append(result)
+        try:
+            body = fetcher(url)
+            result["response_sha256"] = digest(body)
+            article = KY3Metadata(body)
+            stamp = utc(article.field("article:published_time"))
+            title = article.field("og:title").strip()
+            if not stamp or not title or article.field("og:url") != url:
+                raise ValueError("unverified publication metadata")
+            result.update(status="retrieved", published_at=iso(stamp))
+            items.append((title, article.field("og:description"), url, iso(stamp), ""))
+        except Exception as exc:
+            result.update(error_type=type(exc).__name__, http_code=getattr(exc,"code",None))
+            items.append(("", "", url, "", ""))
+            if result["http_code"] in (401,403,429):
+                break
+    if not any(r["status"] == "retrieved" for r in evidence["article_receipts"]):
+        raise ValueError("no confirmed publication dates")
+    return items, len(items)
+
+
 def collect_local_news(now, fetcher=fetch_news):
     receipts, candidates = [], {}
     for publisher, feed_url in LOCAL_NEWS_FEEDS.items():
@@ -1196,7 +1266,10 @@ def collect_local_news(now, fetcher=fetch_news):
                 evidence["stage"] = "feed"
             raw = fetcher(feed_url)
             evidence["response_sha256"] = digest(raw)
-            items, returned = feed_items(raw)
+            if feed_url == KY3_INDEX and re.search(br"<html(?:\s|>)", raw[:4096], re.I):
+                items, returned = ky3_publications(raw, fetcher, evidence)
+            else:
+                items, returned = feed_items(raw)
             recent, matched, missing_publication, rejected_links = 0, 0, 0, 0
             for title, description, link, date, byline in items:
                 published = publication_stamp(date)
