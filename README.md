@@ -218,6 +218,10 @@ GitHub Pages intentionally publishes **only** the deterministic browser demo (`i
 
 KEY-9 has a separate Cloud Run deployment path documented in the repository. The public Cloud Run contest service is intended to demonstrate the broker boundary and policy-controlled agent execution without exposing actual secrets.
 
+## Offline operations review
+
+Use Node.js 22+ with the [operator guide](docs/OFFLINE-REVIEW.md) to replay recorded GitHub Actions results, check a continuity inventory or review a proposed incident response. The built-in profile reads this repository's validation workflow. Each invocation processes one input and writes an input digest and review outcome to standard error. Production approval remains a separate decision.
+
 ## Validation
 
 GitHub Actions now validates both runtime surfaces on pull requests and main-branch pushes:

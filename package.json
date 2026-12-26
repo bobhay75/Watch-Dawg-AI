@@ -4,7 +4,8 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "test": "node test.mjs && node --test field-security-app.test.mjs public-build.test.mjs frontend/tests/*.test.mjs",
+    "test": "node test.mjs && node --test scripts/receipt-store.test.mjs scripts/resilience-assessment.test.mjs scripts/response-guard.test.mjs scripts/review-operations.test.mjs field-security-app.test.mjs public-build.test.mjs frontend/tests/*.test.mjs",
+    "review:operations": "node scripts/review-operations-cli.mjs",
     "test:owner-browser": "node frontend/tests/browser-owner.mjs",
     "build:public": "node scripts/build-public.mjs",
     "field:preview": "node scripts/serve-field-desk.mjs",
