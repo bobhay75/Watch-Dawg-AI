@@ -5,13 +5,18 @@ import datetime as dt
 import hashlib
 import re
 import html
+import json
+import os
+import uuid
 from pathlib import Path
 from urllib.parse import urlencode
 
 try:
     from intelligence_common import read_feed, fetch_json, save_snapshot, timestamp, trusted_url
+    import environment_catalog_fallback as fallback
 except ModuleNotFoundError:
     from scripts.intelligence_common import read_feed, fetch_json, save_snapshot, timestamp, trusted_url
+    from scripts import environment_catalog_fallback as fallback
 
 BASE="https://eonet.gsfc.nasa.gov/api/v3/events"
 USER_AGENT="Watch-Dawg-Gods-Eye/0.1 (public-source research; bobsome1.com)"
@@ -92,23 +97,85 @@ def render(records,stamp):
     p.append('</ul></section><section><p>EONET is a curated natural-event catalog, not a comprehensive live wildfire-detection feed or proof of satellite detection. Geographic point matches are approximate and exclude non-point geometries. No private archaeological coordinates are used or published. Human corroboration required.</p></section></body></html>')
     return "".join(p)
 
+def failure_snapshot(folder, report, data=None, raw=None):
+    # Retain rejected response bytes if available; never fabricate raw evidence.
+    if raw is not None:
+        return save_snapshot(folder, data, report, raw)
+    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    report = dict(report, public_release_approved=False, raw_receipt_status="unavailable")
+    tag = dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%S%fZ') + '-' + uuid.uuid4().hex
+    target = folder / (tag + '-observations.json')
+    temp = folder / ('.' + target.name + '.tmp')
+    with os.fdopen(os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w') as stream:
+        json.dump(report, stream, indent=2)
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(temp, target)
+    return report
+
+
+def collect(folder, *, fixture=None, fallback_fixture=None, now=None, reader=read_feed):
+    now = now or dt.datetime.now(dt.timezone.utc)
+    stamp = now.isoformat().replace('+00:00', 'Z')
+    folder = Path(folder)
+    primary_url = BASE + '?' + urlencode({'status': 'open', 'limit': 100})
+    data = raw = None
+    try:
+        data, raw = reader(fixture, primary_url, USER_AGENT)
+        records = normalize(data, stamp)
+        if len(records) != len(data['events']):
+            raise ValueError('NASA catalog contains rejected or duplicate records')
+    except (OSError, ValueError, TypeError, RuntimeError) as exc:
+        report = {'source': BASE, 'request_url': primary_url, 'retrieved_at': stamp,
+                  'events': None, 'collection_status': 'primary_failed',
+                  'source_failure': type(exc).__name__, 'coverage': 'NASA catalog unavailable',
+                  'collection_mode': 'fixture' if fixture is not None else 'live',
+                  'fallback': {'status': 'not_attempted', 'coverage': fallback.COVERAGE}}
+        if fixture is None or fallback_fixture is not None:
+            alt_data = alt_raw = None
+            alternate = {'source': fallback.URL, 'retrieved_at': stamp, 'coverage': fallback.COVERAGE,
+                         'collection_mode': 'fixture' if fallback_fixture is not None else 'live'}
+            try:
+                alt_data, alt_raw = reader(fallback_fixture, fallback.URL, USER_AGENT)
+                rows, generated, excluded = fallback.normalize(alt_data, now, point, in_bounds, MISSOURI, OZARKS)
+            except (OSError, ValueError, TypeError, RuntimeError) as alt_exc:
+                alternate.update(events=None, collection_status='fallback_failed', source_failure=type(alt_exc).__name__)
+                receipt = failure_snapshot(folder / 'usgs-fallback', alternate, alt_data, alt_raw)
+            else:
+                alternate.update(events=rows, collection_status='fallback_collected_unverified',
+                                 catalog_generated_at=generated, non_earthquake_excluded=excluded)
+                receipt = save_snapshot(folder / 'usgs-fallback', alt_data, alternate, alt_raw)
+            report['fallback'] = {'status': receipt['collection_status'], 'coverage': fallback.COVERAGE,
+                                  'event_count': len(receipt['events']) if receipt['events'] is not None else None,
+                                  'raw_file': receipt.get('raw_file'), 'raw_sha256': receipt.get('raw_sha256'),
+                                  'source_failure': receipt.get('source_failure')}
+        failure_snapshot(folder, report, data, raw)
+        (folder / 'nasa-dashboard.html').write_text('<h1>NASA EONET unavailable</h1><p>Primary collection failed; not zero events.</p><p>' + html.escape(report['fallback']['status'] + ': ' + fallback.COVERAGE) + '</p>', encoding='utf-8')
+        return report
+    report = save_snapshot(folder, data, {'source': BASE, 'request_url': primary_url, 'retrieved_at': stamp,
+                           'events': records, 'collection_status': 'primary_collected_unverified',
+                           'collection_mode': 'fixture' if fixture is not None else 'live',
+                           'coverage': 'open events only; first 100 catalog records; not exhaustive',
+                           'fallback': {'status': 'not_needed'}}, raw)
+    (folder / 'nasa-dashboard.html').write_text(render(records, stamp), encoding='utf-8')
+    return report
+
+
 def main():
     ap=argparse.ArgumentParser()
-    ap.add_argument("--fixture")
-    ap.add_argument("--output-dir",default="local-data/gods-eye")
+    ap.add_argument('--fixture')
+    ap.add_argument('--fallback-fixture')
+    ap.add_argument('--output-dir',default='local-data/gods-eye')
     args=ap.parse_args()
-    data, raw = read_feed(args.fixture, BASE+"?"+urlencode({"status":"open","limit":100}), USER_AGENT)
-    stamp=dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00","Z")
-    records=normalize(data,stamp)
-    folder=Path(args.output_dir)
-    save_snapshot(folder, data, {"source":BASE,"retrieved_at":stamp,"events":records,
-        "coverage":"open events only; first 100 catalog records; not exhaustive"}, raw)
-    (folder/"nasa-dashboard.html").write_text(render(records,stamp),encoding="utf-8")
-    print("NASA EONET events:",len(records))
-    print("Missouri point matches:",sum(r["missouri_point_match"] for r in records))
-    print("Ozarks point matches:",sum(r["ozarks_point_match"] for r in records))
-    print("Dashboard:",folder/"nasa-dashboard.html")
-    print("Public release approved: NO")
+    if args.fallback_fixture and not args.fixture:
+        ap.error('--fallback-fixture requires --fixture; never mix live and replay evidence')
+    report=collect(args.output_dir, fixture=args.fixture, fallback_fixture=args.fallback_fixture)
+    print('Collection status:', report['collection_status'])
+    print('NASA EONET events:', None if report['events'] is None else len(report['events']))
+    print('Fallback:', json.dumps(report['fallback']))
+    print('Public release approved: NO')
+    if report['collection_status'] == 'primary_failed':
+        raise SystemExit(1)
 
-if __name__=="__main__":
+if __name__=='__main__':
     main()
