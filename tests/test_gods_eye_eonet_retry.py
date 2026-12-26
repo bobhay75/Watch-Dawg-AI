@@ -89,20 +89,25 @@ class EonetRetryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             out=Path(work)
             with patch("sys.argv",["eonet","--output-dir",str(out)]),patch.object(eonet,"read_feed",side_effect=URLError(OSError(errno.ENETUNREACH,"unreachable"))),patch.object(eonet.time,"sleep"):
-                with self.assertRaises(URLError):
+                with self.assertRaises(SystemExit) as failed:
                     eonet.main()
+                self.assertEqual(failed.exception.code, 1)
             receipt=json.loads(next(out.glob("*-nasa-transport-receipt.json")).read_text())
             self.assertEqual((receipt["mode"],receipt["status"],receipt["attempt_count"],receipt["exit_code"]),("live","failed",3,1))
-            self.assertFalse(list(out.glob("*-observations.json")))
-            self.assertFalse((out/"nasa-dashboard.html").exists())
+            self.assertEqual(receipt["fallback"]["status"],"fallback_failed")
+            self.assertIsNone(receipt["event_count"])
+            self.assertIsNone(json.loads(next(out.glob("*-observations.json")).read_text())["events"])
+            self.assertIn("unavailable",(out/"nasa-dashboard.html").read_text())
 
     def test_invalid_schema_not_retried_and_failed_receipt(self):
         with tempfile.TemporaryDirectory() as work:
             out=Path(work)
             with patch("sys.argv",["eonet","--output-dir",str(out)]),patch.object(eonet,"read_feed",return_value=({},b'{}')) as read,patch.object(eonet.time,"sleep") as sleep:
-                with self.assertRaisesRegex(ValueError,"Expected NASA EONET events array"):
+                with self.assertRaises(SystemExit) as failed:
                     eonet.main()
-            read.assert_called_once()
+            self.assertEqual(failed.exception.code, 1)
+            self.assertEqual(read.call_count, 2)
+            self.assertEqual(read.call_args_list[1].args[1],eonet.fallback.URL)
             sleep.assert_not_called()
             receipt=json.loads(next(out.glob("*-nasa-transport-receipt.json")).read_text())
             self.assertEqual((receipt["status"],receipt["exit_code"],receipt["attempt_count"]),("failed",1,1))

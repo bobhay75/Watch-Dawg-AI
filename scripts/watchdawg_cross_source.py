@@ -32,13 +32,17 @@ def summarize(national, missouri, nasa):
         return value
     nat=records(national,"observations")
     mo=records(missouri,"observations")
-    events=records(nasa,"events")
+    failed = isinstance(nasa,dict) and nasa.get("collection_status") == "primary_failed"
+    events=None if failed else records(nasa,"events")
     return {"national_noaa":len(nat) if nat is not None else None,
             "missouri_noaa":len(mo) if mo is not None else None,
             "nasa_eonet":len(events) if events is not None else None,
             "nasa_missouri_point_matches":sum((x.get("missouri_point_match") is True) for x in events if isinstance(x,dict)) if events is not None else None,
             "nasa_ozarks_point_matches":sum((x.get("ozarks_point_match") is True) for x in events if isinstance(x,dict)) if events is not None else None,
             "sources_present":sum(x is not None for x in (nat,mo,events)),
+            "nasa_collection_status": (nasa or {}).get("collection_status", "missing" if nasa is None else "legacy"),
+            "nasa_source_failure": (nasa or {}).get("source_failure"),
+            "fallback": (nasa or {}).get("fallback"),
             "cross_source_event_corroboration":"not_assessed",
             "publication_approved":False}
 
@@ -50,6 +54,9 @@ def render(summary, stamps):
                       ("nasa_ozarks_point_matches","NASA Ozarks point matches")):
         v=summary[key]
         page.append("<li>"+html.escape(label)+": "+("missing snapshot" if v is None else str(v))+"</li>")
+    page.append('<li>NASA collection status: '+html.escape(summary['nasa_collection_status'])+'</li>')
+    if summary.get('fallback'):
+        page.append('<li>Fallback: '+html.escape(json.dumps(summary['fallback']))+'</li>')
     page.append('</ul></section><section><h2>Collection timestamps (UTC)</h2><ul>')
     for label,value in stamps.items():
         page.append("<li>"+html.escape(label)+": "+html.escape(str(value or "not collected"))+"</li>")
@@ -65,6 +72,20 @@ def main():
           "NOAA Missouri":latest(root/"skywatch"/"missouri","*-observations.json"),
           "NASA EONET":latest(root/"gods-eye","*-observations.json")}
     result=summarize(docs["NOAA nationwide"],docs["NOAA Missouri"],docs["NASA EONET"])
+    # Verify the exact fallback receipt referenced by this run, not the newest
+    # unrelated fallback. A missing or altered receipt must fail the audit.
+    alt=result.get("fallback") or {}
+    if alt.get("status") == "fallback_collected_unverified":
+        name=alt.get("raw_file")
+        if not isinstance(name,str) or Path(name).name != name or not name.endswith("-raw.json"):
+            raise ValueError("Missing fallback receipt reference")
+        receipt=load_snapshot(root/"gods-eye"/"usgs-fallback"/name.replace("-raw.json","-observations.json"))
+        if (receipt.get("raw_file") != name or receipt.get("raw_sha256") != alt.get("raw_sha256")
+                or receipt.get("collection_status") != alt["status"]
+                or not isinstance(receipt.get("events"),list) or len(receipt["events"]) != alt.get("event_count")):
+            raise ValueError("Fallback receipt mismatch")
+    result["raw_receipts"] = {k: ("digest_checked" if v and v.get("raw_sha256") else "missing_or_unverified")
+                              for k,v in docs.items()}
     stamps={k:(v or {}).get("retrieved_at") for k,v in docs.items()}
     output=root/"intelligence"/"cross-source-coverage.html"
     output.parent.mkdir(parents=True,exist_ok=True)

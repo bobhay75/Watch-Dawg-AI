@@ -28,6 +28,8 @@ from xml.etree import ElementTree as ET
 MAX_BYTES = 20 * 1024 * 1024
 SOCIAL_MAX_BYTES = 2_000_000
 SOCIAL_LIMIT = 20
+PUBLIC_TAGS = tuple("https://mastodon.social/api/v1/timelines/tag/" + tag + "?limit=20"
+                    for tag in ("missouri", "ozarks"))
 PUBLIC_SEARCH = "https://public.api.bsky.app/xrpc/app.bsky.feed.searchPosts"
 SOCIAL_QUERIES = ("Missouri outage", "Ozarks outage", "Branson outage", "90 day blackout")
 NEWS_MAX_BYTES = 3_000_000
@@ -35,6 +37,7 @@ NEWS_ITEM_LIMIT = 100
 # Direct, publicly advertised publisher feed endpoints. No search proxy, login,
 # alternate access to a refused social service, or arbitrary article retrieval.
 LOCAL_NEWS_FEEDS = {
+    "krzk_branson": "https://www.legends1063.fm/news/local-news/feed.xml",
     "springfield_daily_citizen": "https://sgfcitizen.org/feed/",
     "missouri_independent": "https://missouriindependent.com/feed/",
     "unite_news_springfield": "https://unitenewsonline.org/feed/",
@@ -630,7 +633,9 @@ def review_utility(doc, now):
     direct = doc.get("direct_utility_coverage")
     allowed = {"url","provider","status","observed_at_utc","customers","customers_out","method","sha256"}
     known = {"white_river": ("White River Valley Electric Cooperative","https://whiteriver.outagemap.coop/"),
-             "ozark_electric": ("Ozark Electric Cooperative","https://ozarkelectric.outagemap.coop/")}
+             "ozark_electric": ("Ozark Electric Cooperative","https://ozarkelectric.outagemap.coop/"),
+             "new_mac": ("New-Mac Electric Cooperative","https://newmac.outagemap.coop/"),
+             "webster_electric": ("Webster Electric Cooperative","https://websterec.outagemap.coop/")}
     verified = {}
     if isinstance(direct,dict) and direct.get("status") == "public_summary_observed":
         entries = direct.get("provider_summaries", {"white_river":direct.get("summary")})
@@ -795,7 +800,7 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 def fetch_social(url):
-    if not url.startswith(PUBLIC_SEARCH + "?"):
+    if not url.startswith(PUBLIC_SEARCH + "?") and url not in PUBLIC_TAGS:
         raise ValueError("unapproved public search endpoint")
     req = Request(url, headers={"Accept": "application/json", "User-Agent": "Watch-Dawg Trust-Worthy bounded public evidence review"})
     with build_opener(NoRedirect).open(req, timeout=15) as response:
@@ -857,6 +862,23 @@ def post_dependencies(record):
     return dependencies
 
 
+def public_tag_candidate(post, now):
+    if (not isinstance(post, dict) or post.get("visibility") != "public"
+            or post.get("reblog") is not None or post.get("sensitive") is not False
+            or not isinstance(post.get("account"), dict)
+            or not isinstance(post.get("content"), str)):
+        return None
+    uri, author = post.get("uri"), post["account"].get("url")
+    if not normalize_link(uri) or not normalize_link(author):
+        return None
+    content = post["content"]
+    text = unescape(re.sub(r"<[^>]*>", " ", content))
+    links = {normalize_link(unescape(url)) for url in re.findall(r'href="(https?://[^"]+)"', content)}
+    keys = {"author:" + author, "post:" + uri}
+    keys.update("link:" + url for url in links if url and "/tags/" not in url)
+    return classify_social(uri, text, utc(post.get("created_at")), None, now, keys)
+
+
 def social_candidate(post, now):
     if not isinstance(post, dict) or not isinstance(post.get("record"), dict) or not isinstance(post.get("author"), dict):
         return None
@@ -865,6 +887,12 @@ def social_candidate(post, now):
     if not all(isinstance(v, str) and v for v in (uri, author, text)) or not uri.startswith("at://") or not author.startswith("did:"):
         return None
     posted, indexed = utc(record.get("createdAt")), utc(post.get("indexedAt"))
+    keys = {"post:" + uri, "at:" + uri, "author:" + author}
+    keys.update(post_dependencies(record))
+    return classify_social(uri, text, posted, indexed, now, keys)
+
+
+def classify_social(uri, text, posted, indexed, now, keys):
     # Publication time, not the actual event time. Search ranking timestamp may differ.
     if posted is None or not now - timedelta(hours=24) <= posted <= now + timedelta(minutes=5):
         return None
@@ -876,8 +904,7 @@ def social_candidate(post, now):
         return None
     signal = ("communications" if re.search(r"\b(?:internet|broadband|fiber|telecom|mobile|cellular)\b", normalized)
               else "power" if re.search(r"\b(?:power|electric|electricity|grid)\b", normalized) else "unspecified")
-    keys = {"post:" + uri, "at:" + uri, "author:" + author, "text:" + normalized}
-    keys.update(post_dependencies(record))
+    keys.add("text:" + normalized)
     return {"publication_utc": iso(posted), "indexed_utc": iso(indexed) if indexed else None,
             "event_time_utc": None, "post_receipt_sha256": digest_text(uri), "content_sha256": digest_text(normalized),
             "region_keyword": "MO_Ozarks" if region else "unspecified", "signal_topic": signal,
@@ -931,6 +958,26 @@ def collect_social(now, fetcher=fetch_social):
             # Preserve failure (HTTP status class) without copying response or user data.
             results.append({"query": query, "url": url, "status": "unavailable", "error_type": type(exc).__name__,
                             "http_code": getattr(exc, "code", None)})
+    # Supplement failed searches with a distinct public platform. Never retry
+    # a denial through another endpoint, or retain account details or post text.
+    if any(entry["status"] == "unavailable" for entry in results):
+        for url in PUBLIC_TAGS:
+            try:
+                statuses, raw_receipt = fetcher(url)
+                if not isinstance(statuses, list) or len(statuses) > SOCIAL_LIMIT or not raw_hash(raw_receipt):
+                    raise ValueError("unexpected public tag timeline")
+                matched = 0
+                for post in statuses:
+                    item = public_tag_candidate(post, now)
+                    if item is not None:
+                        matched += 1
+                        candidates[item["post_receipt_sha256"]] = item
+                results.append({"platform":"mastodon.social","url":url,"status":"retrieved",
+                                "returned":len(statuses),"response_sha256":raw_receipt,
+                                "candidate_matches":matched, "more_pages":None})
+            except Exception as exc:
+                results.append({"platform":"mastodon.social","url":url,"status":"unavailable",
+                                "error_type":type(exc).__name__,"http_code":getattr(exc,"code",None)})
     posts = list(candidates.values())
     groups = dependency_clusters(posts)
     for post in posts:
@@ -939,7 +986,7 @@ def collect_social(now, fetcher=fetch_social):
             "retrieved_at_utc": iso(now), "query_receipts": results, "unique_candidates": len(posts),
             "dependency_clusters": groups, "candidates": posts,
             "independent_witness_count": None, "verified_claims": 0,
-            "limitations": "One lawful public platform, latest bounded pages only. No account identifiers, post text, or private coordinates retained. Keyword matches are unresolved public rumors; same-author/shared-link/quote copies are grouped. Distinct clusters do not prove independence. Event time and actual location remain unknown; empty search is not all-clear."}
+            "limitations": "Limited public pages. Mastodon hashtag samples supplement unavailable Bluesky queries and cannot restore missing search coverage. No account identifiers, post text, or private coordinates retained. Keyword matches are unresolved public rumors; same-author/shared-link/quote copies are grouped. Distinct clusters do not prove independence. Event time and actual location remain unknown; empty search is not all-clear."}
 
 
 def news_url(url, feed_url):
@@ -1038,7 +1085,7 @@ def collect_local_news(now, fetcher=fetch_news):
                 content = " ".join(re.sub(r"<[^>]*>", " ", unescape(title + " " + description)).casefold().split())
                 # No claim that a bare Springfield/Branson mention alone is Missouri.
                 region = bool(re.search(r"\b(?:missouri|ozarks|branson\s*,?\s+mo|springfield\s*,?\s+mo|taney county|stone county|greene county)\b", content))
-                if publisher in {"springfield_daily_citizen", "unite_news_springfield"}:
+                if publisher in {"springfield_daily_citizen", "unite_news_springfield", "krzk_branson"}:
                     region = region or bool(re.search(r"\b(?:springfield|branson)\b", content))
                 rumor = bool(re.search(r"\b90[\s-]+days?\b", content) and re.search(r"\bblackouts?\b", content))
                 outage = bool(re.search(r"\b(?:outages?|blackouts?|power\s+out|internet\s+down|no\s+power|grid emergency|boil advisory|water main break)\b", content))

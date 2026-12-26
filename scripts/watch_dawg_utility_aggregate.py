@@ -529,7 +529,9 @@ PROVIDER = "White River Valley Electric Cooperative"
 OZARK_PUBLIC_URL = "https://www.ozarkelectric.com/outages"
 # Public map linked by each operator. Each runs in a separate browser.
 PUBLIC_MAPS = {"white_river": (PROVIDER, SUMMARY_URL),
-               "ozark_electric": ("Ozark Electric Cooperative", "https://ozarkelectric.outagemap.coop/")}
+               "ozark_electric": ("Ozark Electric Cooperative", "https://ozarkelectric.outagemap.coop/"),
+               "new_mac": ("New-Mac Electric Cooperative", "https://newmac.outagemap.coop/"),
+               "webster_electric": ("Webster Electric Cooperative", "https://websterec.outagemap.coop/")}
 _DENIED = re.compile(r"captcha|access denied|forbidden|verify you are human|just a moment|checking your browser|too many requests", re.I)
 _STAMP = re.compile(
     r"(?im)^(?:last (?:update|updated|refresh)|updated|data as of)\s*(?::|at)?\s*"
@@ -752,7 +754,11 @@ if __name__ == "__main__":
     args = argument_parser.parse_args()
     evidence = collect(datetime.now(timezone.utc))
     if args.public_summary:
-        summaries = {key: direct_summary(key) for key in PUBLIC_MAPS}
+        # Independent, ephemeral browser profiles. Keep the same worst-case
+        # time budget as the two original sequential providers.
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            summaries = dict(zip(PUBLIC_MAPS, pool.map(direct_summary, PUBLIC_MAPS)))
         ok = any(row.get("status") == "retrieved" for row in summaries.values())
         evidence["direct_utility_coverage"].update(
             status="public_summary_observed" if ok else "unavailable",

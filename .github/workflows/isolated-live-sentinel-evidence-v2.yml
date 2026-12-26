@@ -26,6 +26,10 @@ on:
       - scripts/gods_eye_surface_catalog.py
       - scripts/gods_eye_terrain_diagnostic.py
       - scripts/gods_eye_nasa_eonet.py
+      - scripts/environment_catalog_fallback.py
+      - scripts/collection_receipts.py
+      - tests/test_collection_receipts.py
+      - tests/test_environment_catalog_fallback.py
       - scripts/regional_internet_evidence.py
       - scripts/watch_dawg_utility_aggregate.py
       - scripts/trustworthy_public_review.py
@@ -72,7 +76,7 @@ jobs:
         if: steps.checkout.outcome == 'success'
         run: |
           set -euo pipefail
-          for suite in public_feeds gods_eye_terrain_diagnostic gods_eye_eonet_retry gods_eye_surface_catalog regional_internet_evidence legacy_internet_retry watch_dawg_utility_aggregate trustworthy_public_review prosper_public_opportunity_diagnostic compare_retained_snapshots retained_attempt defense_learning county_internet_context gods_eye_nasa_eonet sentinel_review resilience_index; do
+          for suite in public_feeds gods_eye_terrain_diagnostic gods_eye_eonet_retry environment_catalog_fallback collection_receipts gods_eye_surface_catalog regional_internet_evidence legacy_internet_retry watch_dawg_utility_aggregate trustworthy_public_review prosper_public_opportunity_diagnostic compare_retained_snapshots retained_attempt defense_learning county_internet_context gods_eye_nasa_eonet sentinel_review resilience_index; do
             bash scripts/run_evidence_step.sh "tests-$suite" python3 -m unittest discover -s tests -p "test_$suite.py" -v
           done
       - name: Execute standalone Watch-Dawg and validate public coverage
@@ -190,6 +194,9 @@ jobs:
           set -euo pipefail
           bash scripts/run_evidence_step.sh resilience-index python3 scripts/resilience_index.py --output-dir research/resilience/v0.1.0
           bash scripts/run_evidence_step.sh index-mobile "$RUNNER_TEMP/summary-env/bin/python" scripts/check_index_mobile.py
+      - name: Replay and attest temporary collection groups before deletion
+        if: always() && steps.checkout.outcome == 'success'
+        run: bash scripts/run_evidence_step.sh collection-receipts python3 -m scripts.collection_receipts
       - name: Assemble aggregate execution receipts (no private records)
         if: always() && steps.checkout.outcome == 'success'
         env:
@@ -204,7 +211,7 @@ jobs:
           safe = root / 'aggregate-receipts'
           safe.mkdir(exist_ok=True)
           files, coverage = {}, {}
-          names = ('sentinel-review.json','defense-learning.json','watch-dawg.json','internet.json','regional-internet.json','utility_aggregate.json','prosper.json','snapshot-comparison.json','eonet_transport.json','satellite_pixel.json','surface_catalog.json','terrain.json','trustworthy.json','diagnostic_failure_satellite.json','diagnostic_failure_internet.json','goes-prior.svg','goes-latest.svg','goes-change.svg','exit-codes.tsv')
+          names = ('noaa-receipt.json','original-noaa-review-receipt.json','nasa-eonet-receipt.json','sentinel-review.json','defense-learning.json','watch-dawg.json','internet.json','regional-internet.json','utility_aggregate.json','prosper.json','snapshot-comparison.json','eonet_transport.json','satellite_pixel.json','surface_catalog.json','terrain.json','trustworthy.json','diagnostic_failure_satellite.json','diagnostic_failure_internet.json','goes-prior.svg','goes-latest.svg','goes-change.svg','exit-codes.tsv')
           for name in names:
               path = evidence / name
               if not path.is_file():
@@ -223,12 +230,6 @@ jobs:
                   shutil.copy2(path, dest)
               retained = dest.read_bytes()
               files[name] = {'original_sha256': hashlib.sha256(raw).hexdigest(), 'retained_sha256': hashlib.sha256(retained).hexdigest(), 'retained_bytes': len(retained)}
-          for label, folder in (('noaa','skywatch-mo'),('original-noaa-review','tw-review'),('nasa-eonet','gods-eye')):
-              items = []
-              for path in sorted((root / folder).glob('*.json')):
-                  raw = path.read_bytes()
-                  items.append({'sha256':hashlib.sha256(raw).hexdigest(),'bytes':len(raw)})
-              files[label] = {'count':len(items),'receipts':items}
           exits = {}
           if (safe/'exit-codes.tsv').is_file():
               for line in (safe/'exit-codes.tsv').read_text().splitlines():
