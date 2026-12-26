@@ -8,8 +8,10 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timedelta, timezone
 import json
+import time
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlparse
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 from .independent_signals import analyze, parse_time
 from .hypothesis_assessor import assess
 
@@ -137,19 +139,52 @@ def scoped_ioda(state, *, now, start, end, fetcher):
     return records, urls, failure or "IODA alert query reached bounded page limit"
 
 
-def fetch_json(url, *, opener=urlopen):
+def validate_feed_url(url):
     parsed = urlparse(url)
-    if parsed.scheme != "https" or parsed.hostname not in HOSTS or parsed.username or parsed.password or parsed.port:
+    if (parsed.scheme != "https" or parsed.hostname not in HOSTS or
+            parsed.username or parsed.password or parsed.port):
         raise ValueError("unapproved feed URL")
+
+
+class FeedRedirectHandler(HTTPRedirectHandler):
+    """Reject an out-of-scope redirect before urllib sends the next request."""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        validate_feed_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def fetch_json(url, *, opener=None, retry_log=None, sleeper=time.sleep):
+    validate_feed_url(url)
+    if opener is None:
+        opener = build_opener(FeedRedirectHandler()).open
     request = Request(url, headers={
         "Accept": "application/json",
         "User-Agent": "Watch-Dawg-AI/1 (+https://github.com/bobhay75/Watch-Dawg-AI)"
     })
-    with opener(request, timeout=12) as response:
-        final = urlparse(response.geturl())
-        if final.scheme != "https" or final.hostname not in HOSTS:
-            raise ValueError("unapproved redirected URL")
-        body = response.read(2_000_001)
+    # The public endpoint sometimes times out transiently. Retry only read-only
+    # transport failures, at most twice; never retry a schema, auth, or host error.
+    for attempt in range(1, 4):
+        try:
+            with opener(request, timeout=12) as response:
+                final = urlparse(response.geturl())
+                if (final.scheme != "https" or final.hostname not in HOSTS or
+                    final.username or final.password or final.port):
+                    raise ValueError("unapproved redirected URL")
+                body = response.read(2_000_001)
+            break
+        except (TimeoutError, ConnectionError, URLError) as exc:
+            if isinstance(exc, HTTPError):
+                transient = exc.code in {429, 502, 503, 504}
+            elif isinstance(exc, URLError):
+                transient = isinstance(exc.reason, (TimeoutError, ConnectionError))
+            else:
+                transient = True
+            if not transient or attempt == 3:
+                raise
+            if retry_log is not None:
+                retry_log.append({"url": url, "failed_attempt": attempt,
+                                  "error_type": type(exc).__name__, "retrying": True})
+            sleeper(attempt)
     if len(body) > 2_000_000:
         raise ValueError("feed exceeded size limit")
     payload = json.loads(body)
@@ -158,7 +193,7 @@ def fetch_json(url, *, opener=urlopen):
     return payload
 
 
-def power_observations(payload, state, *, now, minimum_out=10000, minimum_share=0.02):
+def power_reading(payload, state, *, now):
     if not isinstance(payload.get("data"), dict) or not isinstance(payload.get("meta"), dict):
         raise ValueError("invalid power API envelope")
     data, meta = payload["data"], payload["meta"]
@@ -171,10 +206,27 @@ def power_observations(payload, state, *, now, minimum_out=10000, minimum_share=
     updated = parse_time(meta.get("updated"))
     if not -300 <= (now - updated).total_seconds() <= 5400:
         raise ValueError("stale power feed")
+    if type(data.get("incomplete", False)) is not bool:
+        raise ValueError("invalid power completeness flag")
+    coverage = data.get("coverage")
+    if type(coverage) not in (int, float) or not 0 <= coverage <= 1:
+        coverage = None
+    return {"observed_at_utc": updated.isoformat(), "state": state,
+            "customers_out": count, "share_out": share, "coverage": coverage,
+            "incomplete": data.get("incomplete"),
+            "coverage_status": "incomplete" if data.get("incomplete") else
+                               "reported" if coverage is not None else "unknown",
+            "source": "Power Out Map (nonofficial aggregated utility reports; floor)",
+            "source_url": f"https://poweroutmap.com/api/v1/outages/states/{state}"}
+
+
+def power_observations(payload, state, *, now, minimum_out=10000, minimum_share=0.02):
+    reading = power_reading(payload, state, now=now)
+    count, share = reading["customers_out"], reading["share_out"]
     if count < minimum_out or share < minimum_share:
         return []
     return [{
-        "timestamp": updated.isoformat(), "region": state, "signal": "power",
+        "timestamp": reading["observed_at_utc"], "region": state, "signal": "power",
         "source_id": "poweroutmap-utilities",
         "source_url": f"https://poweroutmap.com/api/v1/outages/states/{state}",
         "description": f"Utility-reported state outages: {count} customers, share {share:.4f}; incomplete coverage possible",
@@ -219,7 +271,7 @@ def ioda_observations(payload, *, now, state=None, resolved_code=None, source_ur
     return records
 
 
-def collect(state="MO", *, now=None, fetcher=fetch_json):
+def collect(state="MO", *, now=None, fetcher=None):
     state = state.upper()
     if state not in STATES:
         raise ValueError("invalid two-letter US state")
@@ -231,12 +283,20 @@ def collect(state="MO", *, now=None, fetcher=fetch_json):
         "internet": IODA_BASE + "/outages/alerts",
     }
     observations, failures, checks = [], {}, {}
+    aggregate_readings = {}
+    retry_log = []
+    if fetcher is None:
+        def fetcher(url):
+            return fetch_json(url, retry_log=retry_log)
     queried_urls = {}
     for key, url in urls.items():
         try:
             if key == "power":
                 payload = fetcher(url)
                 queried_urls[key] = [url]
+                aggregate_readings["power"] = power_reading(payload, state, now=now)
+                if aggregate_readings["power"]["incomplete"] is True:
+                    failures[key] = "provider marked power reporting incomplete"
                 records = power_observations(payload, state, now=now)
             else:
                 records, queried_urls[key], failure = scoped_ioda(
@@ -257,6 +317,8 @@ def collect(state="MO", *, now=None, fetcher=fetch_json):
         "collected_at_utc": now.isoformat(), "region": state,
         "status": "incomplete" if failures else "collected_unverified",
         "sources": urls, "queried_urls": queried_urls, "source_failures": failures,
+        "transport_retries": retry_log,
+        "aggregate_readings": aggregate_readings,
         "verification": {
             "feed_checks": checks,
             "incident_status": (
