@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#081219">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; connect-src 'none'">
+  <title>What passed, what was missing | Watch-Dawg AI research</title>
+  <meta name="description" content="A December 26, 2026 engineering note on measuring source coverage in Watch-Dawg Rapid Sentinel. Historical software validation only.">
+  <style>
+    :root { color-scheme: dark; --ink:#f1f7fa; --muted:#adbfca; --cyan:#65dff5; --amber:#ffd28a; --line:#2c424e; }
+    * { box-sizing:border-box }
+    body { margin:0; font:1.05rem/1.6 system-ui,sans-serif; background:#081219; color:var(--ink) }
+    main,nav,footer { width:min(91%, 60rem); max-width:60rem; margin:auto }
+    nav,footer { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:.75rem; padding:1.3rem 0 }
+    nav { border-bottom:1px solid var(--line) }
+    a { color:var(--cyan); text-underline-offset:.24em }
+    a:hover { color:white }
+    a:focus-visible,summary:focus-visible { outline:3px solid var(--amber); outline-offset:5px }
+    small,nav,footer,.kicker,figcaption { font:600 .79rem/1.6 ui-monospace,monospace; letter-spacing:.04em }
+    nav a { color:var(--ink); text-decoration:none; letter-spacing:.09em }
+    header { padding:clamp(2.5rem,7vw,5rem) 0 1.4rem }
+    h1,h2 { text-wrap:balance; margin:.75rem 0; line-height:1.05 }
+    h1 { font-size:clamp(2.4rem,6.7vw,4.9rem); letter-spacing:-.055em; max-width:19ch }
+    h2 { font-size:clamp(1.55rem,4vw,2.2rem); letter-spacing:-.035em }
+    p { max-width:65ch; color:var(--muted); margin:.8rem 0 1.25rem }
+    .kicker { text-transform:uppercase; color:var(--cyan) }
+    .lede { color:var(--ink); font-size:clamp(1.1rem,2.1vw,1.35rem); max-width:55ch }
+    aside { border-left:3px solid var(--amber); background:#1e2020; padding:1rem 1.2rem; color:var(--amber) }
+    section { margin:2.8rem 0 }
+    figure { background:#0e1e28; padding:clamp(1rem,4vw,2rem); border:1px solid var(--line); border-radius:.6rem; margin:1.35rem 0 }
+    .stat { display:grid; grid-template-columns:minmax(0,1fr) auto; column-gap:1rem; align-items:center }
+    .stat+.stat { margin-top:1.5rem }
+    .stat b { color:var(--cyan); font:700 1.35rem ui-monospace,monospace }
+    .bar { grid-column:1/-1; height:.75rem; margin-top:.4rem; background:linear-gradient(to right,var(--cyan) var(--w),#344d5a var(--w)); border-radius:.12rem }
+    figcaption { color:var(--muted); margin-top:1.45rem; padding-top:1rem; border-top:1px solid var(--line) }
+    dl { margin:1.35rem 0 }
+    dt { font-weight:bold; color:var(--ink); border-top:1px solid var(--line); padding-top:1rem }
+    dd { color:var(--muted); margin:.35rem 0 1.25rem; max-width:66ch }
+    details { padding:1.1rem 0; border-block:1px solid var(--line) }
+    summary { color:var(--cyan); cursor:pointer; font-weight:600 }
+    footer { margin-top:2rem; color:var(--muted) }
+    @media(max-width:35rem) { body { font-size:1rem } .stat b { font-size:1.1rem } }
+    @media print { :root { color-scheme:light; --ink:#111; --muted:#333; --cyan:#004459; --amber:#6f4100; --line:#bbb }
+      body,figure,aside { background:white } figure,dt,dd { break-inside:avoid } .bar { display:none } }
+  </style>
+</head>
+<body>
+  <nav aria-label="Site"><a href="../">← WATCH-DAWG AI</a><span>Research / 01</span></nav>
+  <main>
+    <article>
+      <header>
+        <div class="kicker">Rapid Sentinel · Ozarks field note</div>
+        <h1>What a successful check can miss</h1>
+        <p class="lede">All 41 recorded processes finished successfully. Four gaps still prevented an infrastructure all-clear.</p>
+        <small>Engineering review · <time datetime="2026-12-26T05:11:19-06:00">December 26, 2026 at 5:11 a.m. Central</time></small>
+      </header>
+      <aside><strong>Historical software test.</strong> This page cannot tell you whether power or internet service is working now. For current conditions, check your provider and local emergency notices.</aside>
+      <section>
+        <h2>Did the sources have anything recent?</h2>
+        <p>Seven of nine publisher checks returned material. Two of those seven had no qualifying items from the preceding 24 hours. Counting successful downloads alone would have overstated how much recent reporting we had.</p>
+        <figure>
+          <div class="stat"><span>Publisher checks returning material</span><b>7 / 9</b><span class="bar" style="--w:77.78%" aria-hidden="true"></span></div>
+          <div class="stat"><span>Publisher checks with recent material</span><b>5 / 9</b><span class="bar" style="--w:55.56%" aria-hidden="true"></span></div>
+          <div class="stat"><span>Supplemental social timelines with recent material</span><b>3 / 7</b><span class="bar" style="--w:42.86%" aria-hidden="true"></span></div>
+          <figcaption>Each bar counts sources in its own sample. Several sources may repeat the same story. A publication date tells us when someone posted. The event may have occurred earlier.</figcaption>
+        </figure>
+        <p>For example, KY3’s feed address returned a web page. Watch-Dawg checked the original publication times on three linked stories. It ignored update labels and dates embedded in the links.</p>
+        <p>Two publishers and all four primary social searches denied access. Seven supplemental Mastodon timelines responded. The missing searches stayed on the record.</p>
+      </section>
+      <section>
+        <h2>Why the review stayed open</h2>
+        <dl>
+          <dt>Missouri reporting</dt>
+          <dd>Five of eight expected entries had numbers. All five were older than the 36-hour limit. The three blanks remained unknown.</dd>
+          <dt>Direct utility readings</dt>
+          <dd>Four of eight target utilities supplied usable summaries. Two other operators and ten county estimates provided context without filling the missing slots.</dd>
+          <dt>Local internet sample</dt>
+          <dd>A separate count confirmed four local RIPE Atlas probes. The minimum was ten. The wider region overlaps the local area, so combining the counts could count a probe twice.</dd>
+          <dt>National outage data</dt>
+          <dd>Cloudflare Radar access was unavailable. A provider’s service status alone cannot establish local connectivity.</dd>
+        </dl>
+      </section>
+      <details>
+        <summary>How to check this result</summary>
+        <p>The <a href="https://github.com/bobhay75/Watch-Dawg-AI/actions/runs/51939156564">GitHub run</a> records the collection steps and their outcomes. We checked 20 retained files against their recorded hashes and reproduced the coverage review. This verifies the recorded calculation. It cannot independently confirm events reported by a source.</p>
+        <p><a href="https://github.com/bobhay75/Watch-Dawg-AI/commit/11d8a64374b9b0b478d6711b1673404cd037cfe0">Review the publisher fallback code and tests</a></p>
+      </details>
+    </article>
+  </main>
+  <footer><a href="../">Watch-Dawg AI</a><a href="https://bobsome1.com/">A Bobsome1 production ↗</a></footer>
+</body>
+</html>

@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = fileURLToPath(new URL('../', import.meta.url));
 export const PUBLIC_FILES = Object.freeze({
   'index.html': 'public-demo.html',
+  'research/index.html': 'publications/ozarks-2026-12-26.html',
   'watchdawg.js': 'watchdawg.js',
   'assets/brand/watchdawg-bobsome1.png': 'assets/brand/watchdawg-bobsome1.png',
   'assets/css/watchdawg-attribution.css': 'assets/css/watchdawg-attribution.css',
