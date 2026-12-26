@@ -102,6 +102,10 @@ def fetch(url, limit, expected_content):
         "User-Agent": "Watch-Dawg public aggregate evidence research",
         "Accept": expected_content,
     })
+    # The publisher reuses one PDF URL. Ask caches to revalidate on every
+    # run. Only the printed table timestamps determine observation age.
+    if url == SEMA_URL:
+        request.add_header("Cache-Control", "no-cache")
     with opener.open(request, timeout=8 if url in SUPPLEMENTAL_URLS else 20) as response:
         actual_type = response.headers.get_content_type()
         if actual_type != expected_content:
@@ -232,7 +236,10 @@ def _timestamps(page):
     stamps = set()
     for match in _DATE_TIME.finditer(page):
         value = datetime.strptime(" ".join(match.groups()).upper(), "%m/%d/%Y %I:%M %p")
-        stamps.add(value.replace(tzinfo=LOCAL_TZ).astimezone(timezone.utc))
+        local = value.replace(tzinfo=LOCAL_TZ)
+        if local.utcoffset() != local.replace(fold=1).utcoffset():
+            raise ValueError("ambiguous or nonexistent local conditions timestamp")
+        stamps.add(local.astimezone(timezone.utc))
     return stamps
 
 
@@ -531,7 +538,12 @@ OZARK_PUBLIC_URL = "https://www.ozarkelectric.com/outages"
 PUBLIC_MAPS = {"white_river": (PROVIDER, SUMMARY_URL),
                "ozark_electric": ("Ozark Electric Cooperative", "https://ozarkelectric.outagemap.coop/"),
                "new_mac": ("New-Mac Electric Cooperative", "https://newmac.outagemap.coop/"),
-               "webster_electric": ("Webster Electric Cooperative", "https://websterec.outagemap.coop/")}
+               "webster_electric": ("Webster Electric Cooperative", "https://websterec.outagemap.coop/"),
+               "southwest": ("Southwest Electric Cooperative", "https://www.swec.org/outages"),
+               "springfield": ("City Utilities of Springfield", "https://outagemap.cityutilities.net/"),
+               # Linked by https://sacosage.com/ and https://www.ozarkborder.org/ respectively.
+               "sac_osage": ("Sac Osage Electric Cooperative", "https://sacosage.outagemap.coop/"),
+               "ozark_border": ("Ozark Border Electric Cooperative", "https://ozarkborder.outagemap.coop/")}
 _DENIED = re.compile(r"captcha|access denied|forbidden|verify you are human|just a moment|checking your browser|too many requests", re.I)
 _STAMP = re.compile(
     r"(?im)^(?:last (?:update|updated|refresh)|updated|data as of)\s*(?::|at)?\s*"
@@ -546,6 +558,12 @@ _LABEL = {
 def _visible_summary(content, now, *, local_zone=False, provider="white_river"):
     if not content or len(content) > 16000 or _DENIED.search(content):
         raise ValueError("no usable provider view")
+    # A multi-service map or an outage reporting page needs an explicit
+    # electric summary. Never substitute a water, district or county total.
+    if provider in {"springfield", "southwest"}:
+        if (not re.search(r"(?im)^\s*(?:system(?: wide)? |total )?electric (?:outages?|outage summary|customers out)\s*$", content)
+                or re.search(r"(?i)\b(?:water|district|county|natural gas)\b", content)):
+            raise ValueError("unclear electric service scope")
     stamps = _STAMP.findall(content)
     if len(stamps) != 1:
         raise ValueError("no unique provider time")
@@ -596,7 +614,12 @@ def public_view(url, provider="white_river"):
     # Only read visible labels on the operator's original HTTPS origin.
     try:
         view = urlparse(url)
-        return view.scheme == "https" and provider in PUBLIC_MAPS and view.netloc == urlparse(PUBLIC_MAPS[provider][1]).netloc
+        if provider not in PUBLIC_MAPS:
+            return False
+        target = urlparse(PUBLIC_MAPS[provider][1])
+        if provider in {"southwest", "springfield"} and (view.path.rstrip("/") != target.path.rstrip("/") or view.query):
+            return False
+        return view.scheme == "https" and view.netloc == target.netloc
     except (ValueError, TypeError):
         return False
 
@@ -692,14 +715,20 @@ def collect(now, get=fetch, to_text=_pdf_to_text, to_plain_text=None):
                     fallback_receipt = {"fallback_extraction_engine": plain_engine, "fallback_extraction_status": "retrieved"}
                 except Exception as exc:
                     fallback_receipt = {"fallback_extraction_status": "unavailable", "fallback_extraction_reason": f"{type(exc).__name__}: {exc}"[:240]}
-            is_complete = all(table["status"] == "published_snapshot" for table in tables.values())
-            any_extracted = any(
-                row["status"] == "aggregate_retrieved"
-                for table in tables.values() for row in table.get("aggregates", {}).values()
-            )
-            all_recent = all(table.get("freshness") == "recent_snapshot" for table in tables.values())
+            # Keep stale values inspectable without crediting them as recent
+            # coverage. Extra statewide rows never fill an original gap.
+            required = len(COOPS) + len(SYSTEMS)
+            numeric = recent_numeric = 0
+            for table in tables.values():
+                if table["status"] != "published_snapshot":
+                    continue
+                count = table["row_coverage"]["original"]["numeric"]
+                numeric += count
+                if table["freshness"] == "recent_snapshot":
+                    recent_numeric += count
             sources["sema"] = {
-                "status": "retrieved" if is_complete and any_extracted and all_recent else "incomplete",
+                "status": "retrieved" if recent_numeric == required else "incomplete",
+                "required_row_coverage": {"requested": required, "numeric": numeric, "recent_numeric": recent_numeric},
                 "retrieval_status": "retrieved",
                 "url": SEMA_URL,
                 **receipt,
@@ -754,8 +783,8 @@ if __name__ == "__main__":
     args = argument_parser.parse_args()
     evidence = collect(datetime.now(timezone.utc))
     if args.public_summary:
-        # Independent, ephemeral browser profiles. Keep the same worst-case
-        # time budget as the two original sequential providers.
+        # Independent, ephemeral browser profiles. Limit concurrent browsers
+        # to two, with a 40-second worker timeout per provider.
         from concurrent.futures import ThreadPoolExecutor
         with ThreadPoolExecutor(max_workers=2) as pool:
             summaries = dict(zip(PUBLIC_MAPS, pool.map(direct_summary, PUBLIC_MAPS)))

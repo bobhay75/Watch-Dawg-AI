@@ -103,11 +103,23 @@ def gap_record(name, row):
     if name == "sema":
         sections = list(s["published_sections"].values())
         stale = any(x["freshness"] == "stale_snapshot" for x in sections)
-        data.update(targets=8, numeric=sum(len(x["documented_aggregates"]) for x in sections), stale=stale)
+        labels = {key for x in sections for key in x["documented_aggregates"]}
+        data.update(targets=len(tw.UTILITY_TARGETS), numeric=len(labels), stale=stale,
+                    recent_numeric=sum(len(x["documented_aggregates"]) for x in sections
+                                       if x["freshness"] == "recent_snapshot"),
+                    missing_labels=sorted(set(tw.UTILITY_TARGETS.values()) - labels),
+                    oldest_conditions_utc=min((x["conditions_as_of_utc"] for x in sections), default=None))
+        met = met and data["recent_numeric"] == data["targets"]
         reason = "stale_state_snapshot" if stale else "missing_state_values"
     elif name == "direct_local_utility":
         providers = sorted(s.get("verified_providers",{}))
+        required = set(tw.UTILITY_TARGETS)
+        met = met and required.issubset(providers)
         data.update(verified_providers=providers, verified_single_provider=len(providers)==1,
+                    targets=len(required), verified_targets=len(required.intersection(providers)),
+                    missing_providers=sorted(required.difference(providers)),
+                    supplemental_providers=sorted(set(providers) - required),
+                    no_verified_endpoint=s["no_verified_endpoint"],
                     secondary_counties=len(s["county_aggregator_context"]),
                     bulletin_indexes=len(s["provider_bulletin_indexes"]))
         reason = ("partial_provider_scope" if len(providers)>1 else
@@ -115,12 +127,20 @@ def gap_record(name, row):
     elif name == "atlas_ozarks":
         n = s["sample_size"]
         data.update(local=n, required=10, shortfall=max(0,10-n) if n is not None else None,
-                    wider_excluded=s["wider_context"]["sample_size"])
-        reason = "insufficient_local_sample" if n is not None else "local_sample_unavailable"
+                    wider_excluded=s["wider_context"]["sample_size"], snapshot=s["snapshot"])
+        met = met and s["snapshot"] == "matched"
+        reason = ("insufficient_local_sample" if n is not None and n < 10 else
+                  "local_snapshot_" + s["snapshot"] if s["snapshot"] != "matched" else "local_sample_unavailable")
     elif name == "cloudflare_radar_outages":
         data.update(ioda_context="secondary_ioda_context" in s, public_csv=s["method"]=="public_csv")
-        met = met and s["api_status"] == "retrieved" and s["method"] == "radar_api"
-        reason = "authorization_required" if s["api_status"] == "not_queried_auth_required" else "api_unavailable"
+        code = s.get("api_http_status")
+        page = s.get("page_status")
+        met = met and s["api_status"] == "retrieved" and s["method"] == "radar_api" and page == "bounded"
+        reason = ("authorization_required" if s["api_status"] == "not_queried_auth_required" else
+                  "authorization_denied" if code in (401,403) else "rate_limited" if code == 429 else
+                  "page_limit_reached" if page == "limit_reached" else
+                  "api_page_unverified" if page == "unverified" else "api_unavailable")
+        data.update(api_http_status=code, page_status=page, complete_window=False)
     else:
         data.update(index_context="index_context" in s, bounded_records=s["catalog_records"] if met else None)
         if "grid_pages" in s:
@@ -128,6 +148,109 @@ def gap_record(name, row):
         reason = "product_catalog_unavailable"
     return {"status":"documented" if met else "open", "reason":"bounded_evidence" if met else reason,
             "collected_at_utc":tw.iso(tw.utc(row["retrieved_at_utc"])), **data}
+
+
+def media_source(row, social):
+    """Resolve only configured sources. Untrusted strings never become output keys."""
+    if social and "query" in row:
+        query = row["query"]
+        require(query in tw.SOCIAL_QUERIES and "platform" not in row)
+        url = tw.PUBLIC_SEARCH + "?" + tw.urlencode({"q": query, "sort": "latest", "limit": tw.SOCIAL_LIMIT})
+        require(row["url"] == url)
+        return "bluesky_" + query.lower().replace(" ", "_"), False
+    if social:
+        require(row["platform"] == "mastodon.social" and row["url"] in tw.PUBLIC_TAGS)
+        return "mastodon_" + tw.urlsplit(row["url"]).path.rsplit("/", 1)[1], True
+    name = row["publisher"]
+    url = tw.LOCAL_NEWS_FEEDS[name]
+    if url in tw.NEWS_DISCOVERY:
+        require(row["discovery_url"] == url and row["stage"] in ("discovery", "feed"))
+        if row["stage"] == "feed":
+            require(tw.raw_hash(row["discovery_sha256"]))
+            url = tw.NEWS_DISCOVERY[url]
+        else:
+            require(row["status"] == "unavailable")
+            require("discovery_sha256" not in row or tw.raw_hash(row["discovery_sha256"]))
+    else:
+        require(not {"discovery_url", "discovery_sha256", "stage"}.intersection(row))
+    require(row["url"] == url)
+    return name, False
+
+
+def media_page(row, social, supplemental):
+    """Check bounds and distinguish a usable page from an empty or partial sample."""
+    total, matches = row["returned"], row["candidate_matches"]
+    require(tw.raw_hash(row["response_sha256"]) and "http_code" not in row and "error_type" not in row)
+    require(tw.valid_count(total) and tw.valid_count(matches) and matches <= total)
+    if social:
+        require(total <= tw.SOCIAL_LIMIT)
+        require(row["more_pages"] is None if supplemental else type(row["more_pages"]) is bool)
+        return total > 0 and not row["more_pages"]
+    examined, recent = row["examined"], row["recent_publications"]
+    missing, rejected = row["missing_publication"], row["rejected_links"]
+    require(all(tw.valid_count(n) for n in (examined, recent, missing, rejected)))
+    require(examined == min(total, tw.NEWS_ITEM_LIMIT) and recent + missing <= examined
+            and matches + rejected <= recent and row["truncated"] is (total > examined))
+    return recent > 0 and not (missing or rejected or row["truncated"])
+
+
+def media_scope(scope, checked, social):
+    require(tw.utc(scope["retrieved_at_utc"]) == checked)
+    require(same(scope["verified_claims"], 0) and scope["independent_witness_count"] is None)
+    rows = scope["query_receipts" if social else "publisher_receipts"]
+    expected = len(tw.SOCIAL_QUERIES if social else tw.LOCAL_NEWS_FEEDS)
+    require(isinstance(rows, list) and 0 < len(rows) <= expected + (len(tw.PUBLIC_TAGS) if social else 0))
+    seen, failed, denied, matches = set(), [], {}, []
+    requested, retrieved = [0, 0], [0, 0]
+    partial = 0
+    for row in rows:
+        key, extra = media_source(row, social)
+        require(key not in seen)
+        seen.add(key)
+        requested[extra] += 1
+        if row["status"] == "unavailable":
+            code = row["http_code"]
+            require(code is None or (type(code) is int and 300 <= code <= 599))
+            require(isinstance(row["error_type"], str) and row["error_type"]
+                    and "returned" not in row and "candidate_matches" not in row)
+            require("response_sha256" not in row or tw.raw_hash(row["response_sha256"]))
+            failed.append(key)
+            if code in (401, 403, 429):
+                denied[key] = code
+        else:
+            require(row["status"] == "retrieved")
+            partial += not media_page(row, social, extra)
+            retrieved[extra] += 1
+            matches.append(row["candidate_matches"])
+    unique = scope["unique_candidates"]
+    require(tw.valid_count(unique) and max(matches, default=0) <= unique <= sum(matches))
+    require(isinstance(scope["candidates"], list) and len(scope["candidates"]) == unique)
+    need_extra = len(tw.PUBLIC_TAGS) if social and requested[0] > retrieved[0] else 0
+    require(requested[1] <= need_extra)
+    missing = expected + need_extra - len(seen)
+    require(scope["status"] == ("unavailable_or_incomplete" if failed else "bounded_sample"))
+    reason = ("missing_receipts" if missing else "access_denied" if denied else
+              "source_unavailable" if failed else "empty_or_partial_sample" if partial else "bounded_sample")
+    return {"status": "documented" if reason == "bounded_sample" else "open", "reason": reason,
+            "collected_at_utc": tw.iso(checked), "primary_requested": requested[0], "primary_retrieved": retrieved[0],
+            "supplemental_requested": requested[1], "supplemental_retrieved": retrieved[1],
+            "missing_receipts": missing, "empty_or_partial_pages": partial, "unavailable": sorted(failed),
+            "denied_codes": denied, "unique_candidates": unique}
+
+
+def media_coverage(trust, now):
+    """Summarize receipt consistency only. Never promote a candidate to a verified claim."""
+    result = {}
+    for name in ("public_social", "local_news"):
+        try:
+            checked = tw.utc(trust["reviewed_at_utc"])
+            require(checked and 0 <= (now - checked).total_seconds() <= 21600)
+            result[name] = media_scope(trust[name], checked, name == "public_social")
+        except INVALID:
+            result[name] = {"status": "unknown", "reason": "missing_stale_or_inconsistent",
+                            "collected_at_utc": None, "primary_requested": None, "primary_retrieved": None,
+                            "supplemental_requested": None, "supplemental_retrieved": None, "denied_codes": {}}
+    return result
 
 
 def review(root, now, prior_dir=None):
@@ -178,14 +301,17 @@ def review(root, now, prior_dir=None):
         learning = {"catalog":"unknown", "notices":{"status":"unknown"}}
     gaps = {name:gap_record(name, rows.get(name)) for name in GAPS}
     unresolved = [k for k, v in gaps.items() if v["status"] != "documented"]
-    incomplete = (bool(unresolved) or any(c["status"] != "consistent" or c["documented"] != c["total"]
+    media = media_coverage(trust, now)
+    media_gaps = [k for k, v in media.items() if v["status"] != "documented"]
+    incomplete = (bool(unresolved or media_gaps) or any(c["status"] != "consistent" or c["documented"] != c["total"]
                                         for c in checks.values())
                   or learning["notices"]["status"] != "summary_consistent"
                   or learning.get("corrections", {}).get("status") == "unverified")
     return {"schema":"watch-dawg-sentinel-review/v1", "reviewed_at_utc":tw.iso(now),
             "status":"incomplete" if incomplete else "bounded_review",
             "gaps":gaps, "open_gaps":unresolved, "cross_checks":checks, "defense":learning,
-            "public_release_approved":False,
+            "media_coverage": media, "open_media_gaps": media_gaps,
+            "infrastructure_all_clear": False, "public_release_approved":False,
             "limits":"Offline receipt consistency only. Verify ZIP provenance separately. Rechecking the same sources "
                      "does not corroborate incidents. WA filing totals are summary checks only. No protected system tested."}
 

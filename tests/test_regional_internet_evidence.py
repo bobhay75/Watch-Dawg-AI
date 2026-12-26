@@ -24,7 +24,43 @@ def series_payload(start, end, step=600, baseline=100, recent=85, data_source="b
                                                 "step": step, "nativeStep": step, "values": values}}}]}
 
 
+def combined(connected, disconnected):
+    rows = [{"id": 100010 + i, "status": {"name": status}} for i, status in enumerate(
+        ["Connected"] * connected + ["Disconnected"] * disconnected)]
+    return {"count": len(rows), "results": rows, "next": None}
+
+
 class RegionalInternetTests(unittest.TestCase):
+    def test_snapshot_unique_consistent_and_redacted(self):
+        def fetch(url):
+            self.assertIn("status__in=1%2C2", url)
+            self.assertIn("longitude__gte=-94.0&longitude__lte=-92.5", url)
+            return combined(3, 1), HASH
+        data = regional.local_snapshot(fetch)
+        self.assertEqual((data["connected"],data["disconnected"]), (3, 1))
+        self.assertNotIn("100010", json.dumps(data))
+        duplicate = combined(3, 1)
+        duplicate["results"][-1]["id"] = 100010
+        bad = combined(3, 1)
+        bad["results"][1]["status"]["name"] = "Abandoned"
+        for payload in (duplicate, bad, dict(combined(3,1), next="more"), dict(combined(3,1), count=5),
+                        combined(101,0), {"count":True, "results":[]}):
+            data = regional.local_snapshot(lambda _: (payload, HASH))
+            self.assertEqual(data["status"], "unavailable")
+            self.assertNotIn("100010", json.dumps(data))
+
+    def test_changing_status_cannot_meet_sample_minimum(self):
+        for after in (combined(9,0), combined(8,2), {}, combined(9,1)):
+            sample = {"status":"retrieved_sample", "sample_size":10, "disconnected_sample_percent":10,
+                      "sources":{"connected":{"count":9},"disconnected":{"count":1}}}
+            regional.check_local_sample(sample, lambda _: (after,HASH))
+            if after == combined(9,1):
+                self.assertEqual(sample["sample_size"],10)
+            else:
+                self.assertEqual(sample["status"],"incomplete")
+                self.assertNotIn("sample_size",sample)
+                self.assertIsNone(sample["disconnected_sample_percent"])
+
     def test_atlas_bounded_public_status_count(self):
         url = regional.atlas_url(regional.OZARKS_BOX, "Disconnected")
         q = parse_qs(urlparse(url).query)
@@ -124,6 +160,8 @@ class RegionalInternetTests(unittest.TestCase):
 
     def test_historical_baseline_receipt_end_to_end_with_fixture(self):
         def fetch(url):
+            if "status__in=" in url:
+                return combined(20,1), HASH
             if "/entities/query" in url:
                 return {"data": [{"name": "Missouri", "type": "region", "code": "4426", "country": "US"}],
                         "queryParameters": {"relatedTo": "country/US"}}, HASH
@@ -145,6 +183,8 @@ class RegionalInternetTests(unittest.TestCase):
 
     def test_overlapping_context_never_rescues_local_or_existing_probe_gate(self):
         def fetch(url):
+            if "status__in=" in url:
+                return combined(4,1), HASH
             if regional.ATLAS not in url:
                 raise OSError("offline")
             query = parse_qs(urlparse(url).query)
@@ -261,6 +301,18 @@ class RadarOutagesTests(unittest.TestCase):
                      [dict(row, entity={"type":"country","code":"CA"})],
                      [dict(row, time=1)], [dict(row, time=int(NOW.timestamp())+1)], [row]*101):
             self.assertIsNone(context(rows)["alert_rows"])
+
+    def test_radar_limit_or_future_does_not_silently_clear(self):
+        row = {"locations":["US"],"eventType":"OUTAGE","startDate":"2026-12-17T06:00:00Z"}
+        def feed(url, token):
+            return json.dumps({"success":True,"result":{"annotations":[row]*100}}).encode()
+        def offline(url):
+            raise OSError()
+        out = regional.collect(NOW, offline, radar_fetch=feed, radar_token="fixture", allow_csv=False)
+        self.assertEqual(out["sources"]["cloudflare_radar_outages"]["api_rows"],100)
+        self.assertIn("cloudflare_radar_outages",out["coverage_gaps"])
+        row["startDate"] = "2026-12-18T00:00:00Z"
+        self.assertEqual(regional.radar_summary(NOW,feed,"fixture",allow_csv=False)["status"],"unavailable")
 
     def test_valid_authenticated_outage_and_scope_rejection(self):
         row = {"locations": ["US"], "eventType": "OUTAGE", "startDate": "2026-12-17T06:00:00Z"}

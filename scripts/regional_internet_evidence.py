@@ -118,6 +118,53 @@ def atlas_summary(box, fetch):
     return result
 
 
+def local_snapshot(fetch):
+    """One public status page to detect a probe switching between the two counts.
+
+    RIPE Atlas documents status__in=1,2 as connected and disconnected.
+    IDs are used only in memory for duplicate detection and never retained.
+    """
+    w, s, e, n = OZARKS_BOX
+    url = ATLAS + "?" + urlencode({
+        "country_code": "US", "is_public": "true", "latitude__gte": s,
+        "latitude__lte": n, "longitude__gte": w, "longitude__lte": e,
+        "status__in": "1,2", "page_size": 100, "fields": "status"})
+    attempts = []
+    record = {"url": url, "status": "unavailable", "transport_attempts": attempts}
+    try:
+        payload, sha = atlas_fetch_with_retry(url, fetch, attempts)
+        count, rows = payload["count"], payload["results"]
+        if (type(count) is not int or not 0 <= count <= 100 or not isinstance(rows, list)
+                or len(rows) != count or payload.get("next") is not None):
+            raise ValueError("partial page")
+        seen, totals = set(), {"connected": 0, "disconnected": 0}
+        for row in rows:
+            key, status = row["id"], row["status"]["name"]
+            if type(key) is not int or key <= 0 or key in seen or status not in ("Connected","Disconnected"):
+                raise ValueError("duplicate or invalid probe")
+            seen.add(key)
+            totals[status.lower()] += 1
+        if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{64}", sha):
+            raise ValueError("missing receipt")
+        record.update(status="retrieved", sha256=sha, **totals)
+    except Exception as exc:
+        record["error_type"] = type(exc).__name__
+    return record
+
+
+def check_local_sample(sample, fetch):
+    # A cross-check, never a second population. Do not re-query a refused source.
+    if sample["status"] == "incomplete":
+        return
+    snap = sample["status_snapshot"] = local_snapshot(fetch)
+    ok = snap["status"] == "retrieved" and all(
+        snap[k] == sample["sources"][k]["count"] for k in ("connected", "disconnected"))
+    if not ok:
+        sample.update(status="incomplete", disconnected_sample_percent=None,
+                      reason="snapshot_mismatch" if snap["status"] == "retrieved" else "snapshot_unavailable")
+        sample.pop("sample_size", None)
+
+
 def atlas_fetch_with_retry(url, fetch, attempts):
     for n in range(1, 4):
         row = {"attempt": n, "started_at": datetime.now(timezone.utc).isoformat()}
@@ -387,7 +434,12 @@ def radar_summary(now, fetch, token=None, *, allow_csv=True):
             if not isinstance(raw, bytes) or not 0 < len(raw) <= RADAR_MAX_BYTES:
                 raise ValueError("invalid Radar size")
             iterator = parse(raw, now, result) if method == "public_csv" else parse(raw)
-            starts = [stamp for stamp in iterator if 0 <= (now - stamp).total_seconds() < 7 * 86400]
+            observed = list(iterator)
+            if method == "radar_api":
+                if any(stamp > now for stamp in observed):
+                    raise ValueError("future outage start")
+                result["api_rows"] = len(observed)
+            starts = [stamp for stamp in observed if 0 <= (now - stamp).total_seconds() < 7 * 86400]
         except Exception as exc:
             # Never retain an HTTP error body, raw exception, token, or input rows.
             result[method + "_failure"] = type(exc).__name__
@@ -469,6 +521,7 @@ def collect(now, fetch=fetch_json, *, radar_fetch=fetch_radar, radar_token=None,
         for datasource in ("bgp", "ping-slash24"):
             sources["ioda_" + datasource] = {"status": "unavailable", "error": "regional metadata not established"}
     sources["atlas_ozarks"] = atlas_summary(OZARKS_BOX, fetch)
+    check_local_sample(sources["atlas_ozarks"], fetch)
     sources["atlas_missouri_rect"] = atlas_summary(MISSOURI_BOX, fetch)
     context = atlas_summary(OZARKS_CONTEXT, fetch)
     context["limits"] += " Wider cross-border Ozarks and surrounding areas only. Overlaps both rectangles and cannot replace the local sample."
@@ -490,10 +543,13 @@ def collect(now, fetch=fetch_json, *, radar_fetch=fetch_radar, radar_token=None,
                                                "error": f"{type(exc).__name__}: {str(exc)[:240]}"}
     radar = radar_summary(now, radar_fetch, radar_token, allow_csv=allow_csv)
     sources["cloudflare_radar_outages"] = radar
-    national = (national_alert_context(now, fetch) if radar["status"] != "retrieved"
+    radar_ok = radar["api_status"] == "retrieved" and radar.get("api_rows", 100) < 100
+    national = (national_alert_context(now, fetch) if not radar_ok
                 else {"status": "not_requested_radar_available"})
     local_count = sources["atlas_ozarks"].get("sample_size")
     gaps = [name for name, source in sources.items() if source["status"] in ("unavailable", "incomplete", "incomplete_baseline", "retrieved_sparse_sample", "not_queried_auth_required")]
+    if not radar_ok and "cloudflare_radar_outages" not in gaps:
+        gaps.append("cloudflare_radar_outages")
     ioda_current = all(sources[k]["status"] == "comparison_available" for k in ("ioda_bgp", "ioda_ping-slash24"))
     atlas_current = any(sources[k]["status"] == "retrieved_sample" for k in ("atlas_ozarks", "atlas_missouri_rect"))
     return {"schema": "watch-dawg-regional-internet-evidence/1", "retrieved_at_utc": now.isoformat(),

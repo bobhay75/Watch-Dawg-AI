@@ -2,7 +2,7 @@
 """Standalone public-evidence review; conservative evidence classes, no LLM.
 
 Reads only named local collector outputs and, when explicitly requested, bounded
-public Bluesky searches and publisher RSS feeds. No active measurements, logins,
+public searches, tag timelines and publisher RSS feeds. No active measurements, logins,
 posts, or private data. Source-document validation and thematic overlap do not
 verify an incident.
 """
@@ -13,6 +13,7 @@ from datetime import date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 import hashlib
 from html import unescape
+from html.parser import HTMLParser
 import json
 import math
 import os
@@ -29,18 +30,29 @@ MAX_BYTES = 20 * 1024 * 1024
 SOCIAL_MAX_BYTES = 2_000_000
 SOCIAL_LIMIT = 20
 PUBLIC_TAGS = tuple("https://mastodon.social/api/v1/timelines/tag/" + tag + "?limit=20"
-                    for tag in ("missouri", "ozarks"))
+                    for tag in ("missouri", "ozarks", "bransonmo", "springfieldmo",
+                                "mowx", "poweroutage", "internetoutage"))
 PUBLIC_SEARCH = "https://public.api.bsky.app/xrpc/app.bsky.feed.searchPosts"
 SOCIAL_QUERIES = ("Missouri outage", "Ozarks outage", "Branson outage", "90 day blackout")
 NEWS_MAX_BYTES = 3_000_000
 NEWS_ITEM_LIMIT = 100
-# Direct, publicly advertised publisher feed endpoints. No search proxy, login,
-# alternate access to a refused social service, or arbitrary article retrieval.
+# Direct publisher feeds or official home pages for restricted feed discovery.
+# No search proxy, login, alternate access to refusals, or article retrieval.
 LOCAL_NEWS_FEEDS = {
     "krzk_branson": "https://www.legends1063.fm/news/local-news/feed.xml",
     "springfield_daily_citizen": "https://sgfcitizen.org/feed/",
     "missouri_independent": "https://missouriindependent.com/feed/",
     "unite_news_springfield": "https://unitenewsonline.org/feed/",
+    "kwto_springfield": "https://933kwto.com/",
+    "krms_lake_ozarks": "https://www.krmsradio.com/",
+    "ozark_county_times": "https://www.ozarkcountytimes.com/",
+}
+# Match advertised links against constants. Never follow an arbitrary href,
+# guessed feed, comments URL or redirect. At most one feed per publisher.
+NEWS_DISCOVERY = {
+    "https://933kwto.com/": "https://933kwto.com/feed/",
+    "https://www.krmsradio.com/": "https://www.krmsradio.com/feed/",
+    "https://www.ozarkcountytimes.com/": "https://www.ozarkcountytimes.com/rss.xml",
 }
 SOURCE_RULES = {
     "poweroutmap": ("poweroutmap.com", "/api/v1/outages/states/"),
@@ -510,6 +522,13 @@ def valid_archive_comparison(c):
             and finite_number(c.get("median_new_minus_old")) and finite_number(c.get("rmse_change")) and c["rmse_change"] >= 0)
 
 
+# Mirror the eight named Missouri rows. Neighboring operators are supplemental.
+UTILITY_TARGETS = {"white_river": "White River Valley", "ozark_electric": "Ozark Electric",
+                   "southwest": "Southwest", "barry": "Barry County",
+                   "webster_electric": "Webster County", "new_mac": "New-Mac Electric",
+                   "springfield": "City of Springfield", "liberty": "Liberty Utilities"}
+
+
 def sema_sections(item, stamp):
     """Preserve defensible secondary snapshot sections even on partial extraction."""
     tables = item.get("tables")
@@ -635,7 +654,11 @@ def review_utility(doc, now):
     known = {"white_river": ("White River Valley Electric Cooperative","https://whiteriver.outagemap.coop/"),
              "ozark_electric": ("Ozark Electric Cooperative","https://ozarkelectric.outagemap.coop/"),
              "new_mac": ("New-Mac Electric Cooperative","https://newmac.outagemap.coop/"),
-             "webster_electric": ("Webster Electric Cooperative","https://websterec.outagemap.coop/")}
+             "webster_electric": ("Webster Electric Cooperative","https://websterec.outagemap.coop/"),
+             "southwest": ("Southwest Electric Cooperative","https://www.swec.org/outages"),
+             "springfield": ("City Utilities of Springfield","https://outagemap.cityutilities.net/"),
+             "sac_osage": ("Sac Osage Electric Cooperative","https://sacosage.outagemap.coop/"),
+             "ozark_border": ("Ozark Border Electric Cooperative","https://ozarkborder.outagemap.coop/")}
     verified = {}
     if isinstance(direct,dict) and direct.get("status") == "public_summary_observed":
         entries = direct.get("provider_summaries", {"white_river":direct.get("summary")})
@@ -653,8 +676,12 @@ def review_utility(doc, now):
                     and item["sha256"] == digest_text(json.dumps({k:v for k,v in item.items() if k != "sha256"},sort_keys=True))):
                 verified[key] = item
                 urls.append(address)
-    context.update(direct_utility_collection_performed=bool(verified), verified_providers=verified)
-    result.append(row("direct_local_utility", "direct_utility_coverage", "unavailable_or_incomplete", urls, stamp,
+    missing = sorted(set(UTILITY_TARGETS) - verified.keys())
+    context.update(direct_utility_collection_performed=bool(verified), verified_providers=verified,
+                   missing_providers=missing, no_verified_endpoint=sorted(set(UTILITY_TARGETS) - known.keys()),
+                   supplemental_providers=sorted(set(verified) - UTILITY_TARGETS.keys()))
+    result.append(row("direct_local_utility", "direct_utility_coverage",
+        "unavailable_or_incomplete" if missing else "source_documented", urls, stamp,
         context, "Only a validated first-party summary supplies provider counts. Individual operators do not establish regional coverage. County figures share the statewide aggregator."))
     return result
 
@@ -691,6 +718,31 @@ def _atlas_review(item, box, stamp, now):
     return {"sample_size": size, "threshold_met": size >= 10, "receipts": receipts}
 
 
+def _snapshot_check(item, sample, stamp, now):
+    """Match the distinct-probe snapshot to each status count within this collection."""
+    snap = item.get("status_snapshot") if isinstance(item, dict) else None
+    if not isinstance(snap, dict):
+        return "missing"
+    url = "https://atlas.ripe.net/api/v2/probes/?" + urlencode({
+        "country_code":"US", "is_public":"true", "latitude__gte":36.4, "latitude__lte":37.5,
+        "longitude__gte":-94.0, "longitude__lte":-92.5, "status__in":"1,2", "page_size":100, "fields":"status"})
+    if snap.get("url") != url or snap.get("status") != "retrieved" or not raw_hash(snap.get("sha256")):
+        return "unavailable"
+    attempts = snap.get("transport_attempts")
+    if not isinstance(attempts, list) or not 1 <= len(attempts) <= 3 or not isinstance(attempts[-1], dict):
+        return "invalid"
+    last = attempts[-1]
+    start, end = utc(last.get("started_at")), utc(last.get("finished_at"))
+    if (last.get("status") != "retrieved" or not start or not end
+            or not utc(stamp) <= start <= end <= now + timedelta(minutes=5)):
+        return "invalid"
+    if (sample["sample_size"] is None or sample["sample_size"] > 100
+            or any(not valid_count(snap.get(k)) or snap[k] != sample["receipts"][k]["count"]
+                   for k in ("connected","disconnected"))):
+        return "mismatch"
+    return "matched"
+
+
 def _radar_review(item, stamp):
     """Document only the bounded national catalog. A CSV cannot prove API access."""
     item = item if isinstance(item, dict) else {}
@@ -711,6 +763,14 @@ def _radar_review(item, stamp):
                "latest_us_start_utc": iso(latest) if ok and latest else None}
     if ok:
         summary["sha256"] = item["sha256"]
+    if is_api and ok:
+        n = item.get("api_rows")
+        summary["page_status"] = ("bounded" if valid_count(n) and count <= n < 100 else
+                                  "limit_reached" if valid_count(n) and n == 100 else "unverified")
+    elif auth == "unavailable":
+        code = item.get("radar_api_http_status")
+        if valid_count(code) and 400 <= code <= 599:
+            summary["api_http_status"] = code
     return row("cloudflare_radar_outages", "national_outage_catalog",
                "bounded_catalog_documented" if ok else "unavailable_or_incomplete",
                [url] if ok else [], stamp, summary,
@@ -739,6 +799,9 @@ def review_regional_internet(doc, now):
         sample = _atlas_review(sources.get(name), box, stamp, now)
         urls = [entry["url"] for entry in sample["receipts"].values()]
         if name == "atlas_ozarks":
+            sample["snapshot"] = _snapshot_check(sources.get(name), sample, stamp, now)
+            if sample["snapshot"] != "matched":
+                sample["threshold_met"] = False
             wider = _atlas_review(sources.get("atlas_ozarks_regional_context"), (-94.55, 35.9, -91.7, 38.0), stamp, now)
             sample["shortfall"] = max(0, 10-sample["sample_size"]) if valid_count(sample.get("sample_size")) else None
             sample["wider_context"] = {**wider, "scope": "Overlapping cross-border area, excluded from the local sample."}
@@ -897,13 +960,18 @@ def classify_social(uri, text, posted, indexed, now, keys):
     if posted is None or not now - timedelta(hours=24) <= posted <= now + timedelta(minutes=5):
         return None
     normalized = " ".join(text.casefold().split())
-    region = bool(re.search(r"\b(?:missouri|ozarks|branson\s*,?\s+mo)\b", normalized))
+    # Mastodon can split a hashtag across HTML tags. Require an explicit
+    # regional keyword in the post itself, never infer from the timeline.
+    normalized = re.sub(r"#\s+", "#", normalized)
+    region = bool(re.search(r"\b(?:missouri|ozarks|(?:branson|springfield)\s*,?\s+mo)\b"
+                            r"|#(?:bransonmo|springfieldmo|mowx)\b", normalized))
     rumor = bool(re.search(r"\b90[\s-]+days?\b", normalized) and re.search(r"\bblackouts?\b", normalized))
-    outage = bool(re.search(r"\b(?:outages?|blackouts?|power\s+out|internet\s+down|no\s+power)\b", normalized))
+    outage = bool(re.search(r"\b(?:outages?|blackouts?|power\s+out|internet\s+down|no\s+power)\b"
+                            r"|#(?:(?:power|internet)outages?|nopower)\b", normalized))
     if not ((region and outage) or rumor):
         return None
-    signal = ("communications" if re.search(r"\b(?:internet|broadband|fiber|telecom|mobile|cellular)\b", normalized)
-              else "power" if re.search(r"\b(?:power|electric|electricity|grid)\b", normalized) else "unspecified")
+    signal = ("communications" if re.search(r"\b(?:internet|broadband|fiber|telecom|mobile|cellular)\b|#internetoutages?\b", normalized)
+              else "power" if re.search(r"\b(?:power|electric|electricity|grid)\b|#(?:poweroutages?|nopower)\b", normalized) else "unspecified")
     keys.add("text:" + normalized)
     return {"publication_utc": iso(posted), "indexed_utc": iso(indexed) if indexed else None,
             "event_time_utc": None, "post_receipt_sha256": digest_text(uri), "content_sha256": digest_text(normalized),
@@ -997,23 +1065,66 @@ def news_url(url, feed_url):
         p, f = urlsplit(url), urlsplit(feed_url)
         hosts = {f.hostname, "www." + f.hostname.removeprefix("www.")}
         return (p.scheme == "https" and p.hostname in hosts and p.port in (None, 443)
-                and p.path.startswith("/") and not p.username and not p.password
+                and p.path.startswith("/") and p.username is None and p.password is None
                 and not p.fragment)
     except (ValueError, AttributeError):
         return False
 
 
+class PublisherDiscovery(HTMLParser):
+    def __init__(self, homepage):
+        super().__init__()
+        self.feed_url = NEWS_DISCOVERY[homepage]
+        self.in_head = self.advertised = self.has_base = False
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "head":
+            self.in_head = True
+        if tag == "body":
+            self.in_head = False
+        if tag == "base":
+            self.has_base = True
+        if tag != "link" or not self.in_head:
+            return
+        meta = dict(attrs)
+        if (len(attrs) == len(meta) and "alternate" in (meta.get("rel") or "").lower().split()
+                and (meta.get("type") or "").lower() in {"application/rss+xml", "application/atom+xml"}
+                and meta.get("href") in (self.feed_url, urlsplit(self.feed_url).path)):
+            self.advertised = True
+
+    def handle_endtag(self, tag):
+        if tag == "head":
+            self.in_head = False
+
+
+class FeedNotAdvertised(ValueError):
+    pass
+
+
+def advertised_feed(homepage, raw):
+    if not isinstance(raw, bytes) or len(raw) > NEWS_MAX_BYTES:
+        raise ValueError("invalid publisher page")
+    parser = PublisherDiscovery(homepage)
+    parser.feed(raw.decode("utf-8", "replace"))
+    parser.close()
+    if not parser.advertised or parser.has_base:
+        raise FeedNotAdvertised("no approved first-party feed advertised")
+    return parser.feed_url
+
+
 def fetch_news(url):
-    if url not in LOCAL_NEWS_FEEDS.values():
+    if url not in LOCAL_NEWS_FEEDS.values() and url not in NEWS_DISCOVERY.values():
         raise ValueError("unapproved local publisher feed")
+    types = (("text/html",) if url in NEWS_DISCOVERY else
+             ("application/rss+xml", "application/atom+xml", "application/xml", "text/xml"))
     # Never redirect a disallowed request or access a social platform indirectly.
-    req = Request(url, headers={"Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml",
+    req = Request(url, headers={"Accept": ", ".join(types),
                                 "User-Agent": "Watch-Dawg Trust-Worthy bounded public evidence review"})
     with build_opener(NoRedirect).open(req, timeout=12) as response:
         if response.status != 200 or response.geturl() != url:
             raise ValueError("unexpected local publisher feed response")
-        if response.headers.get_content_type() not in {"application/rss+xml", "application/atom+xml", "application/xml", "text/xml"}:
-            raise ValueError("publisher did not return XML feed")
+        if response.headers.get_content_type() not in types:
+            raise ValueError("unexpected publisher content type")
         raw = response.read(NEWS_MAX_BYTES + 1)
     if len(raw) > NEWS_MAX_BYTES:
         raise ValueError("local publisher feed exceeded byte limit")
@@ -1066,8 +1177,16 @@ def feed_items(raw):
 def collect_local_news(now, fetcher=fetch_news):
     receipts, candidates = [], {}
     for publisher, feed_url in LOCAL_NEWS_FEEDS.items():
+        evidence = {}
         try:
+            if feed_url in NEWS_DISCOVERY:
+                evidence = {"discovery_url": feed_url, "stage": "discovery"}
+                page = fetcher(feed_url)
+                evidence["discovery_sha256"] = digest(page)
+                feed_url = advertised_feed(feed_url, page)
+                evidence["stage"] = "feed"
             raw = fetcher(feed_url)
+            evidence["response_sha256"] = digest(raw)
             items, returned = feed_items(raw)
             recent, matched, missing_publication, rejected_links = 0, 0, 0, 0
             for title, description, link, date, byline in items:
@@ -1085,7 +1204,7 @@ def collect_local_news(now, fetcher=fetch_news):
                 content = " ".join(re.sub(r"<[^>]*>", " ", unescape(title + " " + description)).casefold().split())
                 # No claim that a bare Springfield/Branson mention alone is Missouri.
                 region = bool(re.search(r"\b(?:missouri|ozarks|branson\s*,?\s+mo|springfield\s*,?\s+mo|taney county|stone county|greene county)\b", content))
-                if publisher in {"springfield_daily_citizen", "unite_news_springfield", "krzk_branson"}:
+                if publisher in {"springfield_daily_citizen", "unite_news_springfield", "krzk_branson", "kwto_springfield"}:
                     region = region or bool(re.search(r"\b(?:springfield|branson)\b", content))
                 rumor = bool(re.search(r"\b90[\s-]+days?\b", content) and re.search(r"\bblackouts?\b", content))
                 outage = bool(re.search(r"\b(?:outages?|blackouts?|power\s+out|internet\s+down|no\s+power|grid emergency|boil advisory|water main break)\b", content))
@@ -1108,12 +1227,12 @@ def collect_local_news(now, fetcher=fetch_news):
                     "signal_topic": topic, "region_keyword": "MO_Ozarks" if region else "unspecified",
                     "ninety_day_blackout_phrase": rumor, "claim_status": "unresolved_public_report",
                     "_keys": {"title:" + title_normalized, "article:" + canonical} | ({"syndicated:" + digest_text(byline.casefold().strip())} if re.search(r"\bassociated press\b|\breuters\b|\bap news\b", byline, re.I) else set())}
-            receipts.append({"publisher": publisher, "url": feed_url, "status": "retrieved", "response_sha256": digest(raw),
+            receipts.append({"publisher": publisher, "url": feed_url, "status": "retrieved", **evidence,
                              "returned": returned, "examined": len(items), "recent_publications": recent,
                              "candidate_matches": matched, "missing_publication": missing_publication, "rejected_links": rejected_links,
                              "truncated": returned > NEWS_ITEM_LIMIT})
         except Exception as exc:
-            receipts.append({"publisher": publisher, "url": feed_url, "status": "unavailable", "error_type": type(exc).__name__,
+            receipts.append({"publisher": publisher, "url": feed_url, "status": "unavailable", **evidence, "error_type": type(exc).__name__,
                              "http_code": getattr(exc, "code", None)})
     records = list(candidates.values())
     # Reuse conservative dependency grouping, with article receipts instead of IDs.

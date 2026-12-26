@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit, urlencode
 
 from scripts import trustworthy_public_review as tw
@@ -15,6 +16,12 @@ NOW = datetime(2026, 12, 17, 8, 0, tzinfo=timezone.utc)
 STAMP = NOW.isoformat()
 HASH = "a" * 64
 EMPTY_RSS = b'<?xml version="1.0"?><rss version="2.0"><channel></channel></rss>'
+
+
+def publisher_fixture(url, feed=EMPTY_RSS):
+    if url in tw.NEWS_DISCOVERY:
+        return f'<head><link rel="alternate" type="application/rss+xml" href="{tw.NEWS_DISCOVERY[url]}"/></head>'.encode()
+    return feed
 
 
 def save(path, obj):
@@ -149,7 +156,19 @@ class RegionalCoverageReviewTests(unittest.TestCase):
         wider["sources"]["connected"]["count"] += 1
         self.assertFalse(review()["summary"]["wider_context"]["threshold_met"])
         local = sample([-94.0, 36.4, -92.5, 37.5], 10)
+        self.assertEqual(review()["coverage_status"], "unavailable_or_incomplete")
+        snap = local["status_snapshot"] = {
+            "status":"retrieved", "connected":9, "disconnected":1, "sha256":HASH,
+            "url":local["sources"]["connected"]["url"].replace("status_name=Connected&page_size=1",
+                                                                  "status__in=1%2C2&page_size=100"),
+            "transport_attempts":[{"status":"retrieved","started_at":STAMP,"finished_at":STAMP}]}
         self.assertEqual(review()["coverage_status"], "source_documented")
+        for updates in ({"connected":10}, {"disconnected":True}, {"sha256":"bad"},
+                        {"url":snap["url"]+"&more=true"}, {"transport_attempts":[]}):
+            saved = dict(snap)
+            snap.update(updates)
+            self.assertEqual(review()["coverage_status"], "unavailable_or_incomplete")
+            snap.update(saved)
         local["sources"]["connected"]["url"] = wider["sources"]["connected"]["url"]
         self.assertEqual(review()["coverage_status"], "unavailable_or_incomplete")
         local = sample([-94.0, 36.4, -92.5, 37.5], 10)
@@ -300,12 +319,85 @@ class PublicReviewTests(unittest.TestCase):
         self.assertNotIn("example.org/story", rendered)
         self.assertNotIn("power outage update", rendered)
 
+    def test_public_fallback_tags_keep_denials_and_require_explicit_region(self):
+        def status(key, body, **kwargs):
+            return {"uri": "https://mastodon.social/@fixture/" + key,
+                    "account": {"url": "https://mastodon.social/@fixture"},
+                    "visibility": "public", "sensitive": False, "reblog": None,
+                    "created_at": STAMP, "content": body, **kwargs}
+        posts = [status("1", "<p>#<span>BransonMO</span> #PowerOutage</p>"),
+                 status("2", "#SpringfieldMO #InternetOutage"), status("3", "#MOwx #NoPower"),
+                 status("4", "Springfield #InternetOutage"), status("5", "#PowerOutage"),
+                 status("6", "#BransonMO power outage", visibility="private"),
+                 status("7", "#MOwx power outage", sensitive=True),
+                 status("8", "#MOwx power outage", reblog={}),
+                 status("9", "#MOwx #NoPower", created_at=(NOW - timedelta(days=2)).isoformat())]
+        calls = []
+        def fetch(url):
+            calls.append(url)
+            if url.startswith(tw.PUBLIC_SEARCH):
+                raise HTTPError(url, 403, "denied", {}, None)
+            return posts, HASH
+        result = tw.collect_social(NOW, fetch)
+        self.assertEqual({urlsplit(x).path.split("/")[-1] for x in calls if x in tw.PUBLIC_TAGS},
+                         {"missouri", "ozarks", "bransonmo", "springfieldmo", "mowx", "poweroutage", "internetoutage"})
+        self.assertEqual(sum(r.get("http_code") == 403 for r in result["query_receipts"]), len(tw.SOCIAL_QUERIES))
+        self.assertEqual(result["status"], "unavailable_or_incomplete")
+        self.assertEqual(result["unique_candidates"], 3)
+        self.assertEqual(sorted(r["signal_topic"] for r in result["candidates"]), ["communications","power","power"])
+        self.assertEqual(len(result["dependency_clusters"]), 1)
+        self.assertNotIn("@fixture", json.dumps(result))
+        self.assertNotIn("#MOwx", json.dumps(result))
+        self.assertEqual(result["verified_claims"], 0)
+
+    def test_news_discovery_requires_exact_publisher_advertisement(self):
+        home = "https://933kwto.com/"
+        good = publisher_fixture(home)
+        self.assertEqual(tw.advertised_feed(home, good.replace(home.encode(), b"/")), tw.NEWS_DISCOVERY[home])
+        for href in ("https://933kwto.com.example.org/feed/", "//example.org/feed/",
+                     "https://user@933kwto.com/feed/", "/comments/feed/", "/feed/?track=1",
+                     "http://933kwto.com/feed/", "/feed/#ref"):
+            page = good.replace(tw.NEWS_DISCOVERY[home].encode(), href.encode())
+            with self.subTest(href=href), self.assertRaises(tw.FeedNotAdvertised):
+                tw.advertised_feed(home, page)
+        for page in (b'<base href="https://example.org/">' + good, good.replace(b"head", b"body"),
+                     good.replace(b"alternate", b"stylesheet"), good.replace(b"application/rss+xml", b"text/html")):
+            with self.assertRaises(tw.FeedNotAdvertised):
+                tw.advertised_feed(home, page)
+        with self.assertRaises(ValueError):
+            tw.fetch_news("https://933kwto.com/comments/feed/")
+
+    def test_news_discovery_preserves_primary_and_secondary_denials(self):
+        urls = []
+        homes = list(tw.NEWS_DISCOVERY)
+        def load(url):
+            urls.append(url)
+            if url in (homes[0], tw.NEWS_DISCOVERY[homes[1]], tw.LOCAL_NEWS_FEEDS["springfield_daily_citizen"]):
+                raise HTTPError(url, 401, "unauthorized", {}, None)
+            if url == homes[2]:
+                return b"<head>Publisher has no advertised feed</head>"
+            return publisher_fixture(url)
+        result = tw.collect_local_news(NOW, load)
+        self.assertEqual(result["status"], "unavailable_or_incomplete")
+        failures = {row["url"]: row for row in result["publisher_receipts"] if row["status"] == "unavailable"}
+        self.assertEqual(len(failures), 4)
+        self.assertEqual(failures[homes[0]]["stage"], "discovery")
+        self.assertEqual(failures[homes[2]]["error_type"], "FeedNotAdvertised")
+        self.assertEqual(failures[tw.LOCAL_NEWS_FEEDS["springfield_daily_citizen"]]["http_code"], 401)
+        failed_feed = failures[tw.NEWS_DISCOVERY[homes[1]]]
+        self.assertEqual(failed_feed["stage"], "feed")
+        self.assertEqual(failed_feed["http_code"], 401)
+        self.assertEqual(failed_feed["discovery_sha256"], tw.digest(publisher_fixture(homes[1])))
+        self.assertNotIn(tw.NEWS_DISCOVERY[homes[0]], urls)
+        self.assertNotIn(tw.NEWS_DISCOVERY[homes[2]], urls)
+        self.assertEqual(len(urls), len(set(urls)))
+
     def test_topic_overlap_is_not_corroboration(self):
         with tempfile.TemporaryDirectory() as tmp:
             paths = populate(Path(tmp), power_count=1)
             report = tw.review(*paths, now=NOW, collect_public_social=True,
                                social_fetcher=lambda url: ({"posts": [post("a", "alice", "Missouri power outage")]}, HASH),
-                               news_fetcher=lambda url: EMPTY_RSS)
+                               news_fetcher=publisher_fixture)
         self.assertEqual(len(report["thematic_overlap_review_candidates"]), 1)
         self.assertEqual(report["thematic_overlap_review_candidates"][0]["classification"], "thematic_overlap_review_required")
         self.assertEqual(report["independently_corroborated_claims"], 0)
@@ -317,7 +409,7 @@ class PublicReviewTests(unittest.TestCase):
             paths = populate(Path(tmp))
             (paths[1] / "latest-raw.json").write_bytes(b"tampered")
             report = tw.review(*paths, now=NOW, collect_public_social=True, social_fetcher=fail,
-                               news_fetcher=lambda url: EMPTY_RSS)
+                               news_fetcher=publisher_fixture)
         self.assertEqual(report["public_social"]["status"], "unavailable_or_incomplete")
         self.assertEqual(report["local_news"]["status"], "bounded_sample")
         self.assertEqual(report["coverage_status"], "incomplete")
@@ -325,6 +417,8 @@ class PublicReviewTests(unittest.TestCase):
 
     def test_news_receipts_publication_not_event_and_duplicate_headlines(self):
         def rss(url):
+            if url in tw.NEWS_DISCOVERY:
+                return publisher_fixture(url)
             base = url.removesuffix("feed/")
             return f'''<rss version="2.0"><channel>
               <item><title>Missouri power outage fixture</title><description>Private-to-fixture excerpt</description>
@@ -353,7 +447,7 @@ class PublicReviewTests(unittest.TestCase):
         atom = b'''<feed xmlns="http://www.w3.org/2005/Atom"><entry>
           <title>Missouri power outage</title><link href="https://sgfcitizen.org/article/"/>
           <updated>2026-12-17T07:00:00Z</updated></entry></feed>'''
-        result = tw.collect_local_news(NOW, lambda url: atom)
+        result = tw.collect_local_news(NOW, lambda url: publisher_fixture(url, atom))
         self.assertEqual(result["unique_candidates"], 0)
         self.assertTrue(all(x["missing_publication"] == 1 for x in result["publisher_receipts"]))
 
@@ -428,6 +522,20 @@ class SupplementalEvidenceTests(unittest.TestCase):
         self.assertEqual(list(check()["summary"]["verified_providers"]),["white_river"])
         item["customers_out"] = 2
         self.assertFalse(check()["summary"]["direct_utility_collection_performed"])
+
+    def test_neighbors_cannot_replace_direct_target_operators(self):
+        from scripts import watch_dawg_utility_aggregate as utility
+        text = "Last Updated 12/17/2026 2:00 AM CST\nCustomers Out: 0\nTotal Customers: 123\n"
+        group = {k:utility._visible_summary(text,NOW,provider=k)
+                 for k in ("white_river","new_mac","ozark_electric","webster_electric","sac_osage","ozark_border")}
+        doc = {"schema":"watch-dawg-utility-aggregate/v1", "observed_at_utc":STAMP, "sources":{},
+               "direct_utility_coverage":{"status":"public_summary_observed","provider_summaries":group,
+                                          "summary":group["white_river"]}}
+        row = tw.review_utility(doc,NOW)[-1]
+        self.assertEqual(row["coverage_status"], "unavailable_or_incomplete")
+        self.assertEqual(row["summary"]["supplemental_providers"], ["ozark_border","sac_osage"])
+        self.assertEqual(row["summary"]["missing_providers"], ["barry","liberty","southwest","springfield"])
+        self.assertEqual(row["summary"]["no_verified_endpoint"], ["barry","liberty"])
 
     def test_national_context_is_never_radar(self):
         from scripts import regional_internet_evidence as region

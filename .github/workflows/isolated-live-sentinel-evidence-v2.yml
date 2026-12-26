@@ -252,6 +252,21 @@ jobs:
                       for name in pending:
                           reason = checked["gaps"][name]["reason"]
                           print(f"- {name} · {reason}", file=out)
+                      print("### Provider and local coverage", file=out)
+                      for key, label, field in (("sema", "Recent state rows", "recent_numeric"),
+                                                ("direct_local_utility", "Direct target utilities", "verified_targets"),
+                                                ("atlas_ozarks", "Distinct Ozarks probes", "local")):
+                          row = checked["gaps"][key]
+                          count, required = row.get(field), row.get("targets", row.get("required"))
+                          print(f"- {label} · {count} of {required}" if count is not None else f"- {label} · unknown", file=out)
+                      for name, scope in checked["media_coverage"].items():
+                          message = f"- {name} · {scope['reason']}"
+                          if scope["primary_requested"] is not None:
+                              message += f" · {scope['primary_retrieved']} of {scope['primary_requested']} primary responses"
+                              if scope["supplemental_requested"]:
+                                  message += f" · {scope['supplemental_retrieved']} of {scope['supplemental_requested']} supplemental responses"
+                          print(message, file=out)
+                      print("Successful execution does not establish an infrastructure all-clear.", file=out)
                       if checked["status"] == "incomplete":
                           print("::warning::Coverage incomplete. See sentinel-review.json for the current limits.")
                   else:

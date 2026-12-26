@@ -219,17 +219,62 @@ class UtilityAggregateTests(unittest.TestCase):
         self.assertEqual(result["sources"]["sema"]["bytes"], 5)
         self.assertNotIn("tables", result["sources"]["sema"])
 
+    def test_sema_revalidates_reused_pdf_url(self):
+        with patch.object(utility, "build_opener") as build:
+            opener = build.return_value
+            response = opener.open.return_value.__enter__.return_value
+            response.headers.get_content_type.return_value = "application/pdf"
+            response.read.return_value = b"%PDF-"
+            utility.fetch(utility.SEMA_URL, utility.MAX_PDF_BYTES, "application/pdf")
+            request = opener.open.call_args.args[0]
+            self.assertEqual(request.full_url, utility.SEMA_URL)
+            self.assertEqual(request.get_header("Cache-control"), "no-cache")
+
+    def test_invalid_or_ambiguous_local_conditions_time_fails_closed(self):
+        now = datetime(2026, 12, 17, 8, tzinfo=timezone.utc)
+        for stamp in ("03/08/2026 2:30 AM", "11/01/2026 1:30 AM"):
+            with self.subTest(stamp=stamp):
+                brief = SEMA_TEXT.replace("12/16/2026 7:56 AM", stamp)
+                tables = utility.parse_sema(brief, now, fallback_text=SEMA_TEXT)
+                for table in tables.values():
+                    self.assertEqual(table["status"], "unavailable")
+                    self.assertIn("local conditions timestamp", table["reason"])
+
+    def test_sema_recent_partial_and_mixed_age_cannot_pass(self):
+        now = datetime(2026, 12, 17, 8, tzinfo=timezone.utc)
+        def fake(url, *_):
+            return (SPP_HTML.encode(), {}) if url == utility.SPP_URL else (b"%PDF-", {})
+        extra = SEMA_TEXT.replace("Webster County", "United    55\nBlack River    40\nWebster County")
+        for brief, numeric, recent in (
+            (extra, 6, 6),
+            (extra.replace("12/16/2026", "12/14/2026", 1), 6, 2),
+            (extra.replace("Electric Cooperative Outages", "Other table"), 2, 2),
+        ):
+            with self.subTest(recent=recent, numeric=numeric):
+                result = utility.collect(now, get=fake, to_text=lambda _: brief)
+                source = result["sources"]["sema"]
+                self.assertEqual(source["retrieval_status"], "retrieved")
+                self.assertEqual(source["status"], "incomplete")
+                self.assertEqual(result["source_execution_status"], "incomplete")
+                self.assertEqual(source["required_row_coverage"],
+                                 {"requested": 8, "numeric": numeric, "recent_numeric": recent})
+
     def test_complete_sources_not_asserted_complete_direct_coverage(self):
         now = datetime(2026, 12, 17, 8, tzinfo=timezone.utc)
         def fake(url, limit, expected):
             return (SPP_HTML.encode(), {}) if url == utility.SPP_URL else (b"%PDF-", {})
-        result = utility.collect(now, get=fake, to_text=lambda raw: (SEMA_TEXT, "fixture-layout"))
+        full = SEMA_TEXT.replace("Ozark Electric", "Ozark Electric    0").replace("White River Valley", "White River Valley    4")
+        result = utility.collect(now, get=fake, to_text=lambda raw: (full, "fixture-layout"))
         self.assertEqual(result["sources"]["sema"]["status"], "retrieved")
+        self.assertEqual(result["sources"]["sema"]["required_row_coverage"],
+                         {"requested": 8, "numeric": 8, "recent_numeric": 8})
         self.assertEqual(result["source_execution_status"], "retrieved")
         self.assertEqual(result["status"], "incomplete")
         self.assertEqual(result["sources"]["sema"]["extraction_engine"], "fixture-layout")
-        stale = utility.collect(datetime(2026, 12, 19, 8, tzinfo=timezone.utc), get=fake, to_text=lambda raw: SEMA_TEXT)
+        stale = utility.collect(datetime(2026, 12, 18, 1, 56, 1, tzinfo=timezone.utc), get=fake, to_text=lambda raw: full)
         self.assertEqual(stale["sources"]["sema"]["status"], "incomplete")
+        self.assertEqual(stale["sources"]["sema"]["required_row_coverage"],
+                         {"requested": 8, "numeric": 8, "recent_numeric": 0})
         self.assertEqual(stale["source_execution_status"], "incomplete")
 
     def test_all_sources_unavailable(self):
@@ -391,6 +436,39 @@ class SupplementalUtilityTests(unittest.TestCase):
         self.assertEqual((value["url"],value["provider"]),(target, "Ozark Electric Cooperative"))
         with self.assertRaises(ValueError):
             utility.direct_summary("unknown")
+
+    def test_missouri_cooperative_summaries_are_bound_to_distinct_origins(self):
+        maps = {
+            "sac_osage": ("Sac Osage Electric Cooperative", "https://sacosage.outagemap.coop/"),
+            "ozark_border": ("Ozark Border Electric Cooperative", "https://ozarkborder.outagemap.coop/"),
+        }
+        for key, (provider, url) in maps.items():
+            with self.subTest(key=key):
+                self.assertTrue(utility.public_view(url + "#/map", key))
+                for other, (_, origin) in utility.PUBLIC_MAPS.items():
+                    if other != key:
+                        self.assertFalse(utility.public_view(origin, key))
+                        self.assertFalse(utility.public_view(url, other))
+                self.assertFalse(utility.public_view(url.replace(".coop/", ".coop.invalid/"), key))
+                value = utility._visible_summary(self.summary, self.now, provider=key)
+                self.assertEqual((value["url"], value["provider"]), (url, provider))
+                digest = value.pop("sha256")
+                self.assertEqual(digest, hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest())
+                for invalid in ("Loading Map", self.summary + "Access denied",
+                                self.summary.replace("12/17", "12/16"), self.summary.replace("Out\n7", "Out\n")):
+                    with self.assertRaises(ValueError):
+                        utility._visible_summary(invalid, self.now, provider=key)
+
+    def test_electric_service_scope_required_on_new_operator_pages(self):
+        for provider in ("southwest","springfield"):
+            url = utility.PUBLIC_MAPS[provider][1]
+            self.assertTrue(utility.public_view(url, provider))
+            self.assertFalse(utility.public_view(url + "/account", provider))
+            body = "Electric Outage Summary\n" + self.summary
+            self.assertEqual(utility._visible_summary(body, self.now, provider=provider)["customers_out"], 7)
+            for unsafe in (self.summary, "Water\n" + body, "County\n" + body):
+                with self.assertRaises(ValueError):
+                    utility._visible_summary(unsafe, self.now, provider=provider)
 
     def test_browser_fault_has_bounded_safe_receipt(self):
         with patch.dict("os.environ", {"DUMMY_WORKFLOW_SECRET":"private"}), patch.object(
