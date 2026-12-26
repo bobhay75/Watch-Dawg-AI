@@ -1,0 +1,52 @@
+name: Check published research note for release c7fe53d
+on:
+  push:
+    branches: [verify/pages-58-c7fe53d]
+    paths: [.github/workflows/verify-pages-58.yml]
+permissions: {}
+jobs:
+  check-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Compare the two public pages with the tested release
+        run: |
+          python3 - <<'PY'
+          from hashlib import sha256
+          from html.parser import HTMLParser
+          from urllib.parse import urljoin
+          from urllib.request import build_opener, HTTPRedirectHandler
+
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self,*args):
+                  return None
+
+          class Links(HTMLParser):
+              def __init__(self, page, text):
+                  super().__init__()
+                  self.page = page
+                  self.links = set()
+                  self.feed(text)
+                  self.close()
+
+              def handle_starttag(self, tag, attrs):
+                  if tag == 'a':
+                      self.links.add(urljoin(self.page, dict(attrs).get('href', '')))
+
+          root = "https://bobhay75.github.io/Watch-Dawg-AI/"
+          article = root + "research/"
+          client = build_opener(NoRedirect())
+          for url, expected, target in [
+              (root, "6ae5b6b9aa903f8edd85320583f625969815129f49075c35bb94e0bb4ca13b93", article),
+              (article, "55d71b03c648be127a8095d890f9b0abf426c3db6f6792e284fb708632a70d6b", root),
+          ]:
+              with client.open(url,timeout=15) as response:
+                  assert response.status == 200 and response.geturl() == url
+                  assert response.headers.get_content_type() == "text/html"
+                  raw = response.read(100001)
+              digest = sha256(raw).hexdigest()
+              print("HTTP 200", url, len(raw), digest)
+              assert digest == expected, "Page differs from deployed artifact"
+              assert target in Links(url,raw.decode("utf-8")).links
+              print("Verified link to", target)
+          PY
