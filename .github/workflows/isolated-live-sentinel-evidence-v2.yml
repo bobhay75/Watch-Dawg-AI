@@ -265,6 +265,8 @@ jobs:
                               message += f" · {scope['primary_retrieved']} of {scope['primary_requested']} primary responses"
                               if scope["supplemental_requested"]:
                                   message += f" · {scope['supplemental_retrieved']} of {scope['supplemental_requested']} supplemental responses"
+                              fresh = len(scope["pages_with_recent_publications"])
+                              message += f" · {fresh} pages with eligible publications in the last 24 hours across all responses"
                           print(message, file=out)
                       print("Successful execution does not establish an infrastructure all-clear.", file=out)
                       if checked["status"] == "incomplete":

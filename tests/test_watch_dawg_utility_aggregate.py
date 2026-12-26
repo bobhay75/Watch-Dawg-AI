@@ -382,7 +382,8 @@ class SupplementalUtilityTests(unittest.TestCase):
             utility.bulletin_summary("springfield", self.springfield.replace(b"Posted on", b"Some date"), self.now)
 
     def test_supplemental_locations_do_not_supply_cooperative_counts(self):
-        for fips, county in (("29009", "Barry"), ("29225", "Webster"), ("29119", "McDonald"), ("29145", "Newton")):
+        for fips, county in (("29009", "Barry"), ("29225", "Webster"), ("29119", "McDonald"), ("29145", "Newton"),
+                             ("29077", "Greene"), ("29167", "Polk"), ("29097", "Jasper"), ("29043", "Christian")):
             data = utility.county_summary(fips, self.payload(fips=fips, name=county, customers_out=4), self.now)
             self.assertEqual(data["county"], county)
             self.assertNotIn("reported_outage_value", data)

@@ -183,9 +183,10 @@ def media_page(row, social, supplemental):
     require(tw.raw_hash(row["response_sha256"]) and "http_code" not in row and "error_type" not in row)
     require(tw.valid_count(total) and tw.valid_count(matches) and matches <= total)
     if social:
-        require(total <= tw.SOCIAL_LIMIT)
+        recent = row["recent_publications"]
+        require(total <= tw.SOCIAL_LIMIT and tw.valid_count(recent) and matches <= recent <= total)
         require(row["more_pages"] is None if supplemental else type(row["more_pages"]) is bool)
-        return total > 0 and not row["more_pages"]
+        return recent > 0 and not row["more_pages"]
     examined, recent = row["examined"], row["recent_publications"]
     missing, rejected = row["missing_publication"], row["rejected_links"]
     require(all(tw.valid_count(n) for n in (examined, recent, missing, rejected)))
@@ -203,6 +204,7 @@ def media_scope(scope, checked, social):
     seen, failed, denied, matches = set(), [], {}, []
     requested, retrieved = [0, 0], [0, 0]
     partial = 0
+    fresh_pages, no_recent = [], []
     for row in rows:
         key, extra = media_source(row, social)
         require(key not in seen)
@@ -220,6 +222,8 @@ def media_scope(scope, checked, social):
         else:
             require(row["status"] == "retrieved")
             partial += not media_page(row, social, extra)
+            usable = row["recent_publications"] - (0 if social else row["rejected_links"])
+            (fresh_pages if usable else no_recent).append(key)
             retrieved[extra] += 1
             matches.append(row["candidate_matches"])
     unique = scope["unique_candidates"]
@@ -234,6 +238,7 @@ def media_scope(scope, checked, social):
     return {"status": "documented" if reason == "bounded_sample" else "open", "reason": reason,
             "collected_at_utc": tw.iso(checked), "primary_requested": requested[0], "primary_retrieved": retrieved[0],
             "supplemental_requested": requested[1], "supplemental_retrieved": retrieved[1],
+            "pages_with_recent_publications": sorted(fresh_pages), "no_recent_publications": sorted(no_recent),
             "missing_receipts": missing, "empty_or_partial_pages": partial, "unavailable": sorted(failed),
             "denied_codes": denied, "unique_candidates": unique}
 

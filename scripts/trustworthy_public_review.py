@@ -39,6 +39,7 @@ NEWS_ITEM_LIMIT = 100
 # Direct publisher feeds or official home pages for restricted feed discovery.
 # No search proxy, login, alternate access to refusals, or article retrieval.
 LOCAL_NEWS_FEEDS = {
+    "ky3_local": "https://www.ky3.com/news/local/index.rss",
     "krzk_branson": "https://www.legends1063.fm/news/local-news/feed.xml",
     "springfield_daily_citizen": "https://sgfcitizen.org/feed/",
     "missouri_independent": "https://missouriindependent.com/feed/",
@@ -606,7 +607,8 @@ def _utility_context(doc, stamp):
                               "latest_publication_date": latest.isoformat(), "recent_topic_matches": matches}
 
     for fips, county in (("29209", "Stone"), ("29213", "Taney"), ("29009", "Barry"),
-                         ("29225", "Webster"), ("29119", "McDonald"), ("29145", "Newton")):
+                         ("29225", "Webster"), ("29119", "McDonald"), ("29145", "Newton"),
+                         ("29077", "Greene"), ("29167", "Polk"), ("29097", "Jasper"), ("29043", "Christian")):
         url = "https://poweroutmap.com/api/v1/outages/counties/" + fips
         item = checked("county_power_context", fips, url, 64_000)
         when = utc(item.get("observed_at_utc"))
@@ -930,10 +932,10 @@ def public_tag_candidate(post, now):
             or post.get("reblog") is not None or post.get("sensitive") is not False
             or not isinstance(post.get("account"), dict)
             or not isinstance(post.get("content"), str)):
-        return None
+        return False, None
     uri, author = post.get("uri"), post["account"].get("url")
     if not normalize_link(uri) or not normalize_link(author):
-        return None
+        return False, None
     content = post["content"]
     text = unescape(re.sub(r"<[^>]*>", " ", content))
     links = {normalize_link(unescape(url)) for url in re.findall(r'href="(https?://[^"]+)"', content)}
@@ -944,11 +946,11 @@ def public_tag_candidate(post, now):
 
 def social_candidate(post, now):
     if not isinstance(post, dict) or not isinstance(post.get("record"), dict) or not isinstance(post.get("author"), dict):
-        return None
+        return False, None
     record = post["record"]
     uri, author, text = post.get("uri"), post["author"].get("did"), record.get("text")
     if not all(isinstance(v, str) and v for v in (uri, author, text)) or not uri.startswith("at://") or not author.startswith("did:"):
-        return None
+        return False, None
     posted, indexed = utc(record.get("createdAt")), utc(post.get("indexedAt"))
     keys = {"post:" + uri, "at:" + uri, "author:" + author}
     keys.update(post_dependencies(record))
@@ -957,8 +959,8 @@ def social_candidate(post, now):
 
 def classify_social(uri, text, posted, indexed, now, keys):
     # Publication time, not the actual event time. Search ranking timestamp may differ.
-    if posted is None or not now - timedelta(hours=24) <= posted <= now + timedelta(minutes=5):
-        return None
+    if not text.strip() or posted is None or not now - timedelta(hours=24) <= posted <= now + timedelta(minutes=5):
+        return False, None
     normalized = " ".join(text.casefold().split())
     # Mastodon can split a hashtag across HTML tags. Require an explicit
     # regional keyword in the post itself, never infer from the timeline.
@@ -969,14 +971,29 @@ def classify_social(uri, text, posted, indexed, now, keys):
     outage = bool(re.search(r"\b(?:outages?|blackouts?|power\s+out|internet\s+down|no\s+power)\b"
                             r"|#(?:(?:power|internet)outages?|nopower)\b", normalized))
     if not ((region and outage) or rumor):
-        return None
+        return True, None
     signal = ("communications" if re.search(r"\b(?:internet|broadband|fiber|telecom|mobile|cellular)\b|#internetoutages?\b", normalized)
               else "power" if re.search(r"\b(?:power|electric|electricity|grid)\b|#(?:poweroutages?|nopower)\b", normalized) else "unspecified")
     keys.add("text:" + normalized)
-    return {"publication_utc": iso(posted), "indexed_utc": iso(indexed) if indexed else None,
+    return True, {"publication_utc": iso(posted), "indexed_utc": iso(indexed) if indexed else None,
             "event_time_utc": None, "post_receipt_sha256": digest_text(uri), "content_sha256": digest_text(normalized),
             "region_keyword": "MO_Ozarks" if region else "unspecified", "signal_topic": signal,
             "ninety_day_blackout_phrase": rumor, "claim_status": "unresolved_rumor", "_keys": keys}
+
+
+def assess_posts(posts, evaluate, now):
+    """Return recent eligible post count separately from topic matches.
+
+    Stage a complete page first so a parsing failure cannot leak partial leads.
+    """
+    recent = 0
+    matches = {}
+    for post in posts:
+        eligible, item = evaluate(post, now)
+        recent += int(eligible)
+        if item is not None:
+            matches[item["post_receipt_sha256"]] = item
+    return recent, matches
 
 
 def dependency_clusters(candidates):
@@ -1014,14 +1031,10 @@ def collect_social(now, fetcher=fetch_social):
                     or len(doc["posts"]) > SOCIAL_LIMIT or not isinstance(raw_receipt, str)
                     or not re.fullmatch(r"[0-9a-f]{64}", raw_receipt)):
                 raise ValueError("unexpected public search schema")
-            matched = 0
-            for post in doc["posts"]:
-                item = social_candidate(post, now)
-                if item is not None:
-                    matched += 1
-                    candidates[item["post_receipt_sha256"]] = item
+            recent, page = assess_posts(doc["posts"], social_candidate, now)
+            candidates.update(page)
             results.append({"query": query, "url": url, "status": "retrieved", "returned": len(doc["posts"]),
-                            "candidate_matches": matched, "more_pages": bool(doc.get("cursor")), "response_sha256": raw_receipt})
+                            "recent_publications": recent, "candidate_matches": len(page), "more_pages": bool(doc.get("cursor")), "response_sha256": raw_receipt})
         except Exception as exc:
             # Preserve failure (HTTP status class) without copying response or user data.
             results.append({"query": query, "url": url, "status": "unavailable", "error_type": type(exc).__name__,
@@ -1034,15 +1047,11 @@ def collect_social(now, fetcher=fetch_social):
                 statuses, raw_receipt = fetcher(url)
                 if not isinstance(statuses, list) or len(statuses) > SOCIAL_LIMIT or not raw_hash(raw_receipt):
                     raise ValueError("unexpected public tag timeline")
-                matched = 0
-                for post in statuses:
-                    item = public_tag_candidate(post, now)
-                    if item is not None:
-                        matched += 1
-                        candidates[item["post_receipt_sha256"]] = item
+                recent, page = assess_posts(statuses, public_tag_candidate, now)
+                candidates.update(page)
                 results.append({"platform":"mastodon.social","url":url,"status":"retrieved",
                                 "returned":len(statuses),"response_sha256":raw_receipt,
-                                "candidate_matches":matched, "more_pages":None})
+                                "recent_publications":recent, "candidate_matches":len(page), "more_pages":None})
             except Exception as exc:
                 results.append({"platform":"mastodon.social","url":url,"status":"unavailable",
                                 "error_type":type(exc).__name__,"http_code":getattr(exc,"code",None)})

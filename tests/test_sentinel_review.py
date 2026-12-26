@@ -170,10 +170,24 @@ class MediaTests(unittest.TestCase):
         self.trust["public_social"]["query_receipts"].pop()
         self.assertEqual(sr.media_coverage(self.trust, NOW)["public_social"]["missing_receipts"], 1)
 
+    def test_old_nonempty_pages_and_no_topic_match_are_distinct(self):
+        for hours, status, fresh in ((25, "open", False), (-1, "open", False), (1, "documented", True)):
+            def fetch(url):
+                data, digest = self.social(url)
+                data["posts"][0]["record"].update(createdAt=(NOW - timedelta(hours=hours)).isoformat(),
+                                                   text="Ordinary local update")
+                return data, digest
+            self.trust["public_social"] = self.tw.collect_social(NOW, fetch)
+            result = sr.media_coverage(self.trust, NOW)["public_social"]
+            self.assertEqual(result["unique_candidates"], 0)
+            self.assertEqual(result["status"], status)
+            self.assertEqual(bool(result["pages_with_recent_publications"]), fresh)
+            self.assertEqual(bool(result["no_recent_publications"]), not fresh)
+
     def test_bad_receipts_cannot_document_coverage(self):
         for scope, key, updates in (
             ("public_social", "query_receipts", ({"query": "private"}, {"returned": True}, {"returned": 21},
-                                                 {"response_sha256": "bad"}, {"more_pages": "no"})),
+                                                 {"response_sha256": "bad"}, {"more_pages": "no"}, {"recent_publications": True}, {"recent_publications": 2})),
             ("local_news", "publisher_receipts", ({"publisher": "private"}, {"recent_publications": 2},
                                                    {"candidate_matches": -1}, {"examined": False}, {"truncated": 0}))):
             for update in (*updates, {"url": "https://private.invalid/"}):

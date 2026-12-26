@@ -37,7 +37,8 @@ BULLETIN_URLS = {
 # Supplemental area totals may cover many providers. Never infer a particular
 # cooperative count from its namesake county or combine overlapping sources.
 COUNTIES = {"29209": "Stone", "29213": "Taney", "29009": "Barry", "29225": "Webster",
-            "29119": "McDonald", "29145": "Newton"}
+            "29119": "McDonald", "29145": "Newton",
+            "29077": "Greene", "29167": "Polk", "29097": "Jasper", "29043": "Christian"}
 COUNTY_API = "https://poweroutmap.com/api/v1/outages/counties/"
 SUPPLEMENTAL_URLS = set(BULLETIN_URLS.values()) | {COUNTY_API + fips for fips in COUNTIES}
 MAX_HTML_BYTES = 2_000_000

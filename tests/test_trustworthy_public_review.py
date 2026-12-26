@@ -344,6 +344,9 @@ class PublicReviewTests(unittest.TestCase):
         self.assertEqual(sum(r.get("http_code") == 403 for r in result["query_receipts"]), len(tw.SOCIAL_QUERIES))
         self.assertEqual(result["status"], "unavailable_or_incomplete")
         self.assertEqual(result["unique_candidates"], 3)
+        for receipt in result["query_receipts"]:
+            if receipt.get("platform") == "mastodon.social":
+                self.assertEqual(receipt["recent_publications"], 5)
         self.assertEqual(sorted(r["signal_topic"] for r in result["candidates"]), ["communications","power","power"])
         self.assertEqual(len(result["dependency_clusters"]), 1)
         self.assertNotIn("@fixture", json.dumps(result))
