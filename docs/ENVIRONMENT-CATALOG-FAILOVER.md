@@ -38,3 +38,18 @@ Regression command: `python -m unittest discover -s tests -v`.
   authorized sources and retain exact response bytes.
 - The private backend production acceptance gate in
   `docs/PRODUCTION-ACCEPTANCE-GATE-2026-12-08.md` remains in force.
+
+## Public monitor and transport audit
+
+The hourly infrastructure workflow runs the catalog in an independent job.
+A transient read failure can make up to three NASA requests with bounded
+backoff. Rejected schemas, credentials errors and offline fixtures get one
+attempt. One transport receipt records all attempts and the backup outcome.
+On release or manual runs where NASA succeeds, the runner also validates
+the live standby, including re-reading its digest, in a separate temporary
+directory. This readiness probe supplies no NASA observations. Public logs
+contain aggregate metadata only. No raw snapshots leave the runner and the
+runner's temporary files expire with it.
+
+The separate private API image does not include the monitoring scripts.
+A successful public monitor cannot establish private backend acceptance.

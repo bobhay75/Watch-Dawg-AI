@@ -103,3 +103,28 @@ class FallbackTests(unittest.TestCase):
             raw=next((root/'gods-eye/usgs-fallback').glob('*-raw.json'))
             raw.write_bytes(b'changed')
             self.assertNotEqual(subprocess.run(cmd,capture_output=True).returncode,0)
+
+    def test_cli_keeps_nonzero_when_backup_succeeds(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            raw = payload()
+            generated = int(dt.datetime.now(dt.timezone.utc).timestamp() * 1000)
+            raw['metadata']['generated'] = generated
+            raw['features'][0]['properties']['time'] = generated
+            with patch('sys.argv', ['eonet','--output-dir',tmp]), \
+                 patch.object(nasa,'read_feed',side_effect=[TimeoutError(),TimeoutError(),TimeoutError(),response(raw)]) as get, \
+                 patch.object(nasa.time,'sleep'), patch('builtins.print'):
+                with self.assertRaises(SystemExit) as failure:
+                    nasa.main()
+            self.assertEqual(failure.exception.code, 1)
+            self.assertEqual(get.call_count, 4)
+            self.assertEqual(get.call_args.args[1],fallback.URL)
+            receipt=json.loads(next(Path(tmp).glob('*-nasa-transport-receipt.json')).read_text())
+            self.assertEqual(receipt['attempt_count'],3)
+            self.assertEqual(receipt['status'],'failed')
+            self.assertEqual(receipt['fallback']['event_count'],1)
+            self.assertIsNone(receipt['event_count'])
+
+    def test_cannot_mix_live_and_fixture(self):
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaises(ValueError):
+            nasa.collect(tmp,fallback_fixture="no-network")

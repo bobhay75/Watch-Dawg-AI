@@ -8,6 +8,10 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/watch-dawg-public-monitor.yml'
+      - 'scripts/gods_eye_nasa_eonet.py'
+      - 'scripts/environment_catalog_fallback.py'
+      - 'scripts/intelligence_common.py'
+      - 'tests/test_environment_catalog_fallback.py'
       - 'sentinel/public_feeds.py'
       - 'sentinel/independent_signals.py'
       - 'sentinel/hypothesis_assessor.py'
@@ -49,8 +53,44 @@ jobs:
           print("Observations:", p['correlation']['observation_count'])
           print("Review candidates:", len(p['correlation']['review_candidates']))
           print("API failures:", p['source_failures'])
+          power = p['aggregate_readings'].get('power', {})
+          print("Power coverage fraction:", power.get('coverage'), "Status:", power.get('coverage_status', 'unavailable'))
+          print("Transport retries:", len(p['transport_retries']))
           print("Data provider: Power Out Map (https://poweroutmap.com/)")
           print("Data provider: IODA, Georgia Tech (https://ioda.inetintel.cc.gatech.edu/)")
           if p['source_failures']:
               raise SystemExit("Feed failure: cannot verify monitored state")
+          PY
+
+  environmental-catalog:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Check NASA EONET and retain failures even if USGS succeeds
+        run: python scripts/gods_eye_nasa_eonet.py --output-dir "$RUNNER_TEMP/gods-eye"
+      - name: Exercise live standby on release when primary succeeded
+        if: success() && github.event_name != 'schedule'
+        run: |
+          python - <<'PY'
+          import json
+          import tempfile
+          from pathlib import Path
+          from scripts import gods_eye_nasa_eonet as nasa
+          from scripts.intelligence_common import load_snapshot
+          with tempfile.TemporaryDirectory() as directory:
+              receipt = nasa.collect_usgs(Path(directory), None)
+              print("USGS standby readiness only", json.dumps(receipt))
+              if receipt['status'] != 'fallback_collected_unverified':
+                  raise SystemExit("Standby source unavailable")
+              doc = load_snapshot(next(Path(directory).glob('*-observations.json')))
+              if doc.get('raw_sha256') != receipt['raw_sha256']:
+                  raise SystemExit("USGS receipt mismatch")
           PY
