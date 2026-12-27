@@ -26,7 +26,7 @@ class EonetRetryTests(unittest.TestCase):
                 attempts=[]
                 self.assertEqual(eonet.read_with_retry(None,eonet.BASE,attempts),(self.doc,self.raw))
                 self.assertEqual(read.call_count,2)
-                sleep.assert_called_once_with(1.0)
+                sleep.assert_called_once_with(10.0)
                 self.assertEqual([a["status"] for a in attempts],["failed","retrieved"])
                 self.assertTrue(attempts[0]["retry_performed"])
 
@@ -47,20 +47,41 @@ class EonetRetryTests(unittest.TestCase):
             attempts=[]
             with self.assertRaises(URLError):
                 eonet.read_with_retry(None,eonet.BASE,attempts)
-            self.assertEqual(read.call_count,3)
-            self.assertEqual([c.args for c in sleep.call_args_list],[(1.0,),(2.0,)])
-            self.assertEqual([a["errno"] for a in attempts],[errno.ENETUNREACH]*3)
+            self.assertEqual(read.call_count,4)
+            self.assertEqual([c.args for c in sleep.call_args_list],[(10.0,),(25.0,),(45.0,)])
+            self.assertEqual([a["errno"] for a in attempts],[errno.ENETUNREACH]*4)
             self.assertFalse(attempts[-1]["retry_performed"])
 
     def test_retry_after_short_honored_long_deferred(self):
-        with patch.object(eonet,"read_feed",side_effect=[http_error(429,{"Retry-After":"4"}),(self.doc,self.raw)]),patch.object(eonet.time,"sleep") as sleep:
+        with patch.object(eonet,"read_feed",side_effect=[http_error(429,{"Retry-After":"40"}),(self.doc,self.raw)]),patch.object(eonet.time,"sleep") as sleep:
             eonet.read_with_retry(None,eonet.BASE,[])
-            sleep.assert_called_once_with(4.0)
+            sleep.assert_called_once_with(40.0)
         with patch.object(eonet,"read_feed",side_effect=http_error(429,{"Retry-After":"120"})) as read,patch.object(eonet.time,"sleep") as sleep:
             with self.assertRaises(HTTPError):
                 eonet.read_with_retry(None,eonet.BASE,[])
             read.assert_called_once()
             sleep.assert_not_called()
+
+    def test_recovery_after_observed_three_transport_failures(self):
+        failures=[URLError(OSError(errno.ENETUNREACH,"unreachable")),
+                  URLError(TimeoutError()), TimeoutError()]
+        with tempfile.TemporaryDirectory() as work, \
+             patch.object(eonet,"read_feed",side_effect=failures+[(self.doc,self.raw)]) as read, \
+             patch.object(eonet.time,"sleep") as sleep:
+            transport={}
+            result=eonet.collect(work,transport=transport)
+            self.assertEqual(read.call_count,4)
+            self.assertEqual([x.args for x in sleep.call_args_list],[(10.0,),(25.0,),(45.0,)])
+            self.assertEqual([a["status"] for a in transport["attempts"]],["failed"]*3+["retrieved"])
+            self.assertEqual(transport["exit_code"],0)
+            self.assertEqual(result["collection_status"],"primary_collected_unverified")
+            self.assertEqual(result["fallback"]["status"],"not_needed")
+            self.assertFalse(result["public_release_approved"])
+
+    def test_direct_network_oserror_retried_but_denial_is_not(self):
+        self.assertTrue(eonet.retryable(OSError(errno.ENETUNREACH,"unreachable")))
+        self.assertTrue(eonet.retryable(ConnectionResetError(errno.ECONNRESET,"reset")))
+        self.assertFalse(eonet.retryable(PermissionError(errno.EACCES,"denied")))
 
     def test_fixture_does_not_retry(self):
         with patch.object(eonet,"read_feed",side_effect=TimeoutError) as read,patch.object(eonet.time,"sleep") as sleep:
@@ -93,7 +114,7 @@ class EonetRetryTests(unittest.TestCase):
                     eonet.main()
                 self.assertEqual(failed.exception.code, 1)
             receipt=json.loads(next(out.glob("*-nasa-transport-receipt.json")).read_text())
-            self.assertEqual((receipt["mode"],receipt["status"],receipt["attempt_count"],receipt["exit_code"]),("live","failed",3,1))
+            self.assertEqual((receipt["mode"],receipt["status"],receipt["attempt_count"],receipt["exit_code"]),("live","failed",4,1))
             self.assertEqual(receipt["fallback"]["status"],"fallback_failed")
             self.assertIsNone(receipt["event_count"])
             self.assertIsNone(json.loads(next(out.glob("*-observations.json")).read_text())["events"])
