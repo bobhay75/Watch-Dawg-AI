@@ -28,7 +28,9 @@ USER_AGENT="Watch-Dawg-Gods-Eye/0.1 (public-source research; bobsome1.com)"
 MISSOURI=(-95.8,35.9,-89.1,40.7)
 OZARKS=(-94.8,35.5,-91.0,38.5)
 
-MAX_ATTEMPTS=3
+RETRY_DELAYS=(10.0, 25.0, 45.0)
+MAX_ATTEMPTS=1+len(RETRY_DELAYS)
+MAX_RETRY_AFTER=60
 RETRY_HTTP={429,502,503,504}
 RETRY_ERRNO={errno.ENETUNREACH,errno.ETIMEDOUT,errno.ECONNRESET,errno.EHOSTUNREACH}
 
@@ -43,7 +45,7 @@ def retryable(error):
     if isinstance(error, URLError):
         reason=error.reason
         return isinstance(reason, TimeoutError) or (isinstance(reason, OSError) and reason.errno in RETRY_ERRNO)
-    return isinstance(error, TimeoutError)
+    return isinstance(error, TimeoutError) or (isinstance(error, OSError) and error.errno in RETRY_ERRNO)
 
 def error_details(error):
     details={"error_type":type(error).__name__}
@@ -58,17 +60,17 @@ def error_details(error):
     return details
 
 def retry_delay(error, attempt):
-    delay=float(attempt)
+    delay=RETRY_DELAYS[attempt-1]
     if isinstance(error, HTTPError) and error.headers is not None:
         after=error.headers.get("Retry-After")
         if after is not None:
-            # Honor a short numeric Retry-After. Leave longer/date-form
+            # Honor a bounded numeric Retry-After. Leave longer/date-form
             # provider delays for a subsequent scheduled collection.
             try:
                 seconds=int(after)
             except (TypeError, ValueError):
                 return None
-            if not 0<=seconds<=5:
+            if not 0<=seconds<=MAX_RETRY_AFTER:
                 return None
             delay=max(delay,float(seconds))
     return delay
