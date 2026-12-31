@@ -169,6 +169,21 @@ class ControllerTests(unittest.TestCase):
                                      {"regional":outage}, NOW+timedelta(minutes=4))
         self.assertEqual(sorted(recovered["resolved_ms"]), [120000, 240000])
 
+    def test_forged_probe_summary_and_unauthorized_radar_cannot_clear_gaps(self):
+        from scripts.regional_internet_evidence import MIN_PROBES, OZARKS_BOX, atlas_url
+        atlas = dict(status="retrieved_sample", sample_size=MIN_PROBES, scope_box=list(OZARKS_BOX),
+                     status_snapshot=dict(status="retrieved", sha256=HASH, connected=3, disconnected=1),
+                     sources={label.lower(): dict(status="retrieved", count=count, sha256=HASH,
+                                                  url=atlas_url(OZARKS_BOX, label))
+                              for label, count in [("Connected", 3), ("Disconnected", 1)]})
+        doc = dict(mode="live", coverage_gaps=[], independent_regional_probe_sample_available=True,
+                   local_coverage=dict(threshold_met=True, observed=MIN_PROBES, required=MIN_PROBES),
+                   sources=dict(atlas_ozarks=atlas, cloudflare_radar_outages=dict(status="retrieved",
+                                api_status="not_queried_auth_required")))
+        row = dict(start=NOW.isoformat(), end=NOW.isoformat(), requests=5, receipt=doc)
+        self.assertEqual(watch.check("regional", row, NOW)["gaps"],
+                         ["atlas_ozarks", "cloudflare_radar_outages", "unverified_matched_windows"])
+
     def test_bounded_backoff_cooldown_then_recovery(self):
         result = {"start": (NOW-timedelta(seconds=1)).isoformat(), "end": NOW.isoformat()}
         failed = {"state":"unavailable", "gaps":["collector_failure"]}

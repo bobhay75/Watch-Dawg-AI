@@ -95,10 +95,28 @@ class StandbySources(unittest.TestCase):
                 raise HTTPError(url, code, "", headers, None)
             doc = standby.collect(NOW, fetch=denied)
             self.assertEqual(doc["status"], "unavailable")
+            self.assertIn("kbbg", doc["coverage_gaps"])
             for receipt in doc["sources"].values():
                 self.assertIsNone(receipt["record_count"])
                 self.assertEqual(len(receipt["attempts"]), 1)
                 self.assertEqual(receipt["attempts"][0]["http_status"], code)
+
+    def test_gate_does_not_trust_a_missing_primary_gap_or_mismatched_attempt(self):
+        from scripts.recovery_watch import check
+        def unavailable(url):
+            if "goes19" in url or "KBBG" in url:
+                raise TimeoutError()
+            return read(url)
+        # Keep these simulated records in the unit test only.
+        with patch.object(standby, "_read", side_effect=unavailable):
+            doc = standby.collect(NOW)
+        doc["coverage_gaps"] = []
+        envelope = dict(start=NOW.isoformat(), end=NOW.isoformat(), requests=6, receipt=doc)
+        self.assertEqual(check("standby", envelope, NOW)["gaps"], ["goes19", "kbbg"])
+        doc["sources"]["weather_station"]["route"] = "KBBG"
+        doc["sources"]["goes_inventory"]["attempts"][-1]["status"] = "failed"
+        self.assertEqual(check("standby", envelope, NOW)["gaps"],
+                         ["goes19", "goes_inventory", "kbbg", "weather_station"])
 
     def test_invalid_alerts_never_claim_success(self):
         for key, bad in [("status", "Test"), ("messageType", "Cancel"), ("affectedZones", []),

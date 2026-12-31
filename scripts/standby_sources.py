@@ -213,7 +213,7 @@ def collect(now, *, fetch=None, skip_goes_primary=False):
     }
     gaps = [k for k, source in sources.items() if source["status"] != "retrieved"]
     unavailable = len(gaps) == len(sources)
-    if sources["weather_station"]["route"] == "KSGF":
+    if sources["weather_station"]["route"] != "KBBG":
         gaps.append("kbbg")
     if sources["goes_inventory"]["primary_gap"]:
         gaps.append("goes19")

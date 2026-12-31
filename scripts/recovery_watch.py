@@ -149,6 +149,49 @@ def invoke(name, path):
                 "end": utc().isoformat(), "requests": None}
 
 
+def regional_gaps(doc, now):
+    from scripts.regional_internet_evidence import (MIN_PROBES, OZARKS_BOX, RADAR_API,
+                                                    atlas_url, validate_comparison)
+    sources = doc["sources"]
+    gaps = list(doc["coverage_gaps"])
+    if not validate_comparison(doc, now):
+        gaps.append("unverified_matched_windows")
+    if doc["independent_regional_probe_sample_available"] is not True:
+        gaps.append("regional_sample")
+    for key, source in sources.items():
+        if source["status"] in ("unavailable", "incomplete", "incomplete_baseline",
+                                "retrieved_sparse_sample", "not_queried_auth_required"):
+            gaps.append(key)
+    # A public service status page or export is never an authorized Radar API response.
+    radar = sources["cloudflare_radar_outages"]
+    if (radar.get("api_status") != "retrieved" or radar.get("method") != "radar_api"
+            or radar.get("url") != RADAR_API or type(radar.get("api_rows")) is not int
+            or not 0 <= radar["api_rows"] < 100
+            or not re.fullmatch("[a-f0-9]{64}", radar.get("sha256", ""))):
+        gaps.append("cloudflare_radar_outages")
+    # Recompute the threshold from the two source counts and the single-page cross-check.
+    atlas = sources["atlas_ozarks"]
+    snapshot = atlas.get("status_snapshot", {})
+    local = doc["local_coverage"]
+    count = 0
+    for label in ("Connected", "Disconnected"):
+        key = label.lower()
+        row = atlas["sources"][key]
+        if (row["status"] != "retrieved" or type(row.get("count")) is not int or row["count"] < 0
+                or row["url"] != atlas_url(OZARKS_BOX, label)
+                or not re.fullmatch("[a-f0-9]{64}", row.get("sha256", ""))
+                or snapshot.get(key) != row["count"]):
+            gaps.append("atlas_ozarks")
+            break
+        count += row["count"]
+    if (atlas["status"] != "retrieved_sample" or atlas["scope_box"] != list(OZARKS_BOX)
+            or snapshot.get("status") != "retrieved" or not re.fullmatch("[a-f0-9]{64}", snapshot.get("sha256", ""))
+            or local["required"] != MIN_PROBES or local["threshold_met"] is not True
+            or count < MIN_PROBES or count != local["observed"] or count != atlas.get("sample_size")):
+        gaps.append("atlas_ozarks")
+    return gaps
+
+
 def check(name, result, now):
     """Determine scoped readiness. No arbitrary payload can supply an event verdict."""
     state, gaps = "unavailable", ["collector_failure"]
@@ -164,14 +207,7 @@ def check(name, result, now):
                 raise ValueError("untrusted collection")
             gaps = []
             if name == "regional":
-                from scripts.regional_internet_evidence import validate_comparison
-                gaps = list(doc["coverage_gaps"])
-                if not validate_comparison(doc, now):
-                    gaps.append("unverified_matched_windows")
-                if doc["independent_regional_probe_sample_available"] is not True:
-                    gaps.append("regional_sample")
-                if doc["local_coverage"]["threshold_met"] is not True:
-                    gaps.append("atlas_ozarks")
+                gaps = regional_gaps(doc, now)
             elif name == "elevation":
                 from scripts.gods_eye_terrain_diagnostic import replay_catalog
                 if not replay_catalog(doc) or not fresh(doc["retrieved_at"], now):
@@ -203,10 +239,20 @@ def check(name, result, now):
                 gaps = list(doc["coverage_gaps"])
                 if not fresh(doc["retrieved_at_utc"], now) or set(doc["sources"]) != set(expected):
                     raise ValueError("missing context receipt")
+                primaries = {"weather_mo": "nws", "weather_station": "KBBG",
+                             "usgs_quakes": "usgs", "goes_inventory": "goes19"}
                 for key, row in doc["sources"].items():
-                    if (row["mode"] != "live" or row["status"] != "retrieved" or
-                            not re.fullmatch("[a-f0-9]{64}", row["sha256"]) or
-                            row["attempts"][-1]["sha256"] != row["sha256"]):
+                    last = row["attempts"][-1]
+                    valid = (row["mode"] == "live" and row["status"] == last["status"] == "retrieved"
+                             and row["route"] == last["route"] and last["sha256"] == row["sha256"]
+                             and re.fullmatch("[a-f0-9]{64}", row["sha256"])
+                             and type(row["record_count"]) is int and row["record_count"] >= 0
+                             and (key != "weather_station" or row["station"] == row["route"])
+                             and (key != "goes_inventory" or (row["primary_disabled"] is False
+                                  and row["satellite"] == "GOES-" + row["route"][4:] and row["record_count"] > 0)))
+                    if not valid or row["route"] != primaries[key]:
+                        gaps.append(primaries[key].lower())
+                    if not valid:
                         gaps.append(key)
             else:
                 raise ValueError("unrecognized collector")
