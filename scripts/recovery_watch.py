@@ -333,25 +333,34 @@ def repair_candidate(name, gaps, out):
     """
     if name not in COLLECTORS or not gaps or any(not SLUG.fullmatch(x) for x in gaps):
         raise ValueError("unsupported case")
-    route = {"elevation": "rockyweb_project", "regional": "requery_missing_bins",
-             "eonet": "usgs_quakes_only", "feeds": "retain_independent_feed",
-             "standby": "eligible_context_only"}[name]
-    if name == "regional" and "atlas_ozarks" in gaps and "unverified_matched_windows" not in gaps:
-        route = "verify_local_probe_threshold"
-    if "cloudflare_radar_outages" in gaps and len(gaps) == 1:
-        route = "request_approved_credentials"
+    # Keep independent repairs independent. A sparse Atlas sample cannot
+    # be fixed by retrying Radar or by counting the wider regional box.
+    default = {"elevation": "rockyweb_project", "regional": "requery_missing_bins",
+               "eonet": "usgs_quakes_only", "feeds": "retain_independent_feed",
+               "standby": "eligible_context_only"}[name]
+    overrides = {"atlas_ozarks": "verify_local_probe_threshold",
+                 "cloudflare_radar_outages": "request_approved_credentials"}
+    routes = {gap: overrides.get(gap, default) if name == "regional" else default
+              for gap in sorted(set(gaps))}
+    choices = sorted(set(routes.values()))
+    route = choices[0] if len(choices) == 1 else "review_each_gap"
     code = f'''"""Proposed routing rule for {name}. Offline review only."""
+ROUTES = {routes!r}
+
 def next_action(gaps, allowed, attempts_left):
-    if not set({gaps!r}).intersection(gaps):
+    pending = sorted({{ROUTES[g] for g in gaps if g in ROUTES}})
+    if not pending:
         return "revalidate"
     if not allowed or attempts_left <= 0:
         return "escalate"
-    return {route!r}
+    return pending[0] if len(pending) == 1 else "review_each_gap"
 
 assert next_action({gaps!r}, False, 1) == "escalate"
 assert next_action({gaps!r}, True, 0) == "escalate"
 assert next_action({gaps!r}, True, 1) == {route!r}
 assert next_action([], True, 1) == "revalidate"
+for gap, action in ROUTES.items():
+    assert next_action([gap], True, 1) == action
 '''
     out.mkdir(parents=True, exist_ok=True)
     path = out / (name + "_proposal.py")
@@ -361,7 +370,28 @@ assert next_action([], True, 1) == "revalidate"
         subprocess.run([sys.executable, "-I", "-S", "-c", code], cwd=tmp, env={},
                        check=True, timeout=3, capture_output=True)
     return {"file": path.name, "sha256": hashlib.sha256(code.encode()).hexdigest(),
-            "route": route, "tests": 4, "deployed": False}
+            "route": route, "routes": routes, "tests": 4 + len(routes), "deployed": False}
+
+
+def regional_blockers(result, decision):
+    """Operational detail only. Never used to clear a gap or release evidence."""
+    if decision["state"] != "partial":
+        return {}
+    doc = result["receipt"]
+    blockers = {}
+    if "atlas_ozarks" in decision["gaps"]:
+        from scripts.regional_internet_evidence import MIN_PROBES
+        atlas = doc["sources"]["atlas_ozarks"]
+        observed = atlas.get("sample_size")
+        if (atlas["status"] == "retrieved_sparse_sample" and type(observed) is int
+                and 0 <= observed < MIN_PROBES):
+            blockers["atlas_ozarks"] = dict(reason="insufficient_local_probes",
+                                           observed=observed, required=MIN_PROBES)
+    if "cloudflare_radar_outages" in decision["gaps"]:
+        radar = doc["sources"]["cloudflare_radar_outages"]
+        if radar.get("api_status") == "not_queried_auth_required":
+            blockers["cloudflare_radar_outages"] = dict(reason="radar_read_authorization_missing")
+    return blockers
 
 
 def main(out, state_path):
@@ -400,6 +430,11 @@ def main(out, state_path):
                    "unresolved_since": new.get("gap_since", {}),
                    "cause": "unknown" if decision["gaps"] else None, "previous_gaps": prior_gaps,
                    "next_probe_epoch": new["retry_at"] or None, **decision}
+            if key == "regional":
+                blockers = regional_blockers(result, decision)
+                if blockers:
+                    row["blockers"] = blockers
+                    row["cause"] = "source_requirements" if set(blockers) == set(decision["gaps"]) else "mixed"
             ledger.append(row)
             save(out/"ledger.json", ledger)
             print("WATCH_HEALTH", canonical(row).decode(), flush=True)
