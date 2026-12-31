@@ -297,3 +297,28 @@ jobs:
           path: ${{ runner.temp }}/aggregate-receipts/
           if-no-files-found: error
           retention-days: 7
+
+      - name: Require complete monitored windows and distinguish bounded samples from full coverage
+        if: always() && steps.checkout.outcome == 'success'
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          from datetime import datetime
+          from scripts.regional_internet_evidence import validate_comparison
+          from scripts.gods_eye_terrain_diagnostic import replay_catalog
+          root = Path(os.environ["RUNNER_TEMP"]) / "aggregate-receipts"
+          terrain = json.loads((root / "terrain.json").read_bytes())
+          regional = json.loads((root / "regional-internet.json").read_bytes())
+          manifest = json.loads((root / "manifest.json").read_bytes())
+          gaps = list(regional["coverage_gaps"])
+          if not validate_comparison(regional, datetime.fromisoformat(regional["retrieved_at_utc"])):
+              gaps.append("unverified_matched_windows")
+          if not replay_catalog(terrain) or terrain["mode"] != "live" or terrain["catalog_route"] != "primary":
+              gaps.append("unverified_primary_elevation_catalog")
+          gaps += [k for k,v in manifest["actual_process_exit_codes"].items() if v != 0]
+          gaps += [k for k,v in manifest["coverage"].items() if v in ("incomplete","unavailable","coverage_incomplete")]
+          print("DIAGNOSTIC_GAPS",sorted(set(gaps)), "public release blocked")
+          if gaps:
+              raise SystemExit("Incomplete coverage. Retain the collected evidence for review.")
+          PY

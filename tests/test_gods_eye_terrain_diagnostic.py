@@ -45,7 +45,7 @@ class TerrainDiagnosticTests(unittest.TestCase):
         self.assertEqual(query["prodFormats"], ["GeoTIFF"])
 
     def test_two_timeouts_reduce_page_size_only(self):
-        fetch = Mock(side_effect=[TimeoutError(), TimeoutError(), {"items": [{"sourceId": "sample"}]}])
+        fetch = Mock(side_effect=[TimeoutError(), TimeoutError(), {"items": [CatalogRecoveryTests.item()]}])
         reader = Mock()
         with patch.object(terrain.time, "sleep"):
             result = terrain.collect(fetch, read=lambda *_: b"", read_index=reader)
@@ -195,7 +195,7 @@ class TerrainDiagnosticTests(unittest.TestCase):
             self.assertEqual(result["catalog_grid"]["status"], "not_queried")
 
     def test_catalog_only_result_stays_explicitly_incomplete(self):
-        item = {"sourceId": "one", "title": "one", "downloadURL": "https://prd-tnm.s3.amazonaws.com/a.tif", "publicationDate": "2025-01-02T00:00:00Z"}
+        item = CatalogRecoveryTests.item()
         def unavailable(*args):
             raise OSError("synthetic offline transfer failure")
         result = terrain.collect(lambda url: {"items": [item]}, read=unavailable)
@@ -216,7 +216,7 @@ class TerrainDiagnosticTests(unittest.TestCase):
             self.assertIn(b"20231226", new)
             self.assertEqual(len(metadata), 2)
             return {"status": "completed", "method": "synthetic test only"}
-        one = {"sourceId": "one", "downloadURL": "https://prd-tnm.s3.amazonaws.com/a.tif", "publicationDate": "2025-01-02T00:00:00Z"}
+        one = CatalogRecoveryTests.item()
         result = terrain.collect(lambda _: {"items": [one]}, read=read, compare=compare)
         self.assertEqual(result["eligible_direct_rasters"], 1)
         self.assertEqual(result["comparison"]["status"], "completed")
@@ -289,6 +289,160 @@ class TerrainDiagnosticTests(unittest.TestCase):
         incompatible = terrain._compare_bytes(old, tif(-93.49975, 102., resolution=0.00105), archive=True, metadata=[metadata, metadata])
         self.assertEqual(incompatible["status"], "unavailable")
         self.assertIn("1 percent", incompatible["reason"])
+
+
+class CatalogRecoveryTests(unittest.TestCase):
+    @staticmethod
+    def manifest():
+        # Reconstruct public USGS project IDs independently of collector parsing.
+        links = []
+        for x in range(35, 48):
+            for y in range(404, 428):
+                if ((35 <= x <= 39 and 407 <= y <= (427 if x < 37 else 426) and y not in (412, 413))
+                        or (x == 40 and 407 <= y <= 426)
+                        or (41 <= x <= 43 and 409 <= y <= 413)
+                        or (x == 44 and 404 <= y <= 413)
+                        or (45 <= x <= 47 and 404 <= y <= 410 and (x, y) != (47, 409))):
+                    links.append(terrain.TILE_PREFIX + f"USGS_1M_15_x{x}y{y}_MO_Southwest_2021_D21.tif")
+        return ("\n".join(reversed(links)) + "\n").encode()
+
+    @staticmethod
+    def item():
+        return {"sourceId": "test-only", "format": "GeoTIFF", "publicationDate": "2022-11-02",
+                "downloadURL": terrain.TILE_PREFIX + "USGS_1M_15_x46y408_MO_Southwest_2021_D21.tif",
+                "boundingBox": {"minX": -93.5, "maxX": -93.35, "minY": 36.7, "maxY": 36.8}}
+
+    @staticmethod
+    def error(code, headers=None):
+        return HTTPError(terrain.catalog_url(), code, "testing", headers or {}, None)
+
+    def test_500_then_valid_success_and_replay(self):
+        fb = Mock()
+        outside = self.item()
+        outside.update(sourceId="outside", downloadURL=outside["downloadURL"].replace("x46", "x40"),
+                       boundingBox={"minX": -94.13, "minY": 36.6, "maxX": -94.01, "maxY": 36.8})
+        data = json.dumps({"items": [outside, self.item()], "total": 2}).encode()
+        with patch.object(terrain, "_catalog_bytes", side_effect=[self.error(500), data]), \
+             patch.object(terrain.time, "sleep") as sleep:
+            result = terrain.collect(catalog_only=True, read_alternate=fb)
+        sleep.assert_called_once_with(1)
+        fb.assert_not_called()
+        self.assertEqual([row["http_status"] for row in result["catalog_attempts"]], [500, 200])
+        self.assertEqual(result["catalog_attempts"][-1]["raw_sha256"], hashlib.sha256(data).hexdigest())
+        self.assertEqual(result["returned_products"], 2)
+        self.assertEqual(result["verified_products"], 1)
+        self.assertEqual(result["catalog_route"], "primary")
+        self.assertFalse(result["coverage_complete"])
+        self.assertTrue(terrain.replay_catalog(json.loads(json.dumps(result))))
+        result["catalog_products"][0]["publicationDate"] = "invalid"
+        self.assertFalse(terrain.replay_catalog(result))
+
+    def test_three_500s_then_one_alternate_only(self):
+        primary, fb = Mock(side_effect=self.error(500)), Mock(return_value=self.manifest())
+        with patch.object(terrain.time, "sleep"):
+            result = terrain.collect(primary, read_alternate=fb, catalog_only=True)
+        self.assertEqual(primary.call_count, 3)
+        self.assertEqual(primary.call_args.args[0], terrain.catalog_url(1))
+        self.assertEqual(fb.call_count, 1)
+        self.assertEqual(fb.call_args.args[0], terrain.ROCKY)
+        self.assertEqual(result["catalog_status"], "unavailable")
+        self.assertEqual(result["catalog_route"], "alternate")
+        self.assertEqual(result["verified_products"], 20)
+        self.assertIsNone(result["returned_products"])
+        self.assertFalse(result["coverage_complete"])
+        self.assertTrue(terrain.replay_catalog(json.loads(json.dumps(result))))
+        result["catalog_fallback"]["listing"].pop()
+        self.assertFalse(terrain.replay_catalog(result))
+
+    def test_malformed_200_remains_a_failed_attempt_and_runs_alternate(self):
+        for payload in (b'{}', b'{"error":"do not leak"}', b'{"items":[],"total":1}',
+                        b'{"total":0,"items":[],"items":[]}', b'<html>do not leak</html>'):
+            with patch.object(terrain, "_catalog_bytes", side_effect=[payload, self.manifest()]) as read:
+                result = terrain.collect(catalog_only=True)
+            self.assertEqual(read.call_count, 2)
+            self.assertEqual(result["catalog_route"], "alternate")
+            self.assertEqual(result["catalog_attempts"][0]["status"], "failed")
+            self.assertEqual(result["catalog_attempts"][0]["http_status"], 200)
+            self.assertNotIn("do not leak", str(result))
+            self.assertTrue(terrain.replay_catalog(result))
+
+    def test_no_empty_zero_or_bad_metadata_as_recovery(self):
+        item = self.item()
+        for items in ([], [item, item], [dict(item, format="IMG")],
+                      [dict(item, publicationDate="2900-01-01")], [dict(item, boundingBox={})],
+                      [dict(item, downloadURL=item["downloadURL"] + "?secret")]):
+            result = terrain.collect(lambda _: {"items": items}, read_alternate=lambda *_: b"bad",
+                                     catalog_only=True)
+            self.assertFalse(result["catalog_verified"])
+            self.assertFalse(terrain.replay_catalog(result))
+            self.assertIsNone(result["verified_products"])
+            self.assertEqual(result["catalog_route"], "none")
+
+    def test_alternate_rejects_partial_tampered_and_count_only(self):
+        raw = self.manifest()
+        for outcome in (raw[:800], raw.replace(b"x47", b"x77"), b'{"count": 3}', b"<html>test</html>",
+                        b"x" * (terrain.MAX_MANIFEST + 1), self.error(403), TimeoutError()):
+            read = Mock(side_effect=[outcome])
+            result = terrain.collect(lambda _: {}, read_alternate=read, catalog_only=True)
+            self.assertFalse(terrain.replay_catalog(result))
+            self.assertFalse(result["catalog_verified"])
+            self.assertEqual(result["status"], "coverage_incomplete")
+            self.assertIsNone(result["returned_products"])
+            self.assertEqual(result["catalog_fallback"]["status"], "unavailable")
+
+    def test_access_denied_or_excessive_retry_after_stops(self):
+        for error in (self.error(401), self.error(403), self.error(429, {"Retry-After": "100"}),
+                      self.error(500, {"Retry-After": "invalid"})):
+            fb, primary = Mock(), Mock(side_effect=error)
+            with patch.object(terrain.time, "sleep") as sleep:
+                result = terrain.collect(primary, catalog_only=True, read_alternate=fb)
+            self.assertEqual(primary.call_count, 1)
+            fb.assert_not_called()
+            sleep.assert_not_called()
+            self.assertFalse(result["catalog_verified"])
+
+    def test_isolated_canary_does_not_request_primary_or_archive(self):
+        with patch.object(terrain, "_catalog_bytes", return_value=self.manifest()) as fetch, \
+             patch.object(terrain, "_archive_compare") as archive:
+            result = terrain.collect(disable_primary=True, catalog_only=True)
+        archive.assert_not_called()
+        self.assertEqual(fetch.call_count, 1)
+        self.assertEqual(fetch.call_args.args[0], terrain.ROCKY)
+        self.assertEqual(result["mode"], "canary")
+        self.assertEqual(result["catalog_status"], "disabled_canary")
+        self.assertTrue(terrain.replay_catalog(result))
+        self.assertFalse(result["coverage_complete"])
+
+    def test_nonlive_readers_never_emit_live_evidence(self):
+        for disable_primary in (False, True):
+            with patch.object(terrain, "_catalog_bytes", return_value=b"{}"):
+                report = terrain.collect(disable_primary=disable_primary, catalog_only=True,
+                                         read_alternate=lambda *_: self.manifest())
+            self.assertEqual(report["mode"], "fixture")
+            self.assertTrue(terrain.replay_catalog(report))
+            report["mode"] = "live"
+            self.assertFalse(terrain.replay_catalog(report))
+        report = terrain.collect(lambda _: {"items": [{"sourceId": "only"}]}, catalog_only=True)
+        self.assertEqual(report["catalog_status"], "unverified")
+        self.assertFalse(report["catalog_verified"])
+
+    def test_http_200_provider_denial_is_terminal(self):
+        for body in ({"error": {"code": 403}}, {"errors": [{"statusCode": 429}]}, {"status": 401}):
+            fb = Mock()
+            result = terrain.collect(lambda _: body, catalog_only=True, read_alternate=fb)
+            self.assertEqual(result["catalog_error"], "ProviderDenied")
+            self.assertFalse(result["catalog_verified"])
+            fb.assert_not_called()
+
+    def test_request_guard_and_time_limit(self):
+        for url in (terrain.ROCKY + "?other", terrain.catalog_url() + "&other"):
+            with self.assertRaises(ValueError):
+                terrain._catalog_bytes(url, 1)
+        fb = Mock(return_value=self.manifest())
+        with patch.object(terrain.time, "monotonic", side_effect=[0, 2, 61]):
+            result = terrain.collect(disable_primary=True, catalog_only=True, read_alternate=fb)
+        self.assertFalse(result["catalog_verified"])
+        self.assertEqual(result["catalog_fallback"]["error_type"], "TimeoutError")
 
 
 if __name__ == "__main__":

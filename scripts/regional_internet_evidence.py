@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 from statistics import median
 from urllib.parse import urlencode, urlparse
-from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 from urllib.error import HTTPError, URLError
 
 from sentinel.public_feeds import IODA_BASE, ioda_rows, ioda_country, resolve_ioda_region
@@ -45,26 +45,36 @@ LAG_SEC = 3 * 3600  # intentionally allow provider ingestion lag; not a real-tim
 BASELINE_DAYS = 6
 MAX_POINTS = 2000
 MIN_PROBES = 10
-MIN_BASELINE_WINDOWS = 4
+MAX_WINDOW_REPAIRS = 3  # prioritize the recent window, then the newest history
+SIGNAL_BUDGET_SEC = 45
+SIGNALS = ("bgp", "ping-slash24")
 
 
 def utc_str(epoch):
     return datetime.fromtimestamp(epoch, timezone.utc).isoformat()
 
 
-def fetch_json(url, *, opener=urlopen):
+def _unique_keys(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate JSON field")
+    return result
+
+
+def fetch_json(url, *, opener=None, timeout=20):
     def check(value):
         p = urlparse(value)
         if p.scheme != "https" or p.hostname not in HOSTS or p.username or p.password or p.port:
             raise ValueError("unapproved public evidence URL")
     check(url)
     req = Request(url, headers={"User-Agent": "Watch-Dawg-AI/1 (+https://github.com/bobhay75/Watch-Dawg-AI)", "Accept": "application/json"})
-    with opener(req, timeout=20) as response:
-        check(response.geturl())
+    with (opener or build_opener(_NoRedirect()).open)(req, timeout=timeout) as response:
+        if response.status != 200 or response.geturl() != url:
+            raise ValueError("unexpected origin or status")
         raw = response.read(2_000_001)
     if len(raw) > 2_000_000:
         raise ValueError("response exceeded size bound")
-    payload = json.loads(raw)
+    payload = json.loads(raw, object_pairs_hook=_unique_keys)
     if not isinstance(payload, dict):
         raise ValueError("unknown JSON envelope")
     return payload, hashlib.sha256(raw).hexdigest()
@@ -97,12 +107,12 @@ def atlas_summary(box, fetch):
         url = atlas_url(box, status)
         attempts = []
         try:
-            payload, digest = atlas_fetch_with_retry(url, fetch, attempts)
+            payload, digest = _fetch_with_retry(url, fetch, attempts)
             sources[status.lower()] = {"status": "retrieved", "count": atlas_count(payload, status),
                                        "url": url, "sha256": digest, "transport_attempts": attempts}
         except Exception as exc:
             sources[status.lower()] = {"status": "unavailable", "url": url,
-                                       "error": f"{type(exc).__name__}: {str(exc)[:240]}", "transport_attempts": attempts}
+                                       "error_type": type(exc).__name__, "transport_attempts": attempts}
     complete = all(s["status"] == "retrieved" for s in sources.values())
     result = {"status": "incomplete", "scope_box": list(box), "country_filter": "US", "sources": sources,
               "limits": "Public RIPE Atlas probe status sample within broad rectangle; locations are approximate, statuses queried sequentially, not representative of residents or ISPs. No direct measurements initiated."}
@@ -132,7 +142,7 @@ def local_snapshot(fetch):
     attempts = []
     record = {"url": url, "status": "unavailable", "transport_attempts": attempts}
     try:
-        payload, sha = atlas_fetch_with_retry(url, fetch, attempts)
+        payload, sha = _fetch_with_retry(url, fetch, attempts)
         count, rows = payload["count"], payload["results"]
         if (type(count) is not int or not 0 <= count <= 100 or not isinstance(rows, list)
                 or len(rows) != count or payload.get("next") is not None):
@@ -165,7 +175,7 @@ def check_local_sample(sample, fetch):
         sample.pop("sample_size", None)
 
 
-def atlas_fetch_with_retry(url, fetch, attempts):
+def _fetch_with_retry(url, fetch, attempts, *, deadline=None):
     for n in range(1, 4):
         row = {"attempt": n, "started_at": datetime.now(timezone.utc).isoformat()}
         attempts.append(row)
@@ -174,7 +184,7 @@ def atlas_fetch_with_retry(url, fetch, attempts):
         except Exception as exc:
             row.update(status="failed", error_type=type(exc).__name__, finished_at=datetime.now(timezone.utc).isoformat())
             if isinstance(exc, HTTPError):
-                transient = exc.code in {429, 502, 503, 504}
+                transient = exc.code in {500, 502, 503, 504}
                 row["http_status"] = exc.code
             elif isinstance(exc, URLError):
                 reason = exc.reason
@@ -190,7 +200,8 @@ def atlas_fetch_with_retry(url, fetch, attempts):
                     delay = max(delay, requested)
                 except (TypeError, ValueError):
                     transient = False
-            row["retried"] = bool(transient and n < 3)
+            row["retried"] = bool(transient and n < 3 and (
+                deadline is None or time.monotonic() + delay + 1 <= deadline))
             if not row["retried"]:
                 raise
             time.sleep(delay)
@@ -265,7 +276,12 @@ def extract_ioda_series(payload, region_code, datasource):
         raise ValueError("IODA datasource mismatch")
     # A nested series may repeat metadata; reject a contradiction, rather than
     # ignoring it in favor of the parent scope.
-    if "metadataEntity" in row and not _entity_matches(row["metadataEntity"], region_code):
+    for key in ("metadataEntity", "entity"):
+        if key in row and not _entity_matches(row[key], region_code):
+            raise ValueError("IODA nested scope contradiction")
+    kind = row.get("entityType")
+    if ("entityCode" in row and str(row["entityCode"]) != region_code
+            or "entityType" in row and (kind.get("type") if isinstance(kind, dict) else kind) != "region"):
         raise ValueError("IODA nested scope contradiction")
     start, end = epoch(row.get("from")), epoch(row.get("until"))
     step = row.get("step")
@@ -274,7 +290,7 @@ def extract_ioda_series(payload, region_code, datasource):
     if (type(step) is not int or type(native_step) is not int or not 60 <= native_step <= step <= 3600
             or not isinstance(values, list) or not 1 <= len(values) <= MAX_POINTS or end <= start):
         raise ValueError("invalid or oversized IODA sample grid")
-    if math.ceil((end - start) / step) != len(values):
+    if (end - start) != step * len(values) or step % native_step:
         raise ValueError("IODA sample grid length does not agree with timestamps")
     if any(value is not None and (type(value) not in (int, float) or not math.isfinite(value) or value < 0) for value in values):
         raise ValueError("invalid IODA measurement value")
@@ -282,6 +298,8 @@ def extract_ioda_series(payload, region_code, datasource):
 
 
 def target_windows(now):
+    if now.utcoffset() is None:
+        raise ValueError("timezone required")
     # Align to hour boundaries for identical UTC time-of-day comparisons.
     end = ((int(now.timestamp()) - LAG_SEC) // 3600) * 3600
     return [(end - WINDOW_SEC - day * 86400, end - day * 86400) for day in range(BASELINE_DAYS + 1)]
@@ -298,7 +316,8 @@ def summarize_ioda(series, windows):
         actual = [value for _, value in samples if value is not None]
         expected = WINDOW_SEC // step
         coverage = len(actual) / expected if expected else 0
-        valid = (len(actual) >= 3 and coverage >= 0.75 and step <= 1800 and a >= start and b <= end)
+        valid = (len(actual) == expected and step <= 1800 and WINDOW_SEC % step == 0
+                 and a >= start and b <= end and (a - start) % step == 0)
         summaries.append({"from_utc": utc_str(a), "until_utc": utc_str(b), "expected_samples": expected,
                           "received_samples": len(samples), "valid_samples": len(actual),
                           "coverage_fraction": round(coverage, 4), "comparison_valid": valid,
@@ -306,7 +325,7 @@ def summarize_ioda(series, windows):
                           "samples": [[utc_str(stamp), value] for stamp, value in samples]})
     history = [s["median"] for s in summaries[1:] if s["comparison_valid"]]
     current = summaries[0]
-    baseline = median(history) if len(history) >= MIN_BASELINE_WINDOWS else None
+    baseline = median(history) if len(history) == BASELINE_DAYS else None
     if not current["comparison_valid"] or baseline is None or baseline <= 0:
         status, change = "incomplete_baseline", None
     else:
@@ -317,12 +336,207 @@ def summarize_ioda(series, windows):
             "recent_window": current, "historical_windows": summaries[1:],
             "baseline_window_count": len(history), "baseline_median_of_window_medians": baseline,
             "recent_change_percent": change,
+            "missing_windows": sum(not w["comparison_valid"] for w in summaries),
             "limits": "Matched two-hour UTC windows in prior six days; macroscopic provider aggregate, not a direct local or subscriber outage estimate. Comparative change alone does not verify an incident."}
+
+
+def _signal_url(code, signal, first, end):
+    return IODA_BASE + "/signals/raw/region/" + code + "?" + urlencode({
+        "from": first, "until": end, "datasource": signal, "maxPoints": MAX_POINTS,
+    })
+
+
+def _digest_ok(digest):
+    return isinstance(digest, str) and re.fullmatch("[a-f0-9]{64}", digest) is not None
+
+
+def _checksum(data):
+    return hashlib.sha256(json.dumps(data, sort_keys=True, allow_nan=False,
+                                     separators=(",", ":")).encode()).hexdigest()
+
+
+def _supplementary_history(source, windows, fetch):
+    """One earlier reference day. Never fill a requested bin with an older value."""
+    missing = next(w for w in source["historical_windows"] if not w["comparison_valid"])
+    first, end = (stamp - 86400 for stamp in windows[-1])
+    code, signal = source["region_code"], source["datasource"]
+    step, native = source["step_sec"], source["native_step_sec"]
+    target = _signal_url(code, signal, first, end)
+    result = {"status": "unavailable", "url": target, "mode": source["mode"],
+              "started_at": datetime.now(timezone.utc).isoformat(),
+              "datasource": signal, "region_code": code, "step_sec": step, "native_step_sec": native,
+              "excluded_from_utc": missing["from_utc"], "excluded_until_utc": missing["until_utc"],
+              "from_utc": utc_str(first), "until_utc": utc_str(end),
+              "limits": "Same IODA signal using a different baseline day. Original window still missing. "
+                        "Context only. No independent corroboration, coverage credit or incident evidence."}
+    try:
+        payload, result["sha256"] = fetch(target)
+        series = extract_ioda_series(payload, code, signal)
+        if series[:4] != (first, end, step, native):
+            raise ValueError("supplemental grid mismatch")
+        if None in series[4]:
+            result["status"] = "still_incomplete"
+            return result
+        additional = median(series[4])
+        history = [[w["from_utc"], w["median"]] for w in source["historical_windows"] if w["comparison_valid"]]
+        history.append([utc_str(first), additional])
+        baseline = median(value for _, value in history)
+        if len(history) != BASELINE_DAYS or baseline <= 0:
+            raise ValueError("supplemental baseline unavailable")
+        current = source["recent_window"]["median"]
+        result.update(status="supplemental_only", samples=series[4],
+                      historical_window_medians=history, baseline_median_of_window_medians=baseline,
+                      recent_change_percent=round(100 * (current - baseline) / baseline, 3))
+    except Exception as exc:
+        result["error_type"] = type(exc).__name__
+        if isinstance(exc, HTTPError):
+            result["http_status"] = exc.code
+    finally:
+        result["finished_at"] = datetime.now(timezone.utc).isoformat()
+    return result
+
+
+def _signal_report(code, signal, windows, fetch, mode):
+    """Requery incomplete windows, never substitute a different region or metric."""
+    first, end = windows[-1][0], windows[0][1]
+    url = _signal_url(code, signal, first, end)
+    repairs, initial = [], []
+    result = {"url": url, "datasource": signal, "region_code": code, "mode": mode, "status": "unavailable",
+              "recovery_attempts": repairs, "transport_attempts": initial}
+    deadline = time.monotonic() + SIGNAL_BUDGET_SEC
+
+    def bounded(target):
+        left = deadline - time.monotonic()
+        if left < 1:
+            raise TimeoutError("signal budget exhausted")
+        response = fetch(target, timeout=min(12, left))
+        if time.monotonic() > deadline:
+            raise TimeoutError("signal budget exhausted")
+        return response
+
+    try:
+        payload, digest = _fetch_with_retry(url, bounded, initial, deadline=deadline)
+        result["sha256"] = digest
+        start, stop, step, native, raw = extract_ioda_series(payload, code, signal)
+        if (start, stop) != (first, end) or WINDOW_SEC % step or step > 1800:
+            raise ValueError("stale or incompatible provider grid")
+        values = list(raw)
+        series = (start, stop, step, native, values)
+        summary = summarize_ioda(series, windows)
+        result["initial_missing_windows"] = summary["missing_windows"]
+        for (a, b), window in zip(windows, [summary["recent_window"], *summary["historical_windows"]]):
+            if window["comparison_valid"]:
+                continue
+            if len(repairs) >= MAX_WINDOW_REPAIRS or deadline - time.monotonic() < 1:
+                break
+            target = _signal_url(code, signal, a, b)
+            receipt = {"url": target, "attempt": len(repairs) + 1, "started_at": datetime.now(timezone.utc).isoformat(),
+                       "from_utc": utc_str(a), "until_utc": utc_str(b),
+                       "missing_before": window["expected_samples"] - window["valid_samples"]}
+            repairs.append(receipt)
+            try:
+                response, receipt["sha256"] = bounded(target)
+                sub = extract_ioda_series(response, code, signal)
+                if sub[:4] != (a, b, step, native):
+                    raise ValueError("incompatible window grid")
+                offset = (a - start) // step
+                existing = values[offset:offset + len(sub[4])]
+                if any(x is not None and y is not None and x != y for x, y in zip(existing, sub[4])):
+                    receipt["status"] = "conflict"
+                    continue
+                # Retain known bins. Do not splice two partial responses into
+                # an apparently complete window, even when they agree.
+                if None in sub[4]:
+                    receipt["status"] = "still_incomplete"
+                    continue
+                values[offset:offset + len(sub[4])] = sub[4]
+                receipt["status"] = "recovered"
+            except Exception as exc:
+                receipt.update(status="unavailable", error_type=type(exc).__name__)
+                if isinstance(exc, HTTPError):
+                    receipt["http_status"] = exc.code
+                    if exc.code in (401, 403, 429) or exc.headers and exc.headers.get("Retry-After"):
+                        break
+            finally:
+                receipt["finished_at"] = datetime.now(timezone.utc).isoformat()
+        result.update(summarize_ioda(series, windows))
+        if (result["missing_windows"] == 1 and result["recent_window"]["comparison_valid"]
+                and any(r["status"] == "still_incomplete" for r in repairs)
+                and deadline - time.monotonic() >= 1):
+            result["supplementary_comparison"] = _supplementary_history(result, windows, bounded)
+        result["window_receipt_sha256"] = _checksum(result)
+    except Exception as exc:
+        result.update(status="unavailable", error_type=type(exc).__name__)
+        if isinstance(exc, HTTPError):
+            result["http_status"] = exc.code
+    return result
+
+
+def validate_comparison(report, now, *, allow_fixture=False):
+    """Replay the matched-window arithmetic. Caller separately verifies artifact origin.
+
+    Retained hashes identify raw responses. The normalized checksum covers the
+    extracted bins and retry history, and is not a provider signature.
+    """
+    try:
+        if report["mode"] != "live" and not (allow_fixture and report["mode"] == "fixture"):
+            return False
+        if report["historical_baseline_available"] is not True:
+            return False
+        retrieved = datetime.fromisoformat(report["retrieved_at_utc"])
+        windows = target_windows(now)
+        if not 0 <= (now - retrieved).total_seconds() <= 3600 or target_windows(retrieved) != windows:
+            return False
+        sources = report["sources"]
+        scope = sources["ioda_scope"]
+        code = scope["region_code"]
+        if (scope["region"] != "Missouri" or scope["status"] != "validated"
+                or not re.fullmatch("[A-Za-z0-9_-]{1,40}", code) or not _digest_ok(scope["sha256"])
+                or scope["url"] != IODA_BASE + "/entities/query?entityType=region&relatedTo=country%2FUS&search=Missouri"):
+            return False
+        first, end = windows[-1][0], windows[0][1]
+        for name in SIGNALS:
+            row = dict(sources["ioda_" + name])
+            if (row.pop("window_receipt_sha256") != _checksum(row) or row["mode"] != report["mode"]
+                    or row["status"] != "comparison_available" or row["region_code"] != code
+                    or "ioda_" + name in report["coverage_gaps"]
+                    or row["datasource"] != name or row["url"] != _signal_url(code, name, first, end)
+                    or not _digest_ok(row["sha256"])):
+                return False
+            step, native = row["step_sec"], row["native_step_sec"]
+            if (type(step) is not int or type(native) is not int or not 60 <= native <= step <= 1800
+                    or step % native or WINDOW_SEC % step or (end-first)//step > MAX_POINTS):
+                return False
+            values = [None] * ((end - first) // step)
+            sections = [row["recent_window"], *row["historical_windows"]]
+            if len(sections) != len(windows):
+                return False
+            for (a, b), part in zip(windows, sections):
+                if len(part["samples"]) != WINDOW_SEC // step:
+                    return False
+                for stamp, (when, value) in zip(range(a, b, step), part["samples"]):
+                    if (when != utc_str(stamp) or type(value) not in (int, float)
+                            or not math.isfinite(value) or value < 0):
+                        return False
+                    values[(stamp - first) // step] = value
+            replay = summarize_ioda((first, end, step, native, values), windows)
+            if any(row[key] != value for key, value in replay.items()):
+                return False
+            attempts = row["recovery_attempts"]
+            allowed = {_signal_url(code, name, a, b) for a, b in windows}
+            if (len(attempts) != row["initial_missing_windows"] or len(attempts) > MAX_WINDOW_REPAIRS
+                    or len({attempt["url"] for attempt in attempts}) != len(attempts)
+                    or any(attempt["url"] not in allowed or attempt["status"] != "recovered"
+                           or not _digest_ok(attempt["sha256"]) for attempt in attempts)):
+                return False
+        return True
+    except (KeyError, TypeError, ValueError, AttributeError, ArithmeticError, IndexError):
+        return False
 
 
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
-        raise ValueError("Radar redirect rejected")
+        raise ValueError("public feed redirect rejected")
 
 
 def fetch_radar(url, token=None):
@@ -490,11 +704,29 @@ def national_alert_context(now, fetch):
 
 def collect(now, fetch=fetch_json, *, radar_fetch=fetch_radar, radar_token=None, allow_csv=True):
     sources = {}
+    mode = "live" if fetch is fetch_json and radar_fetch is fetch_radar else "fixture"
+    # A denied/rate-limited origin is suspended for the rest of this pass.
+    denied = set()
+
+    def origin_fetch(url, *, timeout=20):
+        host = urlparse(url).hostname
+        if host in denied:
+            raise PermissionError("collection paused for this origin")
+        try:
+            payload, digest = fetch(url, timeout=timeout) if fetch is fetch_json else fetch(url)
+            if not _digest_ok(digest):
+                raise ValueError("missing transport receipt")
+            return payload, digest
+        except HTTPError as exc:
+            if exc.code in (401, 403, 429):
+                denied.add(host)
+            raise
+
     try:
         metadata_digests = {}
 
         def metadata_get(url):
-            payload, digest = fetch(url)
+            payload, digest = origin_fetch(url)
             metadata_digests[url] = digest
             return payload
 
@@ -502,28 +734,19 @@ def collect(now, fetch=fetch_json, *, radar_fetch=fetch_radar, radar_token=None,
         sources["ioda_scope"] = {"status": "validated", "region": "Missouri", "region_code": code,
                                  "url": metadata_url, "sha256": metadata_digests[metadata_url]}
         windows = target_windows(now)
-        for datasource in ("bgp", "ping-slash24"):
-            url = IODA_BASE + "/signals/raw/region/" + code + "?" + urlencode({
-                "from": windows[-1][0], "until": windows[0][1], "datasource": datasource,
-                "maxPoints": MAX_POINTS,
-            })
-            try:
-                payload, digest = fetch(url)
-                series = extract_ioda_series(payload, code, datasource)
-                report = summarize_ioda(series, windows)
-                sources["ioda_" + datasource] = {"url": url, "sha256": digest, "datasource": datasource,
-                                                "region_code": code, **report}
-            except Exception as exc:
-                sources["ioda_" + datasource] = {"status": "unavailable", "url": url,
-                                                "error": f"{type(exc).__name__}: {str(exc)[:240]}"}
+        for datasource in SIGNALS:
+            sources["ioda_" + datasource] = _signal_report(code, datasource, windows, origin_fetch, mode)
     except Exception as exc:
-        sources["ioda_scope"] = {"status": "unavailable", "error": f"{type(exc).__name__}: {str(exc)[:240]}"}
-        for datasource in ("bgp", "ping-slash24"):
-            sources["ioda_" + datasource] = {"status": "unavailable", "error": "regional metadata not established"}
-    sources["atlas_ozarks"] = atlas_summary(OZARKS_BOX, fetch)
-    check_local_sample(sources["atlas_ozarks"], fetch)
-    sources["atlas_missouri_rect"] = atlas_summary(MISSOURI_BOX, fetch)
-    context = atlas_summary(OZARKS_CONTEXT, fetch)
+        sources["ioda_scope"] = {"status": "unavailable", "error_type": type(exc).__name__}
+        if isinstance(exc, HTTPError):
+            sources["ioda_scope"]["http_status"] = exc.code
+        for datasource in SIGNALS:
+            sources["ioda_" + datasource] = {"status": "unavailable", "recovery_attempts": [],
+                                            "error": "regional metadata not established"}
+    sources["atlas_ozarks"] = atlas_summary(OZARKS_BOX, origin_fetch)
+    check_local_sample(sources["atlas_ozarks"], origin_fetch)
+    sources["atlas_missouri_rect"] = atlas_summary(MISSOURI_BOX, origin_fetch)
+    context = atlas_summary(OZARKS_CONTEXT, origin_fetch)
     context["limits"] += " Wider cross-border Ozarks and surrounding areas only. Overlaps both rectangles and cannot replace the local sample."
     sources["atlas_ozarks_regional_context"] = context
     try:
@@ -540,11 +763,11 @@ def collect(now, fetch=fetch_json, *, radar_fetch=fetch_radar, radar_token=None,
                                                "limits": "Cloudflare service health, not an Internet connectivity observation for Missouri."}
     except Exception as exc:
         sources["cloudflare_service_status"] = {"status": "unavailable", "url": CF_STATUS,
-                                               "error": f"{type(exc).__name__}: {str(exc)[:240]}"}
+                                               "error_type": type(exc).__name__}
     radar = radar_summary(now, radar_fetch, radar_token, allow_csv=allow_csv)
     sources["cloudflare_radar_outages"] = radar
     radar_ok = radar["api_status"] == "retrieved" and radar.get("api_rows", 100) < 100
-    national = (national_alert_context(now, fetch) if not radar_ok
+    national = (national_alert_context(now, origin_fetch) if not radar_ok
                 else {"status": "not_requested_radar_available"})
     local_count = sources["atlas_ozarks"].get("sample_size")
     gaps = [name for name, source in sources.items() if source["status"] in ("unavailable", "incomplete", "incomplete_baseline", "retrieved_sparse_sample", "not_queried_auth_required")]
@@ -554,6 +777,7 @@ def collect(now, fetch=fetch_json, *, radar_fetch=fetch_radar, radar_token=None,
     atlas_current = any(sources[k]["status"] == "retrieved_sample" for k in ("atlas_ozarks", "atlas_missouri_rect"))
     return {"schema": "watch-dawg-regional-internet-evidence/1", "retrieved_at_utc": now.isoformat(),
             "national_alert_context": national,
+            "mode": mode,
             "local_coverage": {"required": MIN_PROBES, "observed": local_count,
                                "shortfall": max(0, MIN_PROBES - local_count) if local_count is not None else None,
                                "threshold_met": sources["atlas_ozarks"]["status"] == "retrieved_sample"},
@@ -569,17 +793,22 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     # Optional dedicated Radar Read token. Do not repeat known denied CSV requests on Actions.
-    from scripts.county_internet_context import collect as collect_counties
     now = datetime.now(timezone.utc)
     hosted = os.environ.get("GITHUB_ACTIONS") == "true"
     receipt = collect(now, radar_token=os.environ.pop("CLOUDFLARE_RADAR_TOKEN", None),
                       allow_csv=not hosted)
     # Independent delayed context only. Never combine with the public probe sample.
-    receipt["county_test_context"] = collect_counties(now)
+    try:
+        from scripts.county_internet_context import collect as collect_counties
+        receipt["county_test_context"] = collect_counties(now)
+    except Exception as exc:
+        receipt["county_test_context"] = {"status": "unavailable", "error_type": type(exc).__name__}
+        receipt["coverage_gaps"].append("county_test_context")
+        receipt["status"] = "retrieved_with_coverage_gaps"
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(receipt, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     print("REGIONAL_INTERNET_EVIDENCE " + json.dumps({k: receipt[k] for k in ("schema", "retrieved_at_utc", "status", "historical_baseline_available", "independent_regional_probe_sample_available", "coverage_gaps")}, sort_keys=True))
-    return 0 if receipt["historical_baseline_available"] and receipt["independent_regional_probe_sample_available"] else 1
+    return 0 if validate_comparison(receipt, datetime.now(timezone.utc)) and receipt["independent_regional_probe_sample_available"] else 1
 
 
 if __name__ == "__main__":

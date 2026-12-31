@@ -2,7 +2,7 @@ import importlib.util
 import hashlib
 import json
 from urllib.error import HTTPError
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -206,6 +206,191 @@ class RegionalInternetTests(unittest.TestCase):
         self.assertFalse(result["local_coverage"]["threshold_met"])
         self.assertIn("atlas_ozarks", result["coverage_gaps"])
         self.assertIsNone(local["disconnected_sample_percent"])
+
+
+class IodaRecoveryTests(unittest.TestCase):
+    """Model the incomplete 12-of-24 current and day-1 BGP windows in run 52767890397/9."""
+
+    def exercise(self, *, gaps=(0, 1), repair="valid", primary="valid", supplement="valid"):
+        windows = regional.target_windows(NOW)
+        self.calls = []
+
+        def fetch(url):
+            if "/entities/query" in url:
+                return {"data": [{"name": "Missouri", "type": "region", "code": "4426",
+                                  "country": "US"}]}, HASH
+            if "signals/raw" in url:
+                query = parse_qs(urlparse(url).query)
+                first, end = int(query["from"][0]), int(query["until"][0])
+                signal = query["datasource"][0]
+                self.calls.append((signal, first, end))
+                if signal != "bgp":
+                    return series_payload(first, end, data_source=signal), HASH
+                targeted = end - first == regional.WINDOW_SEC
+                action = repair if targeted else primary
+                if first < windows[-1][0]:
+                    action = supplement
+                if type(action) is int and (targeted or len(self.calls) == 1):
+                    raise HTTPError(url, action, "sensitive detail", {}, None)
+                step = 600 if action == "wrong_cadence" else 300
+                doc = series_payload(first, end, step)
+                row = doc["data"][0]["series"]["bgp"]
+                if action == "stale":
+                    row["from"] -= 86400
+                    row["until"] -= 86400
+                if action == "wrong_scope":
+                    doc["data"][0]["metadataEntity"]["code"] = "1234"
+                if action == "duplicate":
+                    doc["data"].append(doc["data"][0])
+                if action == "mismatch":
+                    row["values"][-1] = 9876
+                if action == "partial":
+                    row["values"][0] = None
+                if not targeted:
+                    for index in gaps:
+                        offset = (windows[index][0] - first) // step
+                        row["values"][offset:offset + 12] = [None] * 12
+                return doc, "f"*64 if targeted else HASH
+            if "status__in=" in url:
+                return combined(12, 1), HASH
+            if regional.ATLAS in url:
+                name = parse_qs(urlparse(url).query)["status_name"][0]
+                return {"count": 12 if name == "Connected" else 1,
+                        "results": [{"status": {"name": name}}]}, HASH
+            if url == regional.CF_STATUS:
+                return {"status": {"indicator": "none"}, "page": {}, "incidents": []}, HASH
+            if "/outages/alerts" in url:
+                # A denied origin must stay blocked even for context.
+                self.calls.append(("alerts", None, None))
+                return {"data": []}, HASH
+            self.fail("unknown endpoint")
+
+        report = regional.collect(NOW, fetch, allow_csv=False)
+        return json.loads(json.dumps(report, sort_keys=True))
+
+    def test_repair_only_incomplete_windows_and_replay(self):
+        report = self.exercise()
+        source = report["sources"]["ioda_bgp"]
+        self.assertEqual(source["initial_missing_windows"], 2)
+        self.assertEqual(source["missing_windows"], 0)
+        self.assertEqual(self.calls[1:3], [("bgp", *item) for item in regional.target_windows(NOW)[:2]])
+        self.assertEqual(source["recent_change_percent"], -15)
+        for attempt in source["recovery_attempts"]:
+            self.assertEqual(attempt["missing_before"], 12)
+            self.assertEqual(attempt["status"], "recovered")
+            self.assertEqual(attempt["sha256"], "f"*64)
+        self.assertTrue(regional.validate_comparison(report, NOW, allow_fixture=True))
+        self.assertFalse(regional.validate_comparison(report, NOW))
+        self.assertFalse(regional.validate_comparison(report, NOW + timedelta(hours=1), allow_fixture=True))
+        self.assertFalse(regional.validate_comparison(report, NOW - timedelta(seconds=1), allow_fixture=True))
+
+    def test_relabelled_fixture_cannot_pass_live_replay(self):
+        report = self.exercise()
+        report["mode"] = "live"
+        self.assertFalse(regional.validate_comparison(report, NOW))
+
+    def test_never_mask_history_gaps_or_splice_incompatible_samples(self):
+        for mode in ("partial", "mismatch", "stale", "wrong_scope", "duplicate", "wrong_cadence"):
+            with self.subTest(mode=mode):
+                report = self.exercise(gaps=(2,), repair=mode)
+                source = report["sources"]["ioda_bgp"]
+                self.assertEqual(source["missing_windows"], 1)
+                self.assertEqual(source["status"], "incomplete_baseline")
+                self.assertEqual(source["historical_windows"][1]["valid_samples"], 12)
+                self.assertIsNone(source["recent_change_percent"])
+                self.assertFalse(report["historical_baseline_available"])
+                self.assertIn("ioda_bgp", report["coverage_gaps"])
+                self.assertFalse(regional.validate_comparison(report, NOW, allow_fixture=True))
+
+    def test_supplement_uses_prior_day_without_claiming_original_recovery(self):
+        report = self.exercise(gaps=(2,), repair="partial")
+        source = report["sources"]["ioda_bgp"]
+        supplement = source["supplementary_comparison"]
+        windows = regional.target_windows(NOW)
+        self.assertEqual(self.calls[2], ("bgp", windows[-1][0]-86400, windows[-1][1]-86400))
+        self.assertEqual(supplement["excluded_from_utc"], regional.utc_str(windows[2][0]))
+        self.assertEqual(supplement["status"], "supplemental_only")
+        self.assertEqual(supplement["recent_change_percent"], -15)
+        self.assertEqual(len(supplement["historical_window_medians"]), 6)
+        self.assertEqual(len(supplement["samples"]), 24)
+        self.assertEqual(supplement["sha256"], "f"*64)
+        self.assertFalse(report["historical_baseline_available"])
+        self.assertIn("ioda_bgp", report["coverage_gaps"])
+        self.assertIsNone(source["recent_change_percent"])
+        self.assertFalse(regional.validate_comparison(report, NOW, allow_fixture=True))
+
+    def test_no_supplement_for_missing_recent_multiple_or_conflicting_windows(self):
+        for gaps, repair in (((0,), "partial"), ((2, 3), "partial"), ((2,), "mismatch"), ((3,), 403)):
+            source = self.exercise(gaps=gaps, repair=repair)["sources"]["ioda_bgp"]
+            self.assertNotIn("supplementary_comparison", source)
+            self.assertEqual(source["status"], "incomplete_baseline")
+
+    def test_reject_noncomparable_supplement_and_never_seek_another(self):
+        for mode in ("stale", "wrong_cadence", "wrong_scope", "partial", 403, 429):
+            with self.subTest(mode=mode):
+                source = self.exercise(gaps=(1,), repair="partial", supplement=mode)["sources"]["ioda_bgp"]
+                supplement = source["supplementary_comparison"]
+                self.assertEqual(sum(name == "bgp" for name, *_ in self.calls), 3)
+                self.assertNotIn("recent_change_percent", supplement)
+                self.assertNotIn("sensitive detail", json.dumps(supplement))
+                self.assertEqual(source["status"], "incomplete_baseline")
+
+    def test_targeted_budget_exhaustion(self):
+        report = self.exercise(gaps=range(7))
+        source = report["sources"]["ioda_bgp"]
+        self.assertEqual(len(source["recovery_attempts"]), regional.MAX_WINDOW_REPAIRS)
+        self.assertEqual(source["missing_windows"], 7-regional.MAX_WINDOW_REPAIRS)
+        self.assertFalse(report["historical_baseline_available"])
+
+    def test_denial_or_rate_limit_halts_ioda_and_allows_independent_probes(self):
+        for code in (401,403,429):
+            for field in ("primary", "repair"):
+                with self.subTest(code=code, field=field):
+                    report = self.exercise(**{field: code})
+                    self.assertEqual(len(self.calls), 1 if field == "primary" else 2)
+                    self.assertTrue(report["independent_regional_probe_sample_available"])
+                    self.assertFalse(report["historical_baseline_available"])
+                    self.assertNotIn("sensitive detail", json.dumps(report))
+
+    def test_500_retry_under_budget(self):
+        with patch.object(regional.time, "sleep") as sleep:
+            report = self.exercise(gaps=(), primary=500)
+        self.assertTrue(regional.validate_comparison(report, NOW, allow_fixture=True))
+        attempts = report["sources"]["ioda_bgp"]["transport_attempts"]
+        self.assertEqual([a["status"] for a in attempts], ["failed", "retrieved"])
+        sleep.assert_called_once_with(1)
+
+    def test_replay_rejects_deleted_receipt_bad_clock_and_duplicate_bins(self):
+        for field in ("sha256", "recent_change_percent", "recent_window", "recovery_attempts"):
+            with self.subTest(field=field):
+                report = self.exercise()
+                row = report["sources"]["ioda_bgp"]
+                if field == "recent_window":
+                    samples = row[field]["samples"]
+                    samples[1] = samples[0]
+                elif field == "recovery_attempts":
+                    row[field][0]["sha256"] = None
+                else:
+                    row[field] = None
+                del row["window_receipt_sha256"]
+                row["window_receipt_sha256"] = regional._checksum(row)
+                self.assertFalse(regional.validate_comparison(report, NOW, allow_fixture=True))
+
+    def test_malformed_primary_does_not_trigger_unbounded_requery(self):
+        for mode in ("stale", "wrong_scope", "duplicate"):
+            report = self.exercise(primary=mode)
+            self.assertEqual(sum(key == "bgp" for key, _, _ in self.calls), 1)
+            self.assertFalse(report["historical_baseline_available"])
+            self.assertFalse(regional.validate_comparison(report, NOW, allow_fixture=True))
+
+    def test_one_missing_bin_is_never_comparison_valid(self):
+        windows = regional.target_windows(NOW)
+        doc = series_payload(windows[-1][0], windows[0][1])
+        doc["data"][0]["series"]["bgp"]["values"][-1] = None
+        result = regional.summarize_ioda(regional.extract_ioda_series(doc, "4426", "bgp"), windows)
+        self.assertEqual(result["missing_windows"], 1)
+        self.assertIsNone(result["recent_change_percent"])
+        self.assertFalse(result["recent_window"]["comparison_valid"])
 
 
 class RadarOutagesTests(unittest.TestCase):

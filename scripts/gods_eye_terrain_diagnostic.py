@@ -6,12 +6,14 @@ overlap, nodata, and unit checks and their raster cells are actually read.
 """
 from __future__ import annotations
 
+import argparse
 import datetime as dt
 import errno
 import hashlib
 import json
 import math
 import os
+import re
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -22,6 +24,16 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 API = "https://tnmaccess.nationalmap.gov/api/v1/products"
 INDEX = "https://index.nationalmap.gov/arcgis/rest/services/3DEPElevationIndex/MapServer/1/query"
 MAX_INDEX_BYTES = 8192
+GATEWAYS = (500, 502, 503, 504)
+CATALOG_BUDGET = 60
+ROCKY = ("https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/1m/Projects/"
+         "MO_Southwest_2021_D21/0_file_download_links.txt")
+TILE_PREFIX = ("https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1m/Projects/"
+               "MO_Southwest_2021_D21/TIFF/")
+# Pin the reviewed public product list, not the HTTP response's line endings/order.
+# A new edition requires independent inspection; a prefix or subset cannot pass.
+MANIFEST_SHA256 = "84220bf64daf9c80d6fb82ea4ee175fa6deb0ff640c2e527792e45f7b14dccf1"
+MAX_MANIFEST = 65_536
 ROI = (-94.0, 36.4, -92.5, 37.5)  # broad public Ozarks region only
 MAX_PRODUCTS = 20
 GRID_LIMIT = MAX_PRODUCTS // 4
@@ -132,7 +144,7 @@ def _grid_catalog(read_grid):
             page.update(status="unavailable", error_type=type(exc).__name__)
             if isinstance(exc, HTTPError):
                 page["http_status"] = exc.code
-                stop = exc.code not in (502, 503, 504) or bool(exc.headers and exc.headers.get("Retry-After"))
+                stop = exc.code not in GATEWAYS or bool(exc.headers and exc.headers.get("Retry-After"))
         page["retrieved_at"] = dt.datetime.now(dt.timezone.utc).isoformat()
     return {"status": "retrieved" if received == 4 else "partial" if received else "unavailable",
             "pages": pages, "unique_products": len(seen) if received else None,
@@ -189,35 +201,98 @@ def _read(url: str, limit: int, timeout: int = 30) -> bytes:
     return raw
 
 
-def _json(url: str) -> dict:
-    value = json.loads(_read(url, 4_000_000))
-    if not isinstance(value, dict):
-        raise ValueError("USGS response is not an object")
-    return value
+def _catalog_bytes(url, timeout):
+    if url not in (catalog_url(), catalog_url(1), ROCKY):
+        raise ValueError("unapproved catalog")
+    cap = MAX_MANIFEST if url == ROCKY else 4_000_000
+    req = Request(url, headers={"User-Agent": "Watch-Dawg public 3DEP evidence research"})
+    with build_opener(_NoRedirect).open(req, timeout=timeout) as response:
+        if response.status != 200 or response.geturl() != url:
+            raise ValueError("unexpected catalog response")
+        length = response.headers.get("Content-Length")
+        if length and int(length) > cap:
+            raise ValueError("oversize catalog")
+        raw = response.read(cap + 1)
+        if not 0 < len(raw) <= cap or length and len(raw) != int(length):
+            raise ValueError("invalid catalog length")
+        return raw
 
 
-def _catalog_with_retry(url, fetch_json, attempts):
-    """Retry only bounded transient read-only catalog transport failures."""
+class InvalidEnvelope(ValueError):
+    """Valid transport with invalid payload. Never echo any upstream body."""
+
+
+class ProviderDenied(ValueError):
+    """Provider embedded an authorization or rate-limit denial in a 200 response."""
+
+
+def _unique(pairs):
+    parsed = dict(pairs)
+    if len(parsed) != len(pairs):
+        raise InvalidEnvelope("duplicate keys")
+    return parsed
+
+
+def _catalog_with_retry(url, fetch_json, attempts, deadline=None):
+    """Retry transient failures within the budget, leaving time for RockyWeb."""
+    deadline = deadline or time.monotonic() + CATALOG_BUDGET
     for attempt in range(1, 4):
-        # On repeated gateway failures, reduce only page size, never spatial bounds
-        # or product filters. Do not alter a rate-limited query.
         if attempt == 3 and url == catalog_url() and all(
-                a.get("http_status") in (502, 503, 504) or a.get("error_type") == "TimeoutError" for a in attempts):
+                a.get("http_status") in GATEWAYS or a.get("error_type") == "TimeoutError" for a in attempts):
             url = catalog_url(1)
         receipt = {"attempt": attempt, "url": url, "started_at": dt.datetime.now(dt.timezone.utc).isoformat()}
         attempts.append(receipt)
         try:
-            payload = fetch_json(url)
+            left = deadline - time.monotonic() - 12
+            if left < 1:
+                raise TimeoutError("primary budget exhausted")
+            if fetch_json is None:
+                raw = _catalog_bytes(url, min(14, left))
+                receipt.update(http_status=200, bytes=len(raw), raw_sha256=hashlib.sha256(raw).hexdigest())
+                payload = json.loads(raw, object_pairs_hook=_unique)
+            else:
+                payload = fetch_json(url)
+            if time.monotonic() > deadline - 12:
+                raise TimeoutError("late primary catalog")
+            if isinstance(payload, dict):
+                errors = payload.get("errors")
+                details = [payload, payload.get("error")] + (errors if isinstance(errors, list) else [errors])
+                for detail in details:
+                    if isinstance(detail, dict):
+                        for field in ("code", "status", "statusCode"):
+                            code = str(detail.get(field))
+                            if code in ("401", "403", "429"):
+                                receipt["provider_status"] = int(code)
+                                raise ProviderDenied("provider access denied")
+                            if code in ("500", "502", "503", "504"):
+                                receipt["provider_status"] = int(code)
+                if "provider_status" in receipt:
+                    raise InvalidEnvelope("provider error")
+            if not isinstance(payload, dict) or "error" in payload or payload.get("errors"):
+                raise InvalidEnvelope("error response")
+            items = payload.get("items")
+            limit = 1 if url == catalog_url(1) else MAX_PRODUCTS
+            if not isinstance(items, list) or len(items) > limit or any(
+                    not isinstance(item, dict) or not item for item in items):
+                raise InvalidEnvelope("invalid product list")
+            if "total" in payload and (type(payload["total"]) is not int or
+                                       payload["total"] < len(items) or
+                                       len(items) != min(payload["total"], limit)):
+                raise InvalidEnvelope("inconsistent result size")
         except Exception as exc:
-            receipt.update(status="failed", error_type=type(exc).__name__, finished_at=dt.datetime.now(dt.timezone.utc).isoformat())
+            receipt.update(status="failed", error_type=type(exc).__name__,
+                           finished_at=dt.datetime.now(dt.timezone.utc).isoformat())
             if isinstance(exc, HTTPError):
                 receipt["http_status"] = exc.code
-                transient = exc.code in {429, 502, 503, 504}
-            elif isinstance(exc, URLError):
-                why = exc.reason
-                transient = isinstance(why, TimeoutError) or (isinstance(why, OSError) and why.errno in {errno.ENETUNREACH, errno.ETIMEDOUT, errno.ECONNRESET, errno.EHOSTUNREACH})
+                transient = exc.code in (429, *GATEWAYS)
             else:
-                transient = isinstance(exc, TimeoutError)
+                why = exc.reason if isinstance(exc, URLError) else exc
+                transient = isinstance(why, TimeoutError) or (isinstance(why, OSError) and
+                            why.errno in {errno.ENETUNREACH, errno.ETIMEDOUT, errno.ECONNRESET, errno.EHOSTUNREACH})
+            if receipt.get("provider_status") in GATEWAYS:
+                transient = True
+            if isinstance(exc, InvalidEnvelope):
+                receipt["validation_error"] = str(exc)
             delay = attempt
             if isinstance(exc, HTTPError) and exc.headers and exc.headers.get("Retry-After"):
                 try:
@@ -227,9 +302,10 @@ def _catalog_with_retry(url, fetch_json, attempts):
                     delay = max(delay, requested)
                 except (TypeError, ValueError):
                     transient = False
-            receipt["retried"] = bool(transient and attempt < 3)
+            receipt["retried"] = bool(transient and attempt < 3 and time.monotonic() + delay + 13 < deadline)
             if not receipt["retried"]:
                 raise
+            receipt["retry_delay_seconds"] = delay
             time.sleep(delay)
         else:
             receipt.update(status="retrieved", finished_at=dt.datetime.now(dt.timezone.utc).isoformat())
@@ -504,74 +580,232 @@ def _archive_compare(read, compare) -> dict:
     return result
 
 
-def collect(fetch_json=_json, read=_read, compare=_compare_bytes, read_index=_read_index, read_grid=None) -> dict:
-    url = catalog_url()
+def _manifest(raw):
+    """Validate the full USGS staged catalog before selecting a regional sample."""
+    if not isinstance(raw, bytes) or not 0 < len(raw) <= MAX_MANIFEST:
+        raise InvalidEnvelope("invalid manifest size")
+    links = sorted(raw.decode("ascii").splitlines())
+    digest = hashlib.sha256("\n".join(links).encode()).hexdigest()
+    if len(links) != 157 or len(set(links)) != 157 or digest != MANIFEST_SHA256:
+        raise InvalidEnvelope("changed or incomplete official project manifest")
+    # Public USGS 3DEP 10 km UTM zone 15 tiles. Use an interior subset whose
+    # easting 440–480 km and northing 4040–4110 km fall entirely inside ROI.
+    # The project extends outside the search box. Never count the entire listing.
+    tiles = []
+    for link in links:
+        if not link.startswith(TILE_PREFIX):
+            raise InvalidEnvelope("unapproved tile origin")
+        name = link[len(TILE_PREFIX):]
+        match = re.fullmatch(r"USGS_1M_15_x([0-9]{2})y([0-9]{3})_MO_Southwest_2021_D21\.tif", name)
+        if not match:
+            raise InvalidEnvelope("wrong project, product or resolution")
+        x, y = map(int, match.groups())
+        if 44 <= x <= 47 and 405 <= y <= 410:
+            tiles.append(name)
+    if len(tiles) < MAX_PRODUCTS:
+        raise InvalidEnvelope("missing regional tile sample")
+    return tiles[:MAX_PRODUCTS]
+
+
+def _primary_sample(items):
+    """Verify product identity, metadata dates, and actual geographic overlap."""
     rows = []
-    returned = None
+    ids = set()
+    links = set()
+    for item in items:
+        date = _date(item)
+        sid, url = item.get("sourceId"), item.get("downloadURL")
+        bounds = item.get("boundingBox")
+        if (not date or date[0] > dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=1)
+                or not isinstance(sid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", sid)
+                or sid in ids or not isinstance(url, str) or url in links
+                or item.get("format") != "GeoTIFF" or not isinstance(bounds, dict)
+                or not re.fullmatch(r"https://prd-tnm\.s3\.amazonaws\.com/StagedProducts/Elevation/1m/"
+                                    r"Projects/([A-Za-z0-9_-]+)/TIFF/USGS_1M_15_x[0-9]{2}y[0-9]{3}_\1\.tif", url)):
+            raise InvalidEnvelope("invalid primary product")
+        ids.add(sid)
+        links.add(url)
+        box = {key: bounds.get(key) for key in ("minX", "minY", "maxX", "maxY")}
+        w, s, e, n = box.values()
+        if not all(type(v) in (float, int) and math.isfinite(v) for v in box.values()) or not (
+                -180 <= w < e <= 180 and -90 <= s < n <= 90):
+            raise InvalidEnvelope("invalid product bounds")
+        if e > ROI[0] and n > ROI[1] and w < ROI[2] and s < ROI[3]:
+            rows.append({"sourceId": sid, "downloadURL": url, "boundingBox": box,
+                         "format": "GeoTIFF", date[1]: date[0].isoformat()})
+    return rows
+
+
+def _sample_hash(report):
+    fields = ("catalog_route", "catalog_status", "catalog_url", "catalog_attempts",
+              "catalog_fallback", "catalog_products", "broad_region", "retrieved_at", "mode",
+              "returned_products", "verified_products", "catalog_max_products")
+    return hashlib.sha256(json.dumps({k: report[k] for k in fields}, sort_keys=True,
+                                    allow_nan=False, separators=(",", ":")).encode()).hexdigest()
+
+
+def replay_catalog(report):
+    """Replay bounded metadata and its digest. Does not establish current coverage."""
+    try:
+        if (report["catalog_verified"] is not True or report["coverage_complete"] is not False
+                or tuple(report["broad_region"]) != ROI or _sample_hash(report) != report["catalog_sha256"]):
+            return False
+        rows = report["catalog_products"]
+        if (report["mode"] not in ("fixture", "canary", "live") or
+                not 0 < len(rows) == report["verified_products"] <= MAX_PRODUCTS or
+                report["catalog_max_products"] not in (1, MAX_PRODUCTS)):
+            return False
+        if report["mode"] in ("live", "canary") and (
+                (report["mode"] == "canary") != (report["catalog_status"] == "disabled_canary")
+                or (report["mode"] == "live" and not 1 <= len(report["catalog_attempts"]) <= 3)):
+            return False
+        if report["catalog_route"] == "primary":
+            attempt = report["catalog_attempts"][-1]
+            return ((report["mode"] == "fixture" or
+                     (attempt["http_status"] == 200 and re.fullmatch("[0-9a-f]{64}", attempt["raw_sha256"])))
+                    and report["catalog_status"] == "retrieved"
+                    and attempt["status"] == "retrieved"
+                    and attempt["url"] == report["catalog_url"] == catalog_url(report["catalog_max_products"])
+                    and len(rows) <= report["returned_products"] <= report["catalog_max_products"] <= MAX_PRODUCTS
+                    and _primary_sample(rows) == rows)
+        if report["catalog_route"] == "alternate":
+            fb = report["catalog_fallback"]
+            # Only approved project identifiers are retained. Reconstruct and
+            # verify the entire pinned listing without a fresh network request.
+            raw = "".join(TILE_PREFIX + name for name in fb["listing"]).encode()
+            return (report["catalog_status"] in ("unavailable", "disabled_canary", "unverified")
+                    and fb["status"] == "verified_sample" and fb["url"] == ROCKY
+                    and fb["bytes"] == len(raw) and fb["sha256"] == hashlib.sha256(raw).hexdigest()
+                    and _manifest(raw) == rows)
+    except (KeyError, TypeError, AttributeError, IndexError, OverflowError, ValueError):
+        return False
+    return False
+
+
+def _alternate(reader, deadline):
+    fb = {"status": "unavailable", "url": ROCKY, "started_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+          "scope": "MO_Southwest_2021_D21, USGS 1 m GeoTIFF product listing only. Same USGS lineage."}
+    products = []
+    try:
+        left = deadline - time.monotonic()
+        if left < 1:
+            raise TimeoutError("alternate budget exhausted")
+        raw = reader(ROCKY, min(12, left))
+        if time.monotonic() > deadline:
+            raise TimeoutError("late alternate")
+        fb.update(sha256=hashlib.sha256(raw).hexdigest(), bytes=len(raw), http_status=200)
+        products = _manifest(raw)
+        fb.update(status="verified_sample", listing=[line[len(TILE_PREFIX):]
+                  for line in raw.decode("ascii").splitlines(keepends=True)], returned_products=len(products),
+                  normalized_sha256=MANIFEST_SHA256, project_year=2021)
+    except Exception as exc:
+        fb["error_type"] = type(exc).__name__
+        if isinstance(exc, HTTPError):
+            fb["http_status"] = exc.code
+    fb["retrieved_at"] = dt.datetime.now(dt.timezone.utc).isoformat()
+    return fb, products
+
+
+def collect(fetch_json=None, read=_read, compare=_compare_bytes, read_index=_read_index, read_grid=None,
+            *, catalog_only=False, disable_primary=False, read_alternate=None) -> dict:
+    deadline = time.monotonic() + CATALOG_BUDGET
+    fixture = (fetch_json is not None or read_alternate is not None or
+               read is not _read or compare is not _compare_bytes or
+               read_index is not _read_index or (read_grid is not None and read_grid is not _read_grid))
+    if fetch_json is None and read_alternate is None:
+        read_alternate = _catalog_bytes
+    rows, products, attempts = [], [], []
+    returned = catalog_error = None
     fallback = {"status": "not_queried"}
     grid = {"status": "not_queried", "pages": [], "unique_products": None}
-    catalog_status = "unavailable"
-    catalog_error = None
-    catalog_attempts = []
-    try:
-        payload = _catalog_with_retry(url, fetch_json, catalog_attempts)
-        rows = candidates(payload)
-        if "error" in payload or any(not isinstance(item, dict) or not item for item in payload["items"]):
-            raise ValueError("invalid USGS catalog response")
-        if catalog_attempts[-1]["url"] == catalog_url(1) and len(payload["items"]) > 1:
-            raise ValueError("reduced catalog request exceeded its one-record bound")
-        returned = len(payload.get("items", []))
-        catalog_status = "retrieved"
-    except Exception as exc:
-        catalog_error = f"{type(exc).__name__}: {exc}"[:400]
-        if ((isinstance(exc, HTTPError) and exc.code in (502, 503, 504))
-                or isinstance(exc, TimeoutError)
-                or (isinstance(exc, URLError) and isinstance(exc.reason, TimeoutError))):
-            if (read_grid is not None and len(catalog_attempts) == 3
-                    and all(a.get("http_status") in (502, 503, 504) or a.get("error_type") == "TimeoutError"
-                            for a in catalog_attempts)
-                    and not (isinstance(exc, HTTPError) and exc.headers and exc.headers.get("Retry-After"))):
-                grid = _grid_catalog(read_grid)
-            if grid["status"] != "retrieved":
-                fallback = _availability(read_index)
-    url = catalog_attempts[-1]["url"]
-    # The current catalog does not establish historical survey dating. Always
-    # attempt the bounded fixed archive, even when catalog access fails or only
-    # one direct raster is eligible. The historical versions are documented by
-    # USGS and share one fixed regional public tile.
-    archive = _archive_compare(read, compare)
+    primary = "disabled_canary" if disable_primary else "unavailable"
+    route = "none"
+    eligible = disable_primary
+    gateway = False
+    if not disable_primary:
+        try:
+            payload = _catalog_with_retry(catalog_url(), fetch_json, attempts, deadline)
+            returned = len(payload["items"])
+            primary = "unverified"
+            sample = _primary_sample(payload["items"])
+            if not sample:
+                raise InvalidEnvelope("no verified in-region products")
+            authorized = {row["sourceId"] for row in sample}
+            rows = candidates({"items": [x for x in payload["items"] if x["sourceId"] in authorized]})
+            primary, route, products = "retrieved", "primary", sample
+        except Exception as exc:
+            # Keep a valid transport receipt separate from a failed metadata check.
+            if primary == "unverified":
+                attempts[-1]["validation"] = "unverified"
+                if isinstance(exc, InvalidEnvelope):
+                    attempts[-1]["validation_error"] = str(exc)
+            catalog_error = type(exc).__name__
+            if isinstance(exc, HTTPError):
+                gateway = exc.code in GATEWAYS and not (exc.headers and exc.headers.get("Retry-After"))
+                eligible = gateway
+            else:
+                why = exc.reason if isinstance(exc, URLError) else exc
+                gateway = isinstance(why, TimeoutError)
+                eligible = gateway or isinstance(why, (InvalidEnvelope, json.JSONDecodeError, UnicodeDecodeError)) or (
+                    isinstance(why, OSError) and why.errno in {errno.ENETUNREACH, errno.ETIMEDOUT,
+                                                             errno.ECONNRESET, errno.EHOSTUNREACH})
+    if eligible and read_alternate is not None:
+        fallback, products = _alternate(read_alternate, deadline)
+        if products:
+            route = "alternate"
+    # Legacy grid and count probes are diagnostic context only. Never consider
+    # either a substitute for the separate verified product route.
+    if gateway and not catalog_only and route == "none" and fallback.get("http_status") not in (401, 403, 429):
+        if read_grid is not None and len(attempts) == 3 and all(
+                a.get("http_status") in GATEWAYS or a.get("error_type") == "TimeoutError" for a in attempts):
+            grid = _grid_catalog(read_grid)
+        if grid["status"] != "retrieved" and fallback["status"] == "not_queried":
+            fallback = _availability(read_index)
+    url = attempts[-1]["url"] if attempts else catalog_url()
+    archive = {"comparison": {"status": "not_requested"}} if catalog_only else _archive_compare(read, compare)
     status = "coverage_incomplete"
     if archive["comparison"].get("status") == "completed":
-        status = ("comparison_completed" if catalog_status == "retrieved"
+        status = ("comparison_completed" if route == "primary"
+                  else "comparison_completed_with_alternate_sample" if route == "alternate"
                   else "comparison_completed_with_grid_catalog" if grid["status"] == "retrieved"
                   else "comparison_completed_with_catalog_gap")
-    return {
+    report = {
         "retrieved_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "mode": "fixture" if fixture else "canary" if disable_primary else "live",
         "status": status,
-        "source": "USGS TNMAccess 3DEP and historical 1 arc-second archive",
-        "catalog_status": catalog_status,
-        "catalog_error": catalog_error,
-        "catalog_attempts": catalog_attempts,
-        "catalog_url": url,
+        "source": "USGS TNMAccess and RockyWeb 3DEP",
+        "catalog_status": primary, "catalog_error": catalog_error,
+        "catalog_route": route, "catalog_verified": bool(products), "coverage_complete": False,
+        "catalog_products": products, "verified_products": len(products) or None,
+        "catalog_attempts": attempts, "catalog_url": url,
         "catalog_max_products": 1 if url == catalog_url(1) else MAX_PRODUCTS,
-        "catalog_fallback": fallback,
-        "catalog_grid": grid,
-        "broad_region": ROI,
+        "catalog_fallback": fallback, "catalog_grid": grid, "broad_region": ROI,
         "returned_products": returned,
-        "eligible_direct_rasters": len(rows) if catalog_status == "retrieved" else None,
-        "archive": archive,
-        "comparison": archive["comparison"],
-        "limits": "Public broad-region data only. No private coordinates, requester-pays access, catalog-as-pixel claim, or terrain/hazard inference. Archive production-version differences may reflect newer source data, processing, or corrections; they are not proof of physical terrain change or current conditions.",
+        "eligible_direct_rasters": len(rows) if primary == "retrieved" else None,
+        "archive": archive, "comparison": archive["comparison"],
+        "limits": "Bounded public catalog sample only. No private coordinates, requester-pays access, catalog-as-pixel claim, or terrain/hazard inference. Product versions and archive comparisons cannot establish physical change or current conditions.",
     }
+    report["catalog_sha256"] = _sample_hash(report)
+    if not replay_catalog(report):
+        report.update(catalog_verified=False, status="coverage_incomplete" if products else status)
+    return report
 
 
 def main() -> int:
-    report = collect(read_grid=_read_grid)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--catalog-only", action="store_true")
+    parser.add_argument("--disable-primary", action="store_true", help="isolated alternate canary only")
+    parser.add_argument("--output", type=Path)
+    args = parser.parse_args()
+    if args.disable_primary and not args.catalog_only:
+        parser.error("--disable-primary requires --catalog-only")
+    report = collect(read_grid=_read_grid, catalog_only=args.catalog_only, disable_primary=args.disable_primary)
+    target = args.output or Path(os.environ.get("SENTINEL_EVIDENCE_DIR", ".")) / "terrain.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print("TERRAIN_EVIDENCE " + json.dumps(report, sort_keys=True))
-    folder = Path(os.environ.get("SENTINEL_EVIDENCE_DIR", "."))
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / "terrain.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    return 0
+    return 0 if replay_catalog(json.loads(target.read_text(encoding="utf-8"))) and (
+        args.catalog_only or report["comparison"]["status"] == "completed") else 1
 
 
 if __name__ == "__main__":
