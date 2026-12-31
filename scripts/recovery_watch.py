@@ -437,6 +437,9 @@ def main(out, state_path):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["local"]:
+        from sentinel.local_resilience import cli
+        sys.exit(cli(sys.argv[2:]))
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--state", type=Path, default=Path(".sentinel/recovery.json"))
