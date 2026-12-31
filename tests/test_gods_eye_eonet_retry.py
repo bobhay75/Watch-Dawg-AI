@@ -20,7 +20,7 @@ class EonetRetryTests(unittest.TestCase):
 
     def test_whitelist_retried(self):
         errors=[URLError(OSError(n,"test")) for n in (errno.ENETUNREACH,errno.ETIMEDOUT,errno.ECONNRESET,errno.EHOSTUNREACH)]
-        errors += [TimeoutError(),URLError(TimeoutError())]+[http_error(n) for n in (429,502,503,504)]
+        errors += [TimeoutError(),URLError(TimeoutError())]+[http_error(n) for n in (429,500,502,503,504)]
         for error in errors:
             with self.subTest(error=error),patch.object(eonet,"read_feed",side_effect=[error,(self.doc,self.raw)]) as read,patch.object(eonet.time,"sleep") as sleep:
                 attempts=[]
@@ -31,7 +31,7 @@ class EonetRetryTests(unittest.TestCase):
                 self.assertTrue(attempts[0]["retry_performed"])
 
     def test_nontransient_and_parse_errors_not_retried(self):
-        errors=[http_error(403),http_error(401),http_error(404),http_error(500),URLError(OSError(errno.EACCES,"denied")),URLError("unknown"),ValueError("malformed JSON")]
+        errors=[http_error(403),http_error(401),http_error(404),URLError(OSError(errno.EACCES,"denied")),URLError("unknown"),ValueError("malformed JSON")]
         for error in errors:
             with self.subTest(error=error),patch.object(eonet,"read_feed",side_effect=error) as read,patch.object(eonet.time,"sleep") as sleep:
                 attempts=[]
