@@ -19,7 +19,7 @@ import tempfile
 import time
 
 from sentinel.monitor_gate import (COLLECTORS, EvidenceGate, canonical, challenge,
-                                  digest, fresh, SLUG)
+                                  digest, fresh, SLUG, verify_http)
 
 # Bound wall time even if a socket keeps sending bytes just before its timeout.
 BUDGET = {"elevation": 95, "regional": 200, "feeds": 150, "eonet": 330, "standby": 90}
@@ -229,7 +229,13 @@ def prior(path, now):
                 or set(record["state"]) != set(COLLECTORS) or digest(record["state"]) != record["digest"]):
             raise ValueError()
         for item in record["state"].values():
-            if (type(item["failures"]) is not int or not 0 <= item["failures"] <= 20
+            since = item.get("gap_since", {})
+            durations = item.get("resolved_ms", [])
+            if (not isinstance(since, dict) or len(since) > 32 or not isinstance(durations, list)
+                    or len(durations) > 100 or any(type(n) is not int or n < 0 for n in durations)
+                    or any(not SLUG.fullmatch(k) or type(v) is not int or not 0 < v <= now.timestamp()
+                           for k, v in since.items())
+                    or type(item["failures"]) is not int or not 0 <= item["failures"] <= 20
                     or type(item["retry_at"]) is not int or not 0 <= item["retry_at"] <= now.timestamp()+7500
                     or (item["retry_at"] and item["failures"] < 2)
                     or item["last_state"] not in ("observed", "partial", "unavailable")
@@ -253,7 +259,16 @@ def transition(name, result, decision, previous, now):
     failures = min(old.get("failures", 0)+1, 20) if state == "unavailable" else 0
     delay = (min(7200, 900 * 2**min(3, failures-2)) + random.randint(1, 90)) if failures >= 2 else 0
     elapsed = round(1000*(datetime.fromisoformat(result["end"])-datetime.fromisoformat(result["start"])).total_seconds())
-    return {"failures": failures, "retry_at": int(now.timestamp())+delay if delay else 0,
+    epoch = int(now.timestamp())
+    since = old.get("gap_since", {})
+    active = {gap: since.get(gap, epoch) for gap in decision["gaps"]}
+    durations = list(old.get("resolved_ms", []))
+    if state != "unavailable":
+        durations += [(epoch - started)*1000 for gap, started in since.items()
+                      if gap not in active and started <= epoch]
+    else:
+        active.update(since)
+    return {"gap_since": active, "resolved_ms": durations[-100:], "failures": failures, "retry_at": int(now.timestamp())+delay if delay else 0,
             "history_ms": (old.get("history_ms", []) + [max(0, elapsed)])[-100:],
             "last_state": state, "last_gaps": decision["gaps"]}
 
@@ -275,6 +290,8 @@ def repair_candidate(name, gaps, out):
     route = {"elevation": "rockyweb_project", "regional": "requery_missing_bins",
              "eonet": "usgs_quakes_only", "feeds": "retain_independent_feed",
              "standby": "eligible_context_only"}[name]
+    if name == "regional" and "atlas_ozarks" in gaps and "unverified_matched_windows" not in gaps:
+        route = "verify_local_probe_threshold"
     if "cloudflare_radar_outages" in gaps and len(gaps) == 1:
         route = "request_approved_credentials"
     code = f'''"""Proposed routing rule for {name}. Offline review only."""
@@ -333,6 +350,8 @@ def main(out, state_path):
             row = {"run": run, "collector": key, "scope": SCOPE[key], "start": result["start"],
                    "end": result["end"], "requests": result["requests"], "deadline_s": BUDGET[key],
                    "latency": metrics(new["history_ms"]), "failure": result.get("failure"),
+                   "observed_gap_duration": metrics(new.get("resolved_ms", [])),
+                   "unresolved_since": new.get("gap_since", {}),
                    "cause": "unknown" if decision["gaps"] else None, "previous_gaps": prior_gaps,
                    "next_probe_epoch": new["retry_at"] or None, **decision}
             ledger.append(row)
@@ -353,6 +372,7 @@ def main(out, state_path):
         if row != check(name, loaded, now):
             raise RuntimeError("Receipt replay failed: " + name)
     control = challenge(receipt, now)
+    control["http"] = verify_http(gate, receipt)
     for channel, file in (("report","health.json"), ("export","health.csv"),
                           ("api","health-api.json"), ("dashboard","summary.md")):
         (out/file).write_text(gate.render(receipt, channel), encoding="utf-8")
@@ -362,6 +382,8 @@ def main(out, state_path):
     result = {"run": run, "gate": control, "elapsed_ms": round((utc()-ts).total_seconds()*1000),
               "receipt_sha256": digest(receipt), "candidates": candidates,
               "gaps": {k: v["gaps"] for k, v in checks.items() if v["gaps"]},
+              "repeat": sorted(row["collector"] for row in ledger
+                               if set(row["gaps"]).intersection(row["previous_gaps"])),
               "coverage_complete": False, "release_allowed": False}
     save(out/"results.json", result)
     print("RECOVERY_RESULT", canonical(result).decode(), flush=True)

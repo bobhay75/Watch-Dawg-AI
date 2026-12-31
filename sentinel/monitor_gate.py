@@ -11,6 +11,7 @@ from hashlib import sha256
 import html
 import io
 import json
+import math
 import re
 
 CHANNELS = ("report", "dashboard", "export", "api", "publisher", "alert", "all_clear")
@@ -46,7 +47,9 @@ def corroboration_blockers(observations, now):
         if not fresh(row.get("at"), now) or not row.get("scope") or not row.get("metric"):
             return ["scope_or_freshness"]
         if (not all(isinstance(row.get(k), str) for k in ("source", "window", "metric", "scope"))
-                or type(row.get("value")) not in (int, float, str)):
+                or type(row.get("value")) not in (int, float, str)
+                or (isinstance(row["value"], str) and not row["value"].strip())
+                or (isinstance(row["value"], float) and not math.isfinite(row["value"]))):
             return ["invalid_scope_or_value"]
         source = {"tnm": "usgs_3dep", "rockyweb": "usgs_3dep", "ioda_bgp": "ioda",
                   "ioda_ping": "ioda", "goes18": "noaa", "goes19": "noaa",
@@ -152,3 +155,56 @@ def challenge(receipt, now):
             raise RuntimeError("gate missed copied or conflicting evidence")
     return {"mode": "isolated_controls", "rejections": rejected, "lineage_rejections": 3,
             "unexpected_admissions": 0, "external_delivery": False}
+
+
+def http_handler(gate, receipt):
+    """Loopback-only monitor health handler. No inbound report or write routes."""
+    from http.server import BaseHTTPRequestHandler
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path != "/monitor/health":
+                self.send_error(404)
+                return
+            try:
+                body = gate.render(receipt, "api").encode()
+            except PermissionError:
+                self.send_error(403)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args):
+            pass
+    return Handler
+
+
+def verify_http(gate, receipt):
+    """A non-public request to the actual handler, including rejected data."""
+    from http.client import HTTPConnection
+    from http.server import HTTPServer
+    from threading import Thread
+
+    def request(data):
+        with HTTPServer(("127.0.0.1", 0), http_handler(gate, data)) as server:
+            server.timeout = 3
+            thread = Thread(target=server.handle_request, daemon=True)
+            thread.start()
+            client = HTTPConnection(*server.server_address, timeout=3)
+            try:
+                client.request("GET", "/monitor/health")
+                result = client.getresponse()
+                return result.status, result.read()
+            finally:
+                client.close()
+                thread.join(timeout=4)
+
+    if request(receipt) != (200, gate.render(receipt, "api").encode()):
+        raise RuntimeError("Health response diverged")
+    if request(dict(receipt, mode="fixture"))[0] != 403:
+        raise RuntimeError("Health handler admitted a substituted fixture")
+    return {"scope": "runner_loopback", "health": 200, "substituted_fixture": 403}

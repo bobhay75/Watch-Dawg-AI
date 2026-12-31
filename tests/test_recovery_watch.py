@@ -99,6 +99,12 @@ class HealthProjectionTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             boundary.render(doc, "report")
 
+    def test_loopback_health_projection_and_substitution(self):
+        doc = health()
+        result = gate.verify_http(renderer(doc), doc)
+        self.assertEqual(result["health"], 200)
+        self.assertEqual(result["substituted_fixture"], 403)
+
     def test_private_negative_controls_have_no_successful_release(self):
         control = gate.challenge(health(), NOW)
         self.assertGreaterEqual(control["rejections"], 7 * len(gate.CHANNELS))
@@ -150,6 +156,18 @@ class ControllerTests(unittest.TestCase):
         self.assertNotIn("WATCH_DAWG_RADAR_TOKEN", run.call_args.kwargs["env"])
         self.assertEqual(run.call_args.kwargs["timeout"], watch.BUDGET["eonet"])
         self.assertEqual(watch.check("eonet", result, NOW)["state"], "unavailable")
+
+    def test_unresolved_gaps_survive_worker_failure_until_observed(self):
+        first = {"start": NOW.isoformat(), "end": NOW.isoformat()}
+        gaps = {"state":"partial", "gaps":["ioda_bgp"]}
+        prior = watch.transition("regional", first, gaps, {}, NOW)
+        outage = watch.transition("regional", first, {"state":"unavailable", "gaps":["collector_failure"]},
+                                  {"regional":prior}, NOW+timedelta(minutes=2))
+        self.assertEqual(outage["resolved_ms"], [])
+        self.assertIn("ioda_bgp", outage["gap_since"])
+        recovered = watch.transition("regional", first, {"state":"observed","gaps":[]},
+                                     {"regional":outage}, NOW+timedelta(minutes=4))
+        self.assertEqual(sorted(recovered["resolved_ms"]), [120000, 240000])
 
     def test_bounded_backoff_cooldown_then_recovery(self):
         result = {"start": (NOW-timedelta(seconds=1)).isoformat(), "end": NOW.isoformat()}

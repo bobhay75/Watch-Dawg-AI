@@ -80,6 +80,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       unresolved: ${{ steps.verdict.outputs.unresolved }}
+      repeated: ${{ steps.verdict.outputs.repeated }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -148,6 +149,9 @@ jobs:
           if gaps != summary['gaps'] or int((root/'collector-exit').read_text()) != int(bool(gaps)):
               raise SystemExit("Conflicting process and coverage evidence")
           with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
+              if not set(summary["repeat"]).issubset(COLLECTORS):
+                  raise SystemExit("Unexpected repair target")
+              print('repeated=' + ' '.join(summary["repeat"]), file=f)
               print('unresolved=' + ('true' if gaps else 'false'), file=f)
           print("GATE_ENFORCED", identity(), summary['gate'], 'Remaining gaps', gaps)
           PY
@@ -169,3 +173,28 @@ jobs:
             exit 1
           fi
           echo "Scoped checks passed. No regional all-clear."
+
+  repair:
+    name: Track recurring collector gaps without duplicate issues
+    needs: monitor
+    if: github.ref == 'refs/heads/main' && needs.monitor.outputs.repeated != ''
+    permissions:
+      issues: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: File one open repair per affected collector
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REPEATED: ${{ needs.monitor.outputs.repeated }}
+        run: |
+          set -euo pipefail
+          for key in $REPEATED; do
+            case "$key" in regional|elevation|standby|feeds|eonet) ;; *) exit 1 ;; esac
+            title="Watch-Dawg recurring monitoring gap ($key)"
+            existing=$(gh api --paginate "repos/$REPO/issues?state=open&per_page=100" --jq '.[] | select(.pull_request == null) | .title')
+            if grep -Fqx -- "$title" <<<"$existing"; then continue; fi
+            gh issue create --repo "$REPO" --title "$title" \
+              --body "Repeated collector gap recorded under #61. Review the minimized evidence, retry history and isolated routing proposal in $GITHUB_SERVER_URL/$REPO/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT. Confirm scope and replay before closing. No external incident or all-clear inferred."
+          done
