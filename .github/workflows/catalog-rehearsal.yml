@@ -9,24 +9,20 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
-      - name: Check USGS product metadata and independent hosting
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check receipt and fallback replay
         run: |
           python3 - <<'PY'
-          import urllib.request as u, json
-          failed = False
-          for url in ['https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/1m/Projects/MO_Southwest_2021_D21/0_file_download_links.txt','https://tnmaccess.nationalmap.gov/api/v1/products?bbox=-94.0%2C36.4%2C-92.5%2C37.5&datasets=Digital+Elevation+Model+%28DEM%29+1+meter&prodFormats=GeoTIFF&max=20&outputFormat=JSON']:
-              try:
-                  with u.urlopen(u.Request(url,headers={'User-Agent':'Watch-Dawg public 3DEP evidence research'}),timeout=20) as r:
-                      raw=r.read(2000001)
-                      print('CATALOG',r.geturl(),r.status,len(raw),r.headers.get("Last-Modified"))
-                      if url.endswith('.txt'):
-                          lines=raw.decode().splitlines()
-                          print('MANIFEST',len(lines),len(set(lines)),lines[:1],lines[-1:])
-                      else:
-                          doc=json.loads(raw)
-                          print('PRODUCT',list(doc.keys()),str(doc['items'][0])[:3500])
-              except Exception as e:
-                  print('FAILED', type(e).__name__,str(e)[:100])
-                  failed=True
-          raise SystemExit(int(failed))
+          import json, datetime as dt
+          from scripts import gods_eye_terrain_diagnostic as t, regional_internet_evidence as r, standby_sources as s
+          for disabled in (True,False):
+              data=t.collect(catalog_only=True, disable_primary=disabled)
+              print("ELEVATION",t.replay_catalog(json.loads(json.dumps(data))),{k:v for k,v in data.items() if k in ('mode','catalog_route','verified_products','catalog_attempts','catalog_error','catalog_status')},str(data['catalog_fallback'])[:400],flush=True)
+          now=dt.datetime.now(dt.timezone.utc)
+          print('STANDBY',str(s.collect(now))[:4500],flush=True)
+          print('SATELLITE',str(s.satellite_canary(now))[:500],flush=True)
+          report=r.collect(now,allow_csv=False)
+          print('BGP', r.validate_comparison(json.loads(json.dumps(report)),now),report['coverage_gaps'], str(report['sources']['ioda_bgp'])[:2000])
           PY

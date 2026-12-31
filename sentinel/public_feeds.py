@@ -174,17 +174,24 @@ def fetch_json(url, *, opener=None, retry_log=None, sleeper=time.sleep):
             break
         except (TimeoutError, ConnectionError, URLError) as exc:
             if isinstance(exc, HTTPError):
-                transient = exc.code in {429, 502, 503, 504}
+                transient = exc.code in {429, 500, 502, 503, 504}
             elif isinstance(exc, URLError):
                 transient = isinstance(exc.reason, (TimeoutError, ConnectionError))
             else:
                 transient = True
             if not transient or attempt == 3:
                 raise
+            delay = attempt
+            if isinstance(exc, HTTPError) and exc.headers and "Retry-After" in exc.headers:
+                value = exc.headers["Retry-After"]
+                if not value.isdecimal() or len(value) > 2 or int(value) > 10:
+                    raise
+                delay = max(delay, int(value))
             if retry_log is not None:
-                retry_log.append({"url": url, "failed_attempt": attempt,
+                retry_log.append({"url": url, "failed_attempt": attempt, "delay": delay,
+                                  "http_status": getattr(exc, "code", None),
                                   "error_type": type(exc).__name__, "retrying": True})
-            sleeper(attempt)
+            sleeper(delay)
     if len(body) > 2_000_000:
         raise ValueError("feed exceeded size limit")
     payload = json.loads(body)
@@ -285,6 +292,7 @@ def collect(state="MO", *, now=None, fetcher=None):
     observations, failures, checks = [], {}, {}
     aggregate_readings = {}
     retry_log = []
+    mode = "live" if fetcher is None else "fixture"
     if fetcher is None:
         def fetcher(url):
             return fetch_json(url, retry_log=retry_log)
@@ -313,7 +321,8 @@ def collect(state="MO", *, now=None, fetcher=None):
             checks[key] = {"status": "unavailable_or_invalid", "matching_observations": None}
     correlation = analyze(observations)
     return {
-        "schema": "watch-dawg-public-feed-report-v1",
+        "schema": "watch-dawg-public-feed-report-v1", "mode": mode,
+        "public_release_approved": False, "all_clear": False,
         "collected_at_utc": now.isoformat(), "region": state,
         "status": "incomplete" if failures else "collected_unverified",
         "sources": urls, "queried_urls": queried_urls, "source_failures": failures,
