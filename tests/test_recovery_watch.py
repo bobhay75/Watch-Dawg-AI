@@ -228,6 +228,30 @@ class ControllerTests(unittest.TestCase):
         with redirect_stdout(io.StringIO()):
             self.assertEqual(watch.prior(cache, NOW), {})
 
+    def test_simultaneous_regional_gaps_keep_separate_actions(self):
+        gaps = ["atlas_ozarks", "cloudflare_radar_outages", "unverified_matched_windows"]
+        item = watch.repair_candidate("regional", gaps, self.folder)
+        self.assertFalse(item["deployed"])
+        self.assertEqual(item["routes"], dict(atlas_ozarks="verify_local_probe_threshold",
+                         cloudflare_radar_outages="request_approved_credentials",
+                         unverified_matched_windows="requery_missing_bins"))
+        self.assertEqual(item["route"], "review_each_gap")
+        pair = watch.repair_candidate("regional", gaps[:2], self.folder)
+        self.assertEqual(pair["route"], "review_each_gap")
+        self.assertEqual(pair["tests"], 6)
+
+    def test_partial_receipt_explains_both_blockers_without_disclosing_payload(self):
+        doc = dict(sources=dict(atlas_ozarks=dict(status="retrieved_sparse_sample", sample_size=4),
+                   cloudflare_radar_outages=dict(api_status="not_queried_auth_required", raw="private")))
+        decision = dict(state="partial", gaps=sorted(doc["sources"]))
+        self.assertEqual(watch.regional_blockers(dict(receipt=doc), decision), {
+            "atlas_ozarks": dict(reason="insufficient_local_probes", observed=4, required=10),
+            "cloudflare_radar_outages": dict(reason="radar_read_authorization_missing")})
+        doc["sources"]["cloudflare_radar_outages"]["api_status"] = "unavailable"
+        doc["sources"]["atlas_ozarks"]["status"] = "incomplete"
+        self.assertEqual(watch.regional_blockers(dict(receipt=doc), decision), {})
+        self.assertEqual(watch.regional_blockers({}, dict(state="unavailable")), {})
+
     def test_repair_is_offline_review_only_and_scoped(self):
         item = watch.repair_candidate("regional", ["cloudflare_radar_outages"], self.folder)
         self.assertFalse(item["deployed"])
