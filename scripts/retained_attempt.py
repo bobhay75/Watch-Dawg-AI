@@ -41,13 +41,32 @@ def choose(artifacts, repo_id, current_id, current_attempt, get):
         candidates.append((timestamp(item["created_at"]), item, run, attempt))
     # A later startup failure can mask a successful attempt in the run summary.
     # Check the individual job for the exact attempt, including earlier reruns.
-    for _, item, run, attempt in sorted(candidates, key=lambda c: c[0], reverse=True)[:8]:
+    # Preserve the newest eight checks. Cache per-run metadata and spend
+    # saved requests on other runs before more attempts of the same run.
+    # An hourly rerun storm otherwise hides every earlier baseline.
+    ordered = sorted(candidates, key=lambda c: c[0], reverse=True)
+    seen = {row[2] for row in ordered[:8]}
+    distinct, extra = [], []
+    for row in ordered[8:]:
+        (extra if row[2] in seen else distinct).append(row)
+        seen.add(row[2])
+    metadata = {}
+    remaining = 16  # previous ceiling: eight run and eight job requests
+    for _, item, run, attempt in ordered[:8] + distinct + extra:
         sha = item["workflow_run"]["head_sha"]
-        info = get(f"actions/runs/{run}")
+        if run not in metadata:
+            if remaining < 2:
+                continue
+            metadata[run] = get(f"actions/runs/{run}")
+            remaining -= 1
+        info = metadata[run]
         if (info.get("path") != WORKFLOW or info.get("id") != run or info.get("head_sha") != sha
                 or info.get("head_branch") != BRANCH or info.get("event") not in ("push", "workflow_dispatch")
                 or not re.fullmatch("[0-9a-f]{40}", sha)):
             continue
+        if not remaining:
+            break
+        remaining -= 1
         jobs = get(f"actions/runs/{run}/attempts/{attempt}/jobs")
         if jobs["total_count"] != 1 or len(jobs["jobs"]) != 1:
             continue

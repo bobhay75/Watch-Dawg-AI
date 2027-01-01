@@ -51,6 +51,31 @@ class AttemptTests(unittest.TestCase):
         with patch.dict(self.info, {"path": "other.yml"}):
             self.assertIsNone(self.select())
 
+    def test_rerun_storm_does_not_hide_a_distinct_successful_run(self):
+        items = [dict(self.item, name=f"sentinel-aggregate-evidence-124-{n}",
+                      workflow_run=dict(self.item["workflow_run"], id=124),
+                      created_at=f"2026-12-24T{n:02d}:00:00Z") for n in range(1, 16)]
+        calls = []
+
+        def get(path):
+            calls.append(path)
+            if path == "actions/runs/124":
+                return dict(self.info, id=124)
+            if path.startswith("actions/runs/124/"):
+                attempt = int(path.split("/")[-2])
+                job = dict(self.job, run_id=124, run_attempt=attempt, conclusion="failure")
+                return {"total_count": 1, "jobs": [job]}
+            return self.get(path)
+
+        selected = previous.choose(items + [self.item], 5, 124, 16, get)
+        self.assertEqual(selected, (self.item, 123, 50, self.sha))
+        self.assertEqual(calls.count("actions/runs/124"), 1)
+        self.assertLessEqual(len(calls), 16)
+        calls.clear()
+        with patch.dict(self.job, conclusion="failure"):
+            self.assertIsNone(previous.choose(items + [self.item], 5, 124, 16, get))
+        self.assertLessEqual(len(calls), 16)
+
     def test_expired_or_fork_receipt_rejected(self):
         with patch.dict(self.item, {"expired": True}):
             self.assertIsNone(self.select())
